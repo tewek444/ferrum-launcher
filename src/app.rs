@@ -1,0 +1,2195 @@
+use crate::i18n::tr;
+use crate::mc::{self, InstallMsg, JavaInfo};
+use serde::{Deserialize, Serialize};
+use crate::model::{is_valid_username, now_secs, Data, Instance, Loader, Paths};
+use crate::net::Http;
+use crate::theme;
+use std::collections::HashMap;
+use std::process::Child;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Home,
+    Library,
+    Instance,
+    Create,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InstanceTab {
+    Content,
+    Files,
+    Worlds,
+    Server,
+    Logs,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CreateStep {
+    Choose,
+    Custom,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VersionMode {
+    Stable,
+    Latest,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsTab {
+    Appearance,
+    Language,
+    Privacy,
+    Java,
+    Defaults,
+    Resources,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ThemeChoice {
+    Oled,
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CatalogSource {
+    Modrinth,
+    CurseForge,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CatalogSort {
+    Relevance,
+    Downloads,
+    Newest,
+    Updated,
+}
+
+impl CatalogSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            CatalogSort::Relevance => "Relevance",
+            CatalogSort::Downloads => "Downloads",
+            CatalogSort::Newest => "Newest",
+            CatalogSort::Updated => "Updated",
+        }
+    }
+}
+
+pub struct CreateForm {
+    pub name: String,
+    pub mc: String,
+    pub loader: Loader,
+    pub loader_version: String,
+    pub version_mode: VersionMode,
+    pub icon_seed: Option<u64>,
+    pub icon_path: Option<String>,
+    pub icon_picker: bool,
+    pub error: Option<String>,
+    pub mc_touched: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InstanceSettingsTab {
+    General,
+    JavaMemory,
+    Launch,
+    Hooks,
+    Danger,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct PersistedJob {
+    instance_id: String,
+    launch_after: bool,
+}
+
+#[derive(Clone)]
+pub struct CatalogState {
+    pub instance_id: String,
+    pub project_type: String,
+    pub query: String,
+    pub results: Vec<crate::modrinth::SearchHit>,
+    pub total_hits: u32,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub seq: u64,
+    pub source: CatalogSource,
+    pub sort: CatalogSort,
+    pub category: Option<String>,
+    pub page: u32,
+    pub icon_paths: HashMap<String, String>,
+    pub project: Option<CatalogProjectView>,
+}
+
+#[derive(Clone)]
+pub struct CatalogProjectView {
+    pub hit: crate::modrinth::SearchHit,
+    pub project: Option<crate::modrinth::Project>,
+    pub versions: Vec<crate::modrinth::Version>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+pub struct ContentBusy {
+    pub instance_id: String,
+    pub title: String,
+    pub done: bool,
+    pub error: Option<String>,
+    pub started: Instant,
+}
+
+pub struct InstanceSettingsDraft {
+    pub id: String,
+    pub tab: InstanceSettingsTab,
+    pub name: String,
+    pub group: String,
+    pub icon_path: Option<String>,
+    pub icon_seed: Option<u64>,
+    pub memory_override: bool,
+    pub memory_mb: u32,
+    pub java_override: bool,
+    pub java_path: String,
+    pub jvm_args: String,
+    pub game_args: String,
+    pub env_vars: String,
+    pub width: String,
+    pub height: String,
+    pub fullscreen: bool,
+    pub hook_pre: String,
+    pub hook_wrapper: String,
+    pub hook_post: String,
+    pub confirm_delete: bool,
+}
+
+impl Default for CreateForm {
+    fn default() -> Self {
+        Self {
+            name: crate::i18n::tr("New instance").to_owned(),
+            mc: "1.21.11".to_owned(),
+            loader: Loader::Forge,
+            loader_version: String::new(),
+            version_mode: VersionMode::Latest,
+            icon_seed: None,
+            icon_path: None,
+            icon_picker: false,
+            error: None,
+            mc_touched: false,
+        }
+    }
+}
+
+pub struct InstallUi {
+    pub instance_id: String,
+    pub instance_name: String,
+    pub mc: String,
+    pub loader: Loader,
+    pub phase: String,
+    pub current: u64,
+    pub total: u64,
+    pub error: Option<String>,
+    pub done: bool,
+    pub launch_after: bool,
+    pub started: Instant,
+    pub done_at: Option<Instant>,
+}
+
+impl InstallUi {
+    fn new(inst: &Instance, launch_after: bool) -> Self {
+        Self {
+            instance_id: inst.id.clone(),
+            instance_name: inst.name.clone(),
+            mc: inst.mc.clone(),
+            loader: inst.loader,
+            phase: "Preparing".to_owned(),
+            current: 0,
+            total: 0,
+            error: None,
+            done: false,
+            launch_after,
+            started: Instant::now(),
+            done_at: None,
+        }
+    }
+
+    pub fn progress_fraction(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.current as f32 / self.total as f32).clamp(0.0, 1.0)
+        }
+    }
+}
+
+pub struct RunningGame {
+    pub instance_id: String,
+    pub child: Child,
+    pub started: Instant,
+}
+
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+    pub at: Instant,
+}
+
+pub enum Event {
+    InstallPhase { id: String, phase: String },
+    InstallProgress { id: String, current: u64, total: u64 },
+    InstallDone { id: String, version: String },
+    InstallError { id: String, message: String },
+    Versions(Vec<String>),
+    LoaderVersions {
+        loader: Loader,
+        mc: String,
+        result: Result<Vec<String>, String>,
+    },
+    CatalogResults {
+        seq: u64,
+        result: Result<crate::modrinth::SearchResponse, String>,
+    },
+    CatalogProject {
+        project_id: String,
+        result: Result<(crate::modrinth::Project, Vec<crate::modrinth::Version>), String>,
+    },
+    CatalogIcon {
+        url: String,
+        path: String,
+    },
+    ContentDone {
+        instance_id: String,
+        result: Result<String, String>,
+    },
+}
+
+pub struct App {
+    pub data: Data,
+    pub paths: Paths,
+    pub http: Arc<Http>,
+    pub page: Page,
+    pub previous_page: Option<Page>,
+    pub selected: Option<String>,
+    pub tab: InstanceTab,
+    pub account_editing: bool,
+    pub account_buf: String,
+    pub account_menu: bool,
+    pub account_modal: bool,
+    pub create: CreateForm,
+    pub create_step: CreateStep,
+    pub settings_tab: SettingsTab,
+    pub theme_choice: ThemeChoice,
+    pub pending_theme: Option<ThemeChoice>,
+    pub advanced_rendering: bool,
+    pub os_version: String,
+    pub java_list: Vec<JavaInfo>,
+    pub mc_versions: Vec<String>,
+    pub loader_versions: Vec<String>,
+    pub loader_versions_for: Option<(Loader, String)>,
+    pub instance_draft: Option<InstanceSettingsDraft>,
+    pub textures: HashMap<String, egui::TextureHandle>,
+    pub world_delete_confirm: Option<(String, String)>,
+    pub catalog: Option<CatalogState>,
+    pub content_busy: Option<ContentBusy>,
+    pub pending_modpack_install: Option<String>,
+    pub installs: Vec<InstallUi>,
+    pub running: Option<RunningGame>,
+    pub server: Option<crate::server::RunningServer>,
+    pub server_config_draft: Option<(String, crate::server::ServerConfig)>,
+    pub server_settings_open: bool,
+    pub java: Option<JavaInfo>,
+    pub notice: Option<Notice>,
+    pub mod_search: String,
+    pub log_refresh: u64,
+    pub tx: Sender<Event>,
+    pub rx: Receiver<Event>,
+    pub titlebar_dark: bool,
+    pub window_centered: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let paths = Paths::detect();
+        let data = Data::load(&paths);
+        crate::i18n::set_lang(crate::i18n::lang_from_code(&data.lang));
+        let theme_choice = match data.theme.as_str() {
+            "dark" => ThemeChoice::Dark,
+            "light" => ThemeChoice::Light,
+            "system" => ThemeChoice::System,
+            _ => ThemeChoice::Oled,
+        };
+        theme::set_mode(match theme_choice {
+            ThemeChoice::Dark => theme::Mode::Dark,
+            ThemeChoice::Light => theme::Mode::Light,
+            ThemeChoice::System => theme::Mode::System,
+            ThemeChoice::Oled => theme::Mode::Oled,
+        });
+        theme::install_fonts(&cc.egui_ctx);
+        theme::install_style(&cc.egui_ctx);
+
+        let _ = data.save(&paths);
+        let account_buf = data.account.clone();
+        let http = Arc::new(Http::new());
+        let (tx, rx) = mpsc::channel();
+        let java = mc::detect_java(17, data.java_path.as_deref());
+
+        let mut page = Page::Home;
+        let mut selected = None;
+        let mut previous_page = None;
+        let mut create_step = CreateStep::Choose;
+        match std::env::var("FERRUM_PAGE").as_deref() {
+            Ok("create") => {
+                page = Page::Create;
+                previous_page = Some(Page::Home);
+            }
+            Ok("create-custom") => {
+                page = Page::Create;
+                previous_page = Some(Page::Home);
+                create_step = CreateStep::Custom;
+            }
+            Ok("settings") => {
+                page = Page::Settings;
+                previous_page = Some(Page::Home);
+            }
+            Ok("instance") => {
+                if let Some(inst) = data.instances.first() {
+                    page = Page::Instance;
+                    selected = Some(inst.id.clone());
+                }
+            }
+            Ok("library") => page = Page::Library,
+            _ => {}
+        }
+        let tab = match std::env::var("FERRUM_TAB").as_deref() {
+            Ok("files") => InstanceTab::Files,
+            Ok("worlds") => InstanceTab::Worlds,
+            Ok("server") => InstanceTab::Server,
+            Ok("logs") => InstanceTab::Logs,
+            _ => InstanceTab::Content,
+        };
+        let java_list = mc::detect_all_java();
+        let mc_versions = vec![
+            "1.21.11".to_owned(),
+            "1.21.8".to_owned(),
+            "1.21.4".to_owned(),
+            "1.21.1".to_owned(),
+            "1.20.1".to_owned(),
+            "1.16.5".to_owned(),
+            "1.12.2".to_owned(),
+            "1.8.9".to_owned(),
+        ];
+
+        {
+            let http = http.clone();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                if let Ok(versions) = mc::manifest_versions(&http) {
+                    let _ = tx.send(Event::Versions(versions));
+                }
+            });
+        }
+
+        let mut app = Self {
+            data,
+            paths,
+            http,
+            page,
+            previous_page,
+            selected,
+            tab,
+            account_editing: false,
+            account_buf,
+            account_menu: false,
+            account_modal: false,
+            create: CreateForm::default(),
+            create_step,
+            settings_tab: SettingsTab::Appearance,
+            theme_choice,
+            pending_theme: None,
+            advanced_rendering: true,
+            os_version: detect_os_version(),
+            java_list,
+            mc_versions,
+            loader_versions: Vec::new(),
+            loader_versions_for: None,
+            instance_draft: None,
+            textures: HashMap::new(),
+            world_delete_confirm: None,
+            catalog: None,
+            content_busy: None,
+            pending_modpack_install: None,
+            installs: Vec::new(),
+            running: None,
+            server: None,
+            server_config_draft: None,
+            server_settings_open: false,
+            java,
+            notice: None,
+            mod_search: String::new(),
+            log_refresh: 0,
+            tx,
+            rx,
+            titlebar_dark: false,
+            window_centered: false,
+        };
+        app.resume_jobs();
+        app
+    }
+
+    pub fn selected_instance(&self) -> Option<Instance> {
+        self.selected
+            .as_deref()
+            .and_then(|id| self.data.instance(id))
+            .cloned()
+    }
+
+    pub fn open_instance(&mut self, id: &str) {
+        self.previous_page = None;
+        self.selected = Some(id.to_owned());
+        self.page = Page::Instance;
+        self.tab = InstanceTab::Content;
+        self.mod_search.clear();
+        self.account_menu = false;
+        self.server_settings_open = false;
+        self.server_config_draft = None;
+    }
+
+    pub fn go_home(&mut self) {
+        self.previous_page = None;
+        self.page = Page::Home;
+        self.selected = None;
+        self.create.icon_picker = false;
+        self.create.error = None;
+        self.account_menu = false;
+    }
+
+    pub fn open_create(&mut self) {
+        if self.page != Page::Create {
+            self.previous_page = Some(if self.page == Page::Settings {
+                self.previous_page.unwrap_or(Page::Home)
+            } else {
+                self.page
+            });
+        }
+        self.page = Page::Create;
+        self.create_step = CreateStep::Choose;
+        self.create.icon_picker = false;
+        self.create.icon_path = None;
+        self.create.icon_seed = None;
+        self.create.error = None;
+        self.account_menu = false;
+        self.fetch_loader_versions();
+    }
+
+    pub fn texture_for(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureId> {
+        if let Some(texture) = self.textures.get(path) {
+            return Some(texture.id());
+        }
+        let image = image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .decode()
+            .ok()?
+            .to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let texture = ctx.load_texture(
+            format!("ferrum-icon:{path}"),
+            color,
+            egui::TextureOptions::LINEAR,
+        );
+        let id = texture.id();
+        self.textures.insert(path.to_owned(), texture);
+        Some(id)
+    }
+
+    pub fn icon_texture_for(
+        &mut self,
+        ctx: &egui::Context,
+        url: &str,
+    ) -> Option<egui::TextureId> {
+        let path = cached_icon_path(&self.paths, url)?;
+        self.texture_for(ctx, &path.display().to_string())
+    }
+
+    pub fn pick_icon(&mut self, for_create: bool) {
+        let picked = rfd::FileDialog::new()
+            .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+            .set_title("Choose instance icon")
+            .pick_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let path = path.display().to_string();
+        if for_create {
+            self.create.icon_path = Some(path);
+            self.create.icon_picker = false;
+        } else if let Some(draft) = &mut self.instance_draft {
+            draft.icon_path = Some(path);
+        }
+    }
+
+    pub fn open_instance_settings(&mut self, id: &str) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        self.instance_draft = Some(InstanceSettingsDraft {
+            id: id.to_owned(),
+            tab: InstanceSettingsTab::General,
+            name: inst.name.clone(),
+            group: inst.group.clone().unwrap_or_default(),
+            icon_path: inst.icon_path.clone(),
+            icon_seed: inst.icon_seed,
+            memory_override: inst.memory_mb.is_some(),
+            memory_mb: inst.memory_mb.unwrap_or(self.data.memory_mb),
+            java_override: inst.java_path.is_some(),
+            java_path: inst.java_path.clone().unwrap_or_default(),
+            jvm_args: inst.jvm_args.clone().unwrap_or_default(),
+            game_args: inst.game_args.clone().unwrap_or_default(),
+            env_vars: inst.env_vars.clone().unwrap_or_default(),
+            width: inst
+                .resolution
+                .map(|r| r[0].to_string())
+                .unwrap_or_default(),
+            height: inst
+                .resolution
+                .map(|r| r[1].to_string())
+                .unwrap_or_default(),
+            fullscreen: inst.fullscreen.unwrap_or(false),
+            hook_pre: inst.hook_pre_launch.clone().unwrap_or_default(),
+            hook_wrapper: inst.hook_wrapper.clone().unwrap_or_default(),
+            hook_post: inst.hook_post_exit.clone().unwrap_or_default(),
+            confirm_delete: false,
+        });
+    }
+
+    pub fn save_instance_settings(&mut self) {
+        let Some(draft) = self.instance_draft.take() else {
+            return;
+        };
+        let name = draft.name.trim().to_owned();
+        if name.is_empty() {
+            self.instance_draft = Some(draft);
+            self.notify_error(tr("Instance name cannot be empty"));
+            return;
+        }
+        let width = draft.width.trim().parse::<u32>().ok();
+        let height = draft.height.trim().parse::<u32>().ok();
+        let resolution = match (width, height) {
+            (Some(w), Some(h)) if w >= 320 && h >= 240 => Some([w, h]),
+            _ => None,
+        };
+        if let Some(inst) = self.data.instance_mut(&draft.id) {
+            inst.name = name;
+            inst.group = non_empty(draft.group);
+            inst.icon_path = draft.icon_path;
+            inst.icon_seed = draft.icon_seed;
+            inst.memory_mb = if draft.memory_override {
+                Some(draft.memory_mb.max(1024))
+            } else {
+                None
+            };
+            inst.java_path = if draft.java_override {
+                non_empty(draft.java_path)
+            } else {
+                None
+            };
+            inst.jvm_args = non_empty(draft.jvm_args);
+            inst.game_args = non_empty(draft.game_args);
+            inst.env_vars = non_empty(draft.env_vars);
+            inst.resolution = resolution;
+            inst.fullscreen = if draft.fullscreen { Some(true) } else { None };
+            inst.hook_pre_launch = non_empty(draft.hook_pre);
+            inst.hook_wrapper = non_empty(draft.hook_wrapper);
+            inst.hook_post_exit = non_empty(draft.hook_post);
+        }
+        self.save();
+        self.notify("Instance settings saved");
+    }
+
+    pub fn duplicate_instance(&mut self, id: &str) {
+        let Some(source) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let mut copy = source.clone();
+        copy.id = crate::model::new_id();
+        copy.name = format!("{} (copy)", source.name);
+        copy.created = now_secs();
+        copy.last_played = None;
+        copy.playtime = 0;
+        let new_id = copy.id.clone();
+        let source_dir = self.paths.instance_dir(&source);
+        let target_dir = self.paths.instances.join(&new_id);
+        if source_dir.exists() {
+            if let Err(error) = copy_dir(&source_dir, &target_dir) {
+                self.notify_error(format!("Could not copy instance folder: {error}"));
+                return;
+            }
+        }
+        self.data.instances.push(copy);
+        self.save();
+        self.instance_draft = None;
+        self.open_instance(&new_id);
+        self.notify(tr("Instance duplicated"));
+    }
+
+    pub fn delete_instance(&mut self, id: &str) {
+        if self
+            .running
+            .as_ref()
+            .map(|r| r.instance_id == id)
+            .unwrap_or(false)
+        {
+            self.stop_game();
+        }
+        self.data.instances.retain(|i| i.id != id);
+        self.save();
+        let dir = self.paths.instances.join(id);
+        let _ = std::fs::remove_dir_all(&dir);
+        if self.selected.as_deref() == Some(id) {
+            self.selected = None;
+            self.page = Page::Home;
+        }
+        self.instance_draft = None;
+        self.notify(tr("Instance deleted"));
+    }
+
+    pub fn open_settings(&mut self) {
+        if self.page != Page::Settings {
+            self.previous_page = Some(if self.page == Page::Create {
+                self.previous_page.unwrap_or(Page::Home)
+            } else {
+                self.page
+            });
+        }
+        self.page = Page::Settings;
+        self.settings_tab = SettingsTab::Appearance;
+        self.create.icon_picker = false;
+        self.create.error = None;
+        self.account_buf = self.data.account.clone();
+        self.account_menu = false;
+    }
+
+    pub fn close_modal(&mut self) {
+        self.page = self.previous_page.take().unwrap_or(Page::Home);
+        self.create.icon_picker = false;
+        self.create.error = None;
+    }
+
+    pub fn set_loader(&mut self, loader: Loader) {
+        self.create.loader = loader;
+        self.create.version_mode = if loader == Loader::Fabric {
+            VersionMode::Stable
+        } else {
+            VersionMode::Latest
+        };
+        self.create.loader_version.clear();
+        self.create.error = None;
+        self.fetch_loader_versions();
+    }
+
+    pub fn save(&self) {
+        let _ = self.data.save(&self.paths);
+    }
+
+    pub fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: false,
+            at: Instant::now(),
+        });
+    }
+
+    pub fn notify_error(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: true,
+            at: Instant::now(),
+        });
+    }
+
+    pub fn set_language(&mut self, lang: crate::i18n::Lang, ctx: &egui::Context) {
+        crate::i18n::set_lang(lang);
+        self.data.lang = crate::i18n::lang_code().to_owned();
+        self.save();
+        ctx.request_repaint();
+    }
+
+    pub fn set_theme(&mut self, choice: ThemeChoice, ctx: &egui::Context) {
+        self.theme_choice = choice;
+        self.pending_theme = Some(choice);
+        self.data.theme = match choice {
+            ThemeChoice::Oled => "oled",
+            ThemeChoice::Dark => "dark",
+            ThemeChoice::Light => "light",
+            ThemeChoice::System => "system",
+        }
+        .to_owned();
+        self.save();
+        ctx.request_repaint();
+    }
+
+    pub fn change_data_dir(&mut self) {
+        let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choose Ferrum Launcher data folder")
+            .pick_folder()
+        else {
+            return;
+        };
+        match crate::model::set_data_dir(&folder) {
+            Ok(()) => self.notify(tr("Data folder saved. Restart the launcher to apply it.")),
+            Err(error) => self.notify_error(format!("Could not save data folder: {error}")),
+        }
+    }
+
+    pub fn restart_launcher(&mut self) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+            std::process::exit(0);
+        }
+    }
+
+    pub fn rescan_java(&mut self) {
+        self.java = mc::detect_java(17, self.data.java_path.as_deref());
+        self.java_list = mc::detect_all_java();
+    }
+
+    pub fn select_java(&mut self, path: &std::path::Path) {
+        self.data.java_path = Some(path.display().to_string());
+        self.save();
+        self.rescan_java();
+        self.notify(tr("Java installation selected"));
+    }
+
+    pub fn save_account(&mut self) {
+        let name = self.account_buf.trim().to_owned();
+        if !is_valid_username(&name) {
+            self.notify_error(tr("Nickname must be 3–16 characters: a-z, 0-9 or _"));
+            return;
+        }
+        if !self.data.accounts.iter().any(|account| account == &name) {
+            self.data.accounts.push(name.clone());
+        }
+        self.data.account = name;
+        self.account_editing = false;
+        self.account_modal = false;
+        self.account_menu = false;
+        self.save();
+        self.notify(tr("Offline nickname saved"));
+    }
+
+    pub fn switch_account(&mut self, name: &str) {
+        if !self.data.accounts.iter().any(|account| account == name) {
+            return;
+        }
+        self.data.account = name.to_owned();
+        self.account_menu = false;
+        self.save();
+    }
+
+    pub fn delete_account(&mut self, name: &str) {
+        if self.data.accounts.len() <= 1 {
+            return;
+        }
+        self.data.accounts.retain(|account| account != name);
+        if self.data.account == name {
+            if let Some(next) = self.data.accounts.first().cloned() {
+                self.data.account = next;
+            }
+        }
+        self.save();
+    }
+
+    pub fn create_instance(&mut self) {
+        self.create.error = None;
+        let name = self.create.name.trim().to_owned();
+        if name.is_empty() {
+            self.create.error = Some("Give the instance a name".to_owned());
+            return;
+        }
+        if name.chars().count() > 48 {
+            self.create.error = Some(tr("Instance name is too long").to_owned());
+            return;
+        }
+        let loader_version = match self.create.loader {
+            Loader::Vanilla => String::new(),
+            _ => match self.create.version_mode {
+                VersionMode::Stable => "stable".to_owned(),
+                VersionMode::Latest => "latest".to_owned(),
+                VersionMode::Other => {
+                    let value = self.create.loader_version.trim().to_owned();
+                    if value.is_empty() {
+                        self.create.error =
+                            Some("Enter a loader version or pick Latest".to_owned());
+                        return;
+                    }
+                    value
+                }
+            },
+        };
+        let mut inst = Instance::new(
+            name,
+            self.create.mc.clone(),
+            self.create.loader,
+            loader_version,
+        );
+        inst.icon_seed = self.create.icon_seed;
+        inst.icon_path = self.create.icon_path.clone();
+        let id = inst.id.clone();
+        self.data.instances.push(inst);
+        self.save();
+        self.previous_page = None;
+        self.selected = Some(id);
+        self.page = Page::Instance;
+        self.tab = InstanceTab::Content;
+        self.notify(tr("Instance created — press Play to install it"));
+    }
+
+    pub fn on_mc_changed(&mut self) {
+        self.create.mc_touched = true;
+        self.create.version_mode = if self.create.loader == Loader::Fabric {
+            VersionMode::Stable
+        } else {
+            VersionMode::Latest
+        };
+        self.create.loader_version.clear();
+        self.create.error = None;
+        self.fetch_loader_versions();
+    }
+
+    pub fn fetch_loader_versions(&mut self) {
+        let loader = self.create.loader;
+        if loader == Loader::Vanilla {
+            return;
+        }
+        let mc = self.create.mc.clone();
+        if self
+            .loader_versions_for
+            .as_ref()
+            .map(|(cached_loader, cached_mc)| *cached_loader == loader && cached_mc == &mc)
+            .unwrap_or(false)
+            && !self.loader_versions.is_empty()
+        {
+            return;
+        }
+        self.loader_versions_for = Some((loader, mc.clone()));
+        self.loader_versions.clear();
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = mc::loader_versions(&http, loader, &mc);
+            let _ = tx.send(Event::LoaderVersions { loader, mc, result });
+        });
+    }
+
+    pub fn toggle_mod(&mut self, id: &str, file: &str, enable: bool) {
+        if let Some(inst) = self.data.instance(id).cloned() {
+            mc::toggle_mod(&inst, &self.paths, file, enable);
+        }
+    }
+
+    pub fn open_catalog(&mut self, id: &str) {
+        if self.data.instance(id).is_none() {
+            return;
+        }
+        self.catalog = Some(CatalogState {
+            instance_id: id.to_owned(),
+            project_type: "mod".to_owned(),
+            query: String::new(),
+            results: Vec::new(),
+            total_hits: 0,
+            loading: false,
+            error: None,
+            seq: 0,
+            source: CatalogSource::Modrinth,
+            sort: CatalogSort::Relevance,
+            category: None,
+            page: 0,
+            icon_paths: HashMap::new(),
+            project: None,
+        });
+        self.catalog_search();
+    }
+
+    pub fn catalog_search(&mut self) {
+        let Some(catalog) = self.catalog.as_mut() else {
+            return;
+        };
+        catalog.seq += 1;
+        catalog.loading = true;
+        catalog.error = None;
+        let seq = catalog.seq;
+        let query = catalog.query.clone();
+        let project_type = catalog.project_type.clone();
+        let instance_id = catalog.instance_id.clone();
+        let source = catalog.source;
+        let sort = catalog.sort;
+        let category = catalog.category.clone();
+        let page = catalog.page;
+        let Some(inst) = self.data.instance(&instance_id).cloned() else {
+            return;
+        };
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let key = self.data.curseforge_api_key.clone();
+        std::thread::spawn(move || {
+            let result = match source {
+                CatalogSource::Modrinth => {
+                    let loader = crate::modrinth::modrinth_loader(inst.loader);
+                    crate::modrinth::search_filtered(
+                        &http,
+                        &query,
+                        &project_type,
+                        &inst.mc,
+                        loader,
+                        category.as_deref(),
+                        match sort {
+                            CatalogSort::Relevance => crate::modrinth::SearchSort::Relevance,
+                            CatalogSort::Downloads => crate::modrinth::SearchSort::Downloads,
+                            CatalogSort::Newest => crate::modrinth::SearchSort::Newest,
+                            CatalogSort::Updated => crate::modrinth::SearchSort::Updated,
+                        },
+                        page * 20,
+                        20,
+                    )
+                }
+                CatalogSource::CurseForge => crate::curseforge::search(
+                    &http,
+                    &key,
+                    &query,
+                    &project_type,
+                    &inst.mc,
+                    inst.loader,
+                    match sort {
+                        CatalogSort::Downloads => 6,
+                        CatalogSort::Updated | CatalogSort::Newest => 3,
+                        CatalogSort::Relevance => 2,
+                    },
+                    page * 20,
+                    20,
+                ),
+            };
+            let _ = tx.send(Event::CatalogResults { seq, result });
+        });
+    }
+
+    pub fn open_catalog_project(&mut self, hit: crate::modrinth::SearchHit) {
+        let Some(catalog) = self.catalog.as_ref() else {
+            return;
+        };
+        let instance_id = catalog.instance_id.clone();
+        let project_type = catalog.project_type.clone();
+        let Some(inst) = self.data.instance(&instance_id).cloned() else {
+            return;
+        };
+        let project_id = hit.project_id.clone();
+        if let Some(catalog) = self.catalog.as_mut() {
+            catalog.project = Some(CatalogProjectView {
+                hit: hit.clone(),
+                project: None,
+                versions: Vec::new(),
+                loading: true,
+                error: None,
+            });
+        }
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let key = self.data.curseforge_api_key.clone();
+        std::thread::spawn(move || {
+            let result = if project_id.starts_with("cf:") {
+                crate::curseforge::project(&http, &key, &project_id, &project_type).and_then(
+                    |project| {
+                        crate::curseforge::versions(
+                            &http,
+                            &key,
+                            &project_id,
+                            &inst.mc,
+                            &project_type,
+                            inst.loader,
+                        )
+                        .map(|versions| (project, versions))
+                    },
+                )
+            } else {
+                crate::modrinth::project(&http, &project_id).and_then(|project| {
+                    crate::modrinth::versions(
+                        &http,
+                        &project_id,
+                        &inst.mc,
+                        crate::modrinth::modrinth_loader(inst.loader),
+                        &project.project_type,
+                    )
+                    .map(|versions| (project, versions))
+                })
+            };
+            let _ = tx.send(Event::CatalogProject { project_id, result });
+        });
+    }
+
+    pub fn install_catalog_project(&mut self, hit: crate::modrinth::SearchHit) {
+        if self.content_busy.is_some() {
+            self.notify("Another content install is already running");
+            return;
+        }
+        let Some(catalog) = self.catalog.as_ref() else {
+            return;
+        };
+        let instance_id = catalog.instance_id.clone();
+        let project_type = catalog.project_type.clone();
+        let Some(inst) = self.data.instance(&instance_id).cloned() else {
+            return;
+        };
+        let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
+        let title = hit.title.clone();
+        let key = self.data.curseforge_api_key.clone();
+        let is_cf = hit.project_id.starts_with("cf:");
+        self.content_busy = Some(ContentBusy {
+            instance_id,
+            title: format!("Installing {title}"),
+            done: false,
+            error: None,
+            started: Instant::now(),
+        });
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        let project_id = hit.project_id.clone();
+        let icon = hit.icon_url.clone();
+        std::thread::spawn(move || {
+            let result = if is_cf {
+                crate::curseforge::install(
+                    &http,
+                    &key,
+                    &paths,
+                    &inst,
+                    &project_id,
+                    None,
+                    &title,
+                    icon.as_deref(),
+                    &project_type,
+                )
+            } else {
+                crate::modrinth::install_project(
+                    &http,
+                    &paths,
+                    &inst,
+                    &project_id,
+                    &title,
+                    icon.as_deref(),
+                    &project_type,
+                    &inst.mc,
+                    loader.as_deref(),
+                )
+            };
+            let _ = tx.send(Event::ContentDone {
+                instance_id: inst.id.clone(),
+                result,
+            });
+        });
+    }
+
+    pub fn install_catalog_version(&mut self, version_id: &str) {
+        if self.content_busy.is_some() {
+            self.notify("Another content install is already running");
+            return;
+        }
+        let Some(catalog) = self.catalog.as_ref() else {
+            return;
+        };
+        let Some(view) = catalog.project.as_ref() else {
+            return;
+        };
+        let Some(inst) = self.data.instance(&catalog.instance_id).cloned() else {
+            return;
+        };
+        let project_type = catalog.project_type.clone();
+        let title = view.hit.title.clone();
+        let icon = view.hit.icon_url.clone();
+        let project_id = view.hit.project_id.clone();
+        let version_id = version_id.to_owned();
+        let key = self.data.curseforge_api_key.clone();
+        let is_cf = version_id.starts_with("cf:");
+        self.content_busy = Some(ContentBusy {
+            instance_id: inst.id.clone(),
+            title: format!("Installing {title}"),
+            done: false,
+            error: None,
+            started: Instant::now(),
+        });
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = if is_cf {
+                let file_id = version_id.strip_prefix("cf:").unwrap_or(&version_id);
+                crate::curseforge::install(
+                    &http,
+                    &key,
+                    &paths,
+                    &inst,
+                    &project_id,
+                    Some(file_id),
+                    &title,
+                    icon.as_deref(),
+                    &project_type,
+                )
+            } else {
+                crate::modrinth::install_project_version(
+                    &http,
+                    &paths,
+                    &inst,
+                    &project_id,
+                    &version_id,
+                    &title,
+                    icon.as_deref(),
+                    &project_type,
+                    crate::modrinth::modrinth_loader(inst.loader),
+                )
+            };
+            let _ = tx.send(Event::ContentDone {
+                instance_id: inst.id.clone(),
+                result,
+            });
+        });
+    }
+
+    pub fn import_prism_instance(&mut self) {
+        let Some(folder) = rfd::FileDialog::new()
+            .set_title("Select a Prism / MultiMC instance folder")
+            .pick_folder()
+        else {
+            return;
+        };
+        let pack_path = folder.join("mmc-pack.json");
+        if !pack_path.exists() {
+            self.notify_error("This folder has no mmc-pack.json (not a Prism/MultiMC instance)");
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(&pack_path) else {
+            self.notify_error("Could not read mmc-pack.json");
+            return;
+        };
+        let Ok(pack) = serde_json::from_str::<serde_json::Value>(&text) else {
+            self.notify_error("Invalid mmc-pack.json");
+            return;
+        };
+        let components = pack
+            .get("components")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut mc = String::new();
+        let mut loader = Loader::Vanilla;
+        let mut loader_version = String::new();
+        for component in components {
+            let uid = component
+                .get("uid")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let version = component
+                .get("version")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            match uid {
+                "net.minecraft" => mc = version,
+                "net.minecraftforge" => {
+                    loader = Loader::Forge;
+                    loader_version = version;
+                }
+                "net.neoforged" | "net.neoforged.loader" => {
+                    loader = Loader::NeoForge;
+                    loader_version = version;
+                }
+                "net.fabricmc.fabric-loader" => {
+                    loader = Loader::Fabric;
+                    loader_version = version;
+                }
+                "org.quiltmc.quilt-loader" => {
+                    loader = Loader::Quilt;
+                    loader_version = version;
+                }
+                _ => {}
+            }
+        }
+        if mc.is_empty() {
+            self.notify_error("Could not detect the Minecraft version in mmc-pack.json");
+            return;
+        }
+        let mut name = folder
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Imported instance".to_owned());
+        if let Ok(cfg) = std::fs::read_to_string(folder.join("instance.cfg")) {
+            if let Some(line) = cfg.lines().find(|line| line.trim_start().starts_with("name=")) {
+                let value = line.split_once('=').map(|(_, value)| value.trim()).unwrap_or("");
+                if !value.is_empty() {
+                    name = value.to_owned();
+                }
+            }
+        }
+        let inst = Instance::new(name, mc, loader, loader_version);
+        let source = if folder.join("minecraft").is_dir() {
+            folder.join("minecraft")
+        } else if folder.join(".minecraft").is_dir() {
+            folder.join(".minecraft")
+        } else {
+            folder.clone()
+        };
+        let target = self.paths.instance_dir(&inst);
+        if let Err(error) = copy_dir(&source, &target) {
+            self.notify_error(format!("Could not copy Prism instance: {error}"));
+            return;
+        }
+        let id = inst.id.clone();
+        self.data.instances.push(inst);
+        self.save();
+        self.previous_page = None;
+        self.selected = Some(id.clone());
+        self.page = Page::Instance;
+        self.tab = InstanceTab::Content;
+        self.notify(tr("Prism instance imported — press Play to install the loader"));
+    }
+
+    pub fn open_modpack_catalog(&mut self) {
+        let Some(instance) = self.data.instances.first().cloned() else {
+            self.notify_error("Create or import an instance first");
+            return;
+        };
+        self.page = Page::Home;
+        self.previous_page = None;
+        self.create_step = CreateStep::Choose;
+        self.open_catalog(&instance.id);
+        if let Some(catalog) = self.catalog.as_mut() {
+            catalog.project_type = "modpack".to_owned();
+            catalog.results.clear();
+        }
+        self.catalog_search();
+    }
+
+    pub fn install_modpack(&mut self, hit: crate::modrinth::SearchHit) {
+        if self.content_busy.is_some() {
+            self.notify("Another content install is already running");
+            return;
+        }
+        let versions = match crate::modrinth::versions_all(&self.http, &hit.project_id) {
+            Ok(versions) => versions,
+            Err(error) => {
+                self.notify_error(format!("Could not load modpack versions: {error}"));
+                return;
+            }
+        };
+        let Some(version) = versions.into_iter().next() else {
+            self.notify_error("Modpack has no versions");
+            return;
+        };
+        let loader = version
+            .loaders
+            .iter()
+            .find_map(|loader| match loader.as_str() {
+                "forge" => Some(Loader::Forge),
+                "neoforge" => Some(Loader::NeoForge),
+                "fabric" => Some(Loader::Fabric),
+                "quilt" => Some(Loader::Quilt),
+                _ => None,
+            })
+            .unwrap_or(Loader::Fabric);
+        let mc = version
+            .game_versions
+            .first()
+            .cloned()
+            .or_else(|| {
+                self.catalog
+                    .as_ref()
+                    .and_then(|catalog| self.data.instance(&catalog.instance_id))
+                    .map(|inst| inst.mc.clone())
+            })
+            .unwrap_or_else(|| "1.20.1".to_owned());
+        let mut inst = Instance::new(hit.title.clone(), mc, loader, "stable".to_owned());
+        inst.icon_seed = None;
+        let instance_id = inst.id.clone();
+        self.data.instances.push(inst.clone());
+        self.save();
+        self.content_busy = Some(ContentBusy {
+            instance_id: instance_id.clone(),
+            title: format!("Installing modpack {}", hit.title),
+            done: false,
+            error: None,
+            started: Instant::now(),
+        });
+        self.pending_modpack_install = Some(instance_id.clone());
+        self.previous_page = None;
+        self.selected = Some(instance_id.clone());
+        self.page = Page::Instance;
+        self.tab = InstanceTab::Content;
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::modrinth::install_modpack_files(&http, &paths, &inst, &version);
+            let _ = tx.send(Event::ContentDone {
+                instance_id,
+                result,
+            });
+        });
+    }
+
+    pub fn update_content(&mut self, id: &str) {
+        if self.content_busy.is_some() {
+            self.notify("Another content install is already running");
+            return;
+        }
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
+        self.content_busy = Some(ContentBusy {
+            instance_id: id.to_owned(),
+            title: "Checking content updates".to_owned(),
+            done: false,
+            error: None,
+            started: Instant::now(),
+        });
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::modrinth::update_all(&http, &paths, &inst, loader.as_deref())
+                .map(|count| format!("Updated {count} project(s)"));
+            let _ = tx.send(Event::ContentDone {
+                instance_id: inst.id.clone(),
+                result,
+            });
+        });
+    }
+
+    pub fn toggle_content_entry(&mut self, id: &str, project_id: &str, enabled: bool) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        match crate::modrinth::set_enabled(&self.paths, &inst, project_id, enabled) {
+            Ok(()) => self.notify(if enabled {
+                tr("Content enabled")
+            } else {
+                tr("Content disabled")
+            }),
+            Err(error) => self.notify_error(format!("Could not toggle content: {error}")),
+        }
+    }
+
+    pub fn delete_content_entry(&mut self, id: &str, project_id: &str) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        match crate::modrinth::delete_entry(&self.paths, &inst, project_id) {
+            Ok(()) => self.notify(tr("Content deleted")),
+            Err(error) => self.notify_error(format!("Could not delete content: {error}")),
+        }
+    }
+
+    pub fn install_for(&self, id: &str) -> Option<&InstallUi> {
+        self.installs.iter().find(|install| install.instance_id == id)
+    }
+
+    pub fn dismiss_install(&mut self, id: &str) {
+        self.installs.retain(|install| install.instance_id != id);
+        self.save_jobs();
+    }
+
+    fn jobs_path(&self) -> std::path::PathBuf {
+        self.paths.root.join("jobs.json")
+    }
+
+    fn save_jobs(&self) {
+        let jobs: Vec<PersistedJob> = self
+            .installs
+            .iter()
+            .filter(|install| !install.done && install.error.is_none())
+            .map(|install| PersistedJob {
+                instance_id: install.instance_id.clone(),
+                launch_after: install.launch_after,
+            })
+            .collect();
+        let path = self.jobs_path();
+        if jobs.is_empty() {
+            let _ = std::fs::remove_file(path);
+        } else {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(text) = serde_json::to_string_pretty(&jobs) {
+                let _ = std::fs::write(path, text);
+            }
+        }
+    }
+
+    fn resume_jobs(&mut self) {
+        let Ok(text) = std::fs::read_to_string(self.jobs_path()) else {
+            return;
+        };
+        let jobs: Vec<PersistedJob> = serde_json::from_str(&text).unwrap_or_default();
+        for job in jobs {
+            if self.data.instance(&job.instance_id).is_some()
+                && self.install_for(&job.instance_id).is_none()
+                && self.installs.len() < 3
+            {
+                self.start_install(&job.instance_id, job.launch_after);
+            }
+        }
+        self.save_jobs();
+    }
+
+    pub fn start_install(&mut self, id: &str, launch_after: bool) {
+        if self.install_for(id).is_some() {
+            self.notify(tr("This instance is already installing"));
+            return;
+        }
+        if self.installs.len() >= 3 {
+            self.notify(tr("At most 3 installations can run at the same time"));
+            return;
+        }
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+
+        self.installs.push(InstallUi::new(&inst, launch_after));
+        self.save_jobs();
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let java_override = inst
+            .java_path
+            .clone()
+            .or_else(|| self.data.java_path.clone());
+        let tx = Arc::new(Mutex::new(self.tx.clone()));
+        let instance_id = inst.id.clone();
+
+        std::thread::spawn(move || {
+            let emit = {
+                let tx = tx.clone();
+                let id = instance_id.clone();
+                move |msg: InstallMsg| {
+                    let event = match msg {
+                        InstallMsg::Phase(phase) => Event::InstallPhase {
+                            id: id.clone(),
+                            phase,
+                        },
+                        InstallMsg::Progress { current, total } => Event::InstallProgress {
+                            id: id.clone(),
+                            current,
+                            total,
+                        },
+                        InstallMsg::Detail(_) => return,
+                    };
+                    if let Ok(tx) = tx.lock() {
+                        let _ = tx.send(event);
+                    }
+                }
+            };
+
+            let result = mc::install(
+                &http,
+                &paths,
+                &inst,
+                java_override.as_deref(),
+                &emit,
+            );
+            let tx = tx.lock().unwrap();
+            match result {
+                Ok(version) => {
+                    let _ = tx.send(Event::InstallDone {
+                        id: inst.id.clone(),
+                        version,
+                    });
+                }
+                Err(message) => {
+                    let _ = tx.send(Event::InstallError {
+                        id: inst.id.clone(),
+                        message,
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn start_server(&mut self, id: &str) {
+        if self.server.is_some() {
+            self.notify_error(tr("Local server is already running"));
+            return;
+        }
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let config = crate::server::ServerConfig::load(&self.paths, &inst);
+        match crate::server::start(&inst, &self.paths, &config) {
+            Ok(server) => {
+                self.server = Some(server);
+                self.notify(tr("Local server starting…"));
+            }
+            Err(error) => self.notify_error(error),
+        }
+    }
+
+    pub fn stop_server(&mut self) {
+        if let Some(server) = &mut self.server {
+            server.request_stop();
+            self.notify(tr("Stopping local server…"));
+        }
+    }
+
+    pub fn kill_server(&mut self) {
+        if let Some(server) = &mut self.server {
+            server.kill();
+            self.notify(tr("Local server killed"));
+        }
+    }
+
+    pub fn open_server_settings(&mut self, id: &str) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let config = crate::server::ServerConfig::load(&self.paths, &inst);
+        self.server_config_draft = Some((id.to_owned(), config));
+        self.server_settings_open = true;
+    }
+
+    pub fn save_server_config(&mut self, id: &str, config: crate::server::ServerConfig) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        match config.save(&self.paths, &inst) {
+            Ok(()) => {
+                self.server_settings_open = false;
+                self.server_config_draft = None;
+                self.notify(tr("Server settings saved"));
+            }
+            Err(error) => self.notify_error(error),
+        }
+    }
+
+    pub fn start_game(&mut self, id: &str) {
+        self.start_game_inner(id, &[]);
+    }
+
+    pub fn play_world(&mut self, id: &str, world: &str) {
+        self.start_game_inner(
+            id,
+            &[
+                "--quickPlaySingleplayer".to_owned(),
+                world.to_owned(),
+            ],
+        );
+    }
+
+    pub fn delete_world(&mut self, id: &str, world: &str) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let dir = self.paths.instance_dir(&inst).join("saves").join(world);
+        if dir.exists() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => self.notify(format!("World \"{world}\" deleted")),
+                Err(error) => self.notify_error(format!("Could not delete world: {error}")),
+            }
+        }
+    }
+
+    fn start_game_inner(&mut self, id: &str, extra_game_args: &[String]) {
+        if self.running.is_some() {
+            self.notify("A game is already running");
+            return;
+        }
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        if !mc::is_installed(&inst, &self.paths)
+            || mc::detect_java(
+                mc::required_java(&inst.mc),
+                inst.java_path
+                    .as_deref()
+                    .or(self.data.java_path.as_deref()),
+            )
+            .is_none()
+        {
+            if extra_game_args.is_empty() {
+                self.start_install(id, true);
+            } else {
+                self.notify("Install the instance once, then use Play on a world");
+            }
+            return;
+        }
+        match mc::launch_with_args(
+            &inst,
+            &self.paths,
+            &self.data.account,
+            self.data.memory_mb,
+            self.data.java_path.as_deref(),
+            extra_game_args,
+        ) {
+            Ok(child) => {
+                if let Some(instance) = self.data.instance_mut(id) {
+                    instance.last_played = Some(now_secs());
+                }
+                self.save();
+                self.running = Some(RunningGame {
+                    instance_id: id.to_owned(),
+                    child,
+                    started: Instant::now(),
+                });
+                self.notify(format!("Launching {}", inst.name));
+            }
+            Err(error) => {
+                log_error(&self.paths.root, &format!("launch {id}: {error}"));
+                self.notify_error(format!("Launch failed: {error}"));
+            }
+        }
+    }
+
+    pub fn stop_game(&mut self) {
+        let Some(mut running) = self.running.take() else {
+            return;
+        };
+        let _ = running.child.kill();
+        let _ = running.child.wait();
+        let elapsed = running.started.elapsed().as_secs();
+        let instance = self.data.instance(&running.instance_id).cloned();
+        if let Some(instance) = self.data.instance_mut(&running.instance_id) {
+            instance.playtime += elapsed;
+            instance.last_played = Some(now_secs());
+        }
+        self.save();
+        if let Some(instance) = instance {
+            mc::run_post_exit_hook(&instance, &self.paths);
+        }
+        self.notify(tr("Game stopped"));
+    }
+
+    fn finish_running(&mut self, instance_id: &str, elapsed: u64, code: Option<i32>) {
+        let instance = self.data.instance(instance_id).cloned();
+        if let Some(instance) = self.data.instance_mut(instance_id) {
+            instance.playtime += elapsed;
+            instance.last_played = Some(now_secs());
+        }
+        self.save();
+        if let Some(instance) = instance {
+            mc::run_post_exit_hook(&instance, &self.paths);
+        }
+        match code {
+            Some(0) | None => self.notify(tr("Game closed")),
+            Some(code) => self.notify(format!("Game exited with code {code}")),
+        }
+    }
+
+    fn poll_events(&mut self, ctx: &egui::Context) {
+        let mut any = false;
+        let mut to_launch: Option<String> = None;
+        while let Ok(event) = self.rx.try_recv() {
+            any = true;
+            match event {
+                Event::InstallPhase { id, phase } => {
+                    if let Some(install) = self
+                        .installs
+                        .iter_mut()
+                        .find(|install| install.instance_id == id)
+                    {
+                        install.phase = phase;
+                        install.current = 0;
+                        install.total = 0;
+                    }
+                }
+                Event::InstallProgress {
+                    id,
+                    current,
+                    total,
+                } => {
+                    if let Some(install) = self
+                        .installs
+                        .iter_mut()
+                        .find(|install| install.instance_id == id)
+                    {
+                        install.current = current;
+                        install.total = total;
+                    }
+                }
+                Event::InstallDone { id, version } => {
+                    let launch_after = if let Some(install) = self
+                        .installs
+                        .iter_mut()
+                        .find(|install| install.instance_id == id)
+                    {
+                        install.done = true;
+                        install.phase = tr("Installed").to_owned();
+                        install.current = 1;
+                        install.total = 1;
+                        install.done_at = Some(Instant::now());
+                        install.launch_after
+                    } else {
+                        false
+                    };
+                    if let Some(inst) = self.data.instance_mut(&id) {
+                        let actual = match inst.loader {
+                            Loader::Forge => version
+                                .split_once("-forge-")
+                                .map(|(_, value)| value.to_owned()),
+                            Loader::NeoForge => version
+                                .strip_prefix("neoforge-")
+                                .or_else(|| {
+                                    version
+                                        .split_once("-forge-")
+                                        .map(|(_, value)| value)
+                                })
+                                .map(|v| v.to_owned()),
+                            Loader::Fabric => version
+                                .strip_prefix("fabric-loader-")
+                                .and_then(|rest| rest.rsplit_once('-'))
+                                .map(|(value, _)| value.to_owned()),
+                            Loader::Quilt => version
+                                .strip_prefix("quilt-loader-")
+                                .and_then(|rest| rest.rsplit_once('-'))
+                                .map(|(value, _)| value.to_owned()),
+                            Loader::Vanilla => None,
+                        };
+                        if let Some(actual) = actual {
+                            if !actual.is_empty()
+                                && (inst.loader_version.is_empty()
+                                    || matches!(
+                                        inst.loader_version.as_str(),
+                                        "stable" | "latest" | "recommended"
+                                    ))
+                            {
+                                inst.loader_version = actual;
+                            }
+                        }
+                    }
+                    self.save();
+                    self.save_jobs();
+                    if launch_after {
+                        to_launch = Some(id);
+                    }
+                }
+                Event::Versions(versions) => {
+                    if !versions.is_empty() {
+                        if !self.create.mc_touched || self.create.mc.is_empty() {
+                            self.create.mc = versions[0].clone();
+                            self.fetch_loader_versions();
+                        }
+                        self.mc_versions = versions;
+                    }
+                }
+                Event::LoaderVersions { loader, mc, result } => {
+                    if self.create.loader == loader && self.create.mc == mc {
+                        self.loader_versions = result.unwrap_or_default();
+                    }
+                }
+                Event::CatalogResults { seq, result } => {
+                    if let Some(catalog) = self.catalog.as_mut() {
+                        if catalog.seq == seq {
+                            catalog.loading = false;
+                            match result {
+                                Ok(response) => {
+                                    catalog.results = response.hits;
+                                    catalog.total_hits = response.total_hits;
+                                    let urls: Vec<String> = catalog
+                                        .results
+                                        .iter()
+                                        .filter_map(|hit| hit.icon_url.clone())
+                                        .filter(|url| !catalog.icon_paths.contains_key(url))
+                                        .collect();
+                                    if !urls.is_empty() {
+                                        let http = self.http.clone();
+                                        let paths = self.paths.clone();
+                                        let tx = self.tx.clone();
+                                        std::thread::spawn(move || {
+                                            for url in urls {
+                                                if let Some(path) =
+                                                    download_icon(&http, &paths, &url)
+                                                {
+                                                    let _ = tx.send(Event::CatalogIcon {
+                                                        url,
+                                                        path,
+                                                    });
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                                Err(error) => catalog.error = Some(error),
+                            }
+                        }
+                    }
+                }
+                Event::CatalogProject { project_id, result } => {
+                    if let Some(catalog) = self.catalog.as_mut() {
+                        let Some(view) = catalog.project.as_mut() else {
+                            continue;
+                        };
+                        if view.hit.project_id != project_id {
+                            continue;
+                        }
+                        view.loading = false;
+                        match result {
+                            Ok((project, versions)) => {
+                                view.project = Some(project);
+                                view.versions = versions;
+                            }
+                            Err(error) => view.error = Some(error),
+                        }
+                    }
+                }
+                Event::CatalogIcon { url, path } => {
+                    if let Some(catalog) = self.catalog.as_mut() {
+                        catalog.icon_paths.insert(url, path);
+                    }
+                }
+                Event::ContentDone {
+                    instance_id,
+                    result,
+                } => {
+                    match result {
+                        Ok(message) => {
+                            if let Some(busy) = self.content_busy.as_mut() {
+                                busy.done = true;
+                                busy.title = message.clone();
+                            }
+                            self.notify(message);
+                            if self.pending_modpack_install.as_deref()
+                                == Some(instance_id.as_str())
+                            {
+                                self.pending_modpack_install = None;
+                                self.open_instance(&instance_id);
+                                self.start_install(&instance_id, false);
+                            }
+                        }
+                        Err(error) => {
+                            if let Some(busy) = self.content_busy.as_mut() {
+                                busy.done = true;
+                                busy.error = Some(error.clone());
+                            }
+                            if self.pending_modpack_install.as_deref()
+                                == Some(instance_id.as_str())
+                            {
+                                self.pending_modpack_install = None;
+                            }
+                            self.notify_error(error);
+                        }
+                    }
+                }
+                Event::InstallError { id, message } => {
+                    if let Some(install) = self
+                        .installs
+                        .iter_mut()
+                        .find(|install| install.instance_id == id)
+                    {
+                        install.error = Some(message.clone());
+                        install.phase = "Installation failed".to_owned();
+                    }
+                    self.save_jobs();
+                    log_error(&self.paths.root, &format!("install {id}: {message}"));
+                    self.notify_error(message);
+                }
+            }
+        }
+
+        if let Some(id) = to_launch {
+            self.start_game(&id);
+        }
+
+        if any {
+            ctx.request_repaint();
+        }
+
+        // Auto-hide successful install toasts; errors stay until closed.
+        let before = self.installs.len();
+        self.installs.retain(|install| {
+            !(install.done
+                && install.error.is_none()
+                && install
+                    .done_at
+                    .map(|done_at| done_at.elapsed() > Duration::from_secs(6))
+                    .unwrap_or(false))
+        });
+        if self.installs.len() != before {
+            self.save_jobs();
+        }
+
+        // Notice auto-hide.
+        if let Some(notice) = &self.notice {
+            if notice.at.elapsed() > Duration::from_secs(5) {
+                self.notice = None;
+            }
+        }
+        if let Some(busy) = &self.content_busy {
+            if busy.done && busy.started.elapsed() > Duration::from_secs(8) {
+                self.content_busy = None;
+            }
+        }
+
+        // Check the game process.
+        let mut exited = None;
+        if let Some(running) = &mut self.running {
+            match running.child.try_wait() {
+                Ok(Some(status)) => exited = Some((
+                    running.instance_id.clone(),
+                    running.started.elapsed().as_secs(),
+                    status.code(),
+                )),
+                Ok(None) => {}
+                Err(_) => {}
+            }
+        }
+        if let Some((id, elapsed, code)) = exited {
+            self.running = None;
+            self.finish_running(&id, elapsed, code);
+        }
+
+        // Check the local server process.
+        let mut server_exited = None;
+        if let Some(server) = &mut self.server {
+            match server.child.try_wait() {
+                Ok(Some(status)) => {
+                    server_exited = Some((
+                        server.instance_id.clone(),
+                        server.started.elapsed().as_secs(),
+                        status.code(),
+                    ))
+                }
+                Ok(None) => {}
+                Err(_) => {}
+            }
+        }
+        if let Some((id, elapsed, code)) = server_exited {
+            self.server = None;
+            let name = self
+                .data
+                .instance(&id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| tr("Local server").to_owned());
+            let reason = code
+                .map(|code| format!("code {code}"))
+                .unwrap_or_else(|| tr("stopped").to_owned());
+            self.notify(format!(
+                "{} {} ({reason}, {}s)",
+                name,
+                tr("server stopped"),
+                elapsed
+            ));
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Some(server) = &mut self.server {
+            let _ = server.child.kill();
+        }
+    }
+}
+
+fn non_empty(value: String) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_owned())
+    }
+}
+
+fn icon_hash(url: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in url.bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn cached_icon_path(paths: &Paths, url: &str) -> Option<std::path::PathBuf> {
+    let hash = icon_hash(url);
+    let dir = paths.root.join("cache").join("icons");
+    for extension in ["png", "jpg", "webp", "gif"] {
+        let cached = dir.join(format!("{hash:016x}.{extension}"));
+        if cached.exists() {
+            return Some(cached);
+        }
+    }
+    None
+}
+
+fn download_icon(http: &Http, paths: &Paths, url: &str) -> Option<String> {
+    if let Some(cached) = cached_icon_path(paths, url) {
+        return Some(cached.display().to_string());
+    }
+    let hash = icon_hash(url);
+    let dir = paths.root.join("cache").join("icons");
+    std::fs::create_dir_all(&dir).ok()?;
+    let bytes = http.get_bytes(url).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let extension = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "png"
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        "jpg"
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "webp"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else {
+        "png"
+    };
+    let path = dir.join(format!("{hash:016x}.{extension}"));
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(path.display().to_string())
+}
+
+fn copy_dir(source: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir(&path, &destination)?;
+        } else if path.is_file() {
+            std::fs::copy(&path, &destination)?;
+        }
+    }
+    Ok(())
+}
+
+fn detect_os_version() -> String {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "ver"]);
+        crate::win::hide_console(&mut command);
+        if let Ok(output) = command.output() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            if let Some(start) = text.find("Version ") {
+                if let Some(end) = text[start..].find(']') {
+                    return format!("Windows {}", &text[start + 8..start + end]);
+                }
+            }
+        }
+        "Windows".to_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::consts::OS.to_owned()
+    }
+}
+
+fn log_error(root: &std::path::Path, message: &str) {
+    use std::io::Write;
+    let path = root.join("launcher.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "[{}] {message}", now_secs());
+    }
+}
+
+#[cfg(windows)]
+fn set_title_bar_theme(light: bool) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            attribute: u32,
+            value: *const c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    let title: Vec<u16> = std::ffi::OsStr::new("Ferrum Launcher")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd.is_null() {
+            return false;
+        }
+        let dark: i32 = if light { 0 } else { 1 };
+        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 2004+); 19 on older builds.
+        let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const i32 as *const c_void, 4);
+        let _ = DwmSetWindowAttribute(hwnd, 19, &dark as *const i32 as *const c_void, 4);
+        // Win11: caption + border (COLORREF is 0x00BBGGRR).
+        let (caption, border): (u32, u32) = if light {
+            (0x00f8_f5f4, 0x00e0_e2ea)
+        } else {
+            (0x0011_1113, 0x000d_0a0a)
+        };
+        let _ = DwmSetWindowAttribute(hwnd, 35, &caption as *const u32 as *const c_void, 4);
+        let _ = DwmSetWindowAttribute(hwnd, 34, &border as *const u32 as *const c_void, 4);
+    }
+    true
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.window_centered {
+            if let Some(command) = egui::ViewportCommand::center_on_screen(ctx) {
+                ctx.send_viewport_cmd(command);
+                self.window_centered = true;
+            }
+        }
+        let theme_changed = self.pending_theme.is_some();
+        if let Some(choice) = self.pending_theme.take() {
+            theme::set_mode(match choice {
+                ThemeChoice::Oled => theme::Mode::Oled,
+                ThemeChoice::Dark => theme::Mode::Dark,
+                ThemeChoice::Light => theme::Mode::Light,
+                ThemeChoice::System => theme::Mode::System,
+            });
+            theme::install_style(ctx);
+            #[cfg(windows)]
+            {
+                self.titlebar_dark = set_title_bar_theme(theme::is_light());
+            }
+            ctx.request_repaint();
+        }
+        if !self.titlebar_dark {
+            #[cfg(windows)]
+            {
+                self.titlebar_dark = set_title_bar_theme(theme::is_light());
+            }
+            #[cfg(not(windows))]
+            {
+                self.titlebar_dark = true;
+            }
+        }
+        if matches!(self.page, Page::Create | Page::Settings)
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.close_modal();
+        }
+        self.poll_events(ctx);
+        crate::ui::draw(self, ctx);
+        if theme_changed {
+            ctx.request_repaint();
+        }
+        if !self.installs.is_empty() || self.running.is_some() || self.notice.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+}
+

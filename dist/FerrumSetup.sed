@@ -1,0 +1,32 @@
+[Version]
+Class=IEXPRESS
+SEDVersion=3
+[Options]
+PackagePurpose=InstallApp
+ShowInstallProgramWindow=1
+HideExtractAnimation=0
+UseLongFileName=1
+InsideCompressed=0
+CAB_FixedSize=0
+CAB_ResvCodeSigning=0
+RebootMode=N
+InstallPrompt=
+DisplayLicense=
+FinishMessage=
+TargetName=C:\Users\Tewek\xyinya+\DeepSeek\ferrum-launcher\dist\FerrumSetup.exe
+FriendlyName=Ferrum Launcher Setup
+AppLaunched=wscript.exe install.vbs
+PostInstallCmd=<None>
+AdminQuietInstCmd=
+UserQuietInstCmd=
+SourceFiles=SourceFiles
+[Strings]
+FILE0="FerrumLauncher.exe"
+FILE1="install.vbs"
+FILE2="uninstall.vbs"
+[SourceFiles]
+SourceFiles0=C:\Users\Tewek\xyinya+\DeepSeek\ferrum-launcher\dist\stage\
+[SourceFiles0]
+%FILE0%=
+%FILE1%=
+%FILE2%=

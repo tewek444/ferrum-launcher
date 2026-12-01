@@ -1,0 +1,527 @@
+#![allow(dead_code)]
+
+use crate::model::{Instance, Loader, Paths};
+use crate::modrinth::{self, ContentEntry, SearchHit, SearchResponse};
+use crate::net::Http;
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::Path;
+
+const API: &str = "https://api.curseforge.com/v1";
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfPagination {
+    #[serde(default)]
+    index: u32,
+    #[serde(default)]
+    page_size: u32,
+    #[serde(default)]
+    result_count: u32,
+    #[serde(default)]
+    total_count: u32,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfSearch {
+    #[serde(default)]
+    data: Vec<CfMod>,
+    #[serde(default)]
+    pagination: CfPagination,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfMod {
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    slug: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    download_count: u64,
+    #[serde(default)]
+    logo: Option<CfLogo>,
+    #[serde(default)]
+    links: CfLinks,
+    #[serde(default)]
+    categories: Vec<CfCategory>,
+    #[serde(default)]
+    authors: Vec<CfAuthor>,
+    #[serde(default)]
+    date_created: String,
+    #[serde(default)]
+    date_modified: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfLogo {
+    #[serde(default)]
+    thumbnail_url: String,
+    #[serde(default)]
+    url: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfLinks {
+    #[serde(default)]
+    website_url: String,
+    #[serde(default)]
+    source_url: String,
+    #[serde(default)]
+    issues_url: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfCategory {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfAuthor {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfModResponse {
+    #[serde(default)]
+    data: CfMod,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfFilesResponse {
+    #[serde(default)]
+    data: Vec<CfFile>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfFile {
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    file_name: String,
+    #[serde(default)]
+    file_date: String,
+    #[serde(default)]
+    file_length: u64,
+    #[serde(default)]
+    download_count: u64,
+    #[serde(default)]
+    download_url: Option<String>,
+    #[serde(default)]
+    game_versions: Vec<String>,
+    #[serde(default)]
+    dependencies: Vec<CfDependency>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfDependency {
+    #[serde(default)]
+    mod_id: u64,
+    #[serde(default)]
+    relation_type: u32,
+}
+
+fn headers(key: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("x-api-key", key.trim().to_owned()),
+        ("Accept", "application/json".to_owned()),
+    ]
+}
+
+fn friendly(error: String) -> String {
+    if error.contains("403") || error.to_lowercase().contains("api key") {
+        "CurseForge API key is missing or invalid. Add a valid key in Settings → Resources.".to_owned()
+    } else {
+        error
+    }
+}
+
+fn get_json<T: for<'de> Deserialize<'de>>(
+    http: &Http,
+    url: &str,
+    key: &str,
+) -> Result<T, String> {
+    let owned = headers(key);
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    http.get_json_headers(url, &refs).map_err(friendly)
+}
+
+fn class_id(project_type: &str) -> Option<u32> {
+    match project_type {
+        "mod" | "datapack" => Some(6),
+        "resourcepack" => Some(12),
+        "shader" => Some(6552),
+        "modpack" => Some(4471),
+        _ => None,
+    }
+}
+
+pub fn loader_type(loader: Loader) -> Option<u32> {
+    match loader {
+        Loader::Forge => Some(1),
+        Loader::Fabric => Some(4),
+        Loader::Quilt => Some(5),
+        Loader::NeoForge => Some(6),
+        Loader::Vanilla => None,
+    }
+}
+
+pub fn supported(project_type: &str) -> bool {
+    matches!(project_type, "mod" | "resourcepack" | "shader")
+}
+
+pub fn search(
+    http: &Http,
+    key: &str,
+    query: &str,
+    project_type: &str,
+    mc: &str,
+    loader: Loader,
+    sort: u32,
+    offset: u32,
+    limit: u32,
+) -> Result<SearchResponse, String> {
+    if key.trim().is_empty() {
+        return Err(
+            "CurseForge API key is missing. Add it in Settings → Resources.".to_owned(),
+        );
+    }
+    let Some(class_id) = class_id(project_type) else {
+        return Err("This content type is not available on CurseForge.".to_owned());
+    };
+    let mut url = format!(
+        "{API}/mods/search?gameId=432&classId={class_id}&index={offset}&pageSize={limit}&sortField={sort}&sortOrder=desc"
+    );
+    if !query.trim().is_empty() {
+        url.push_str(&format!("&searchFilter={}", urlencoding::encode(query)));
+    }
+    if supported(project_type) {
+        url.push_str(&format!("&gameVersion={}", urlencoding::encode(mc)));
+        if project_type == "mod" {
+            if let Some(loader_type) = loader_type(loader) {
+                url.push_str(&format!("&modLoaderType={loader_type}"));
+            }
+        }
+    }
+    let response: CfSearch = get_json(http, &url, key)?;
+    let hits = response
+        .data
+        .into_iter()
+        .map(|item| {
+            let icon = item
+                .logo
+                .and_then(|logo| (!logo.thumbnail_url.is_empty()).then_some(logo.thumbnail_url));
+            SearchHit {
+                project_id: format!("cf:{}", item.id),
+                slug: item.slug,
+                title: item.name,
+                description: item.summary,
+                project_type: project_type.to_owned(),
+                author: item
+                    .authors
+                    .first()
+                    .map(|author| author.name.clone())
+                    .unwrap_or_default(),
+                downloads: item.download_count,
+                icon_url: icon,
+                versions: Vec::new(),
+            }
+        })
+        .collect();
+    Ok(SearchResponse {
+        hits,
+        total_hits: response.pagination.total_count,
+    })
+}
+
+fn parse_id(project_id: &str) -> u64 {
+    project_id
+        .strip_prefix("cf:")
+        .unwrap_or(project_id)
+        .parse()
+        .unwrap_or(0)
+}
+
+pub fn project(http: &Http, key: &str, project_id: &str, project_type: &str) -> Result<modrinth::Project, String> {
+    let id = parse_id(project_id);
+    let url = format!("{API}/mods/{id}");
+    let response: CfModResponse = get_json(http, &url, key)?;
+    let item = response.data;
+    let icon = item
+        .logo
+        .and_then(|logo| (!logo.url.is_empty()).then_some(logo.url));
+    Ok(modrinth::Project {
+        id: project_id.to_owned(),
+        title: item.name,
+        slug: item.slug,
+        icon_url: icon,
+        project_type: project_type.to_owned(),
+        description: plain_text(&item.summary),
+        body: plain_text(&item.description),
+        categories: item.categories.into_iter().map(|c| c.name).collect(),
+        downloads: item.download_count,
+        followers: 0,
+        issues_url: (!item.links.issues_url.is_empty()).then_some(item.links.issues_url),
+        source_url: (!item.links.source_url.is_empty()).then_some(item.links.source_url),
+        wiki_url: None,
+        updated: item.date_modified,
+        published: item.date_created,
+        loaders: Vec::new(),
+        game_versions: Vec::new(),
+    })
+}
+
+pub fn versions(
+    http: &Http,
+    key: &str,
+    project_id: &str,
+    mc: &str,
+    project_type: &str,
+    loader: Loader,
+) -> Result<Vec<modrinth::Version>, String> {
+    let id = parse_id(project_id);
+    let mut url = format!("{API}/mods/{id}/files?index=0&pageSize=50");
+    if supported(project_type) {
+        url.push_str(&format!("&gameVersion={}", urlencoding::encode(mc)));
+        if project_type == "mod" {
+            if let Some(loader_type) = loader_type(loader) {
+                url.push_str(&format!("&modLoaderType={loader_type}"));
+            }
+        }
+    }
+    let response: CfFilesResponse = get_json(http, &url, key)?;
+    let mut versions: Vec<modrinth::Version> = response
+        .data
+        .into_iter()
+        .map(|file| {
+            let url = file.download_url.clone().unwrap_or_default();
+            modrinth::Version {
+                id: format!("cf:{}", file.id),
+                project_id: project_id.to_owned(),
+                name: file.display_name.clone(),
+                version_number: file.display_name,
+                game_versions: file.game_versions,
+                loaders: Vec::new(),
+                files: vec![modrinth::VersionFile {
+                    url,
+                    filename: file.file_name,
+                    primary: true,
+                    size: file.file_length,
+                    hashes: modrinth::Hashes::default(),
+                }],
+                dependencies: file
+                    .dependencies
+                    .into_iter()
+                    .filter(|dependency| dependency.relation_type == 3)
+                    .map(|dependency| modrinth::Dependency {
+                        version_id: None,
+                        project_id: Some(format!("cf:{}", dependency.mod_id)),
+                        dependency_type: "required".to_owned(),
+                    })
+                    .collect(),
+                date_published: file.file_date,
+                downloads: file.download_count,
+                changelog: None,
+            }
+        })
+        .collect();
+    versions.retain(|version| !version.files.is_empty() && !version.files[0].url.is_empty());
+    Ok(versions)
+}
+
+pub fn install(
+    http: &Http,
+    key: &str,
+    paths: &Paths,
+    inst: &Instance,
+    project_id: &str,
+    file_id: Option<&str>,
+    title: &str,
+    icon_url: Option<&str>,
+    project_type: &str,
+) -> Result<String, String> {
+    let mut entries = modrinth::read_entries(paths, inst);
+    let mut visited = HashSet::new();
+    let installed = install_one(
+        http,
+        key,
+        paths,
+        inst,
+        project_id,
+        file_id,
+        title,
+        icon_url,
+        project_type,
+        &mut entries,
+        &mut visited,
+    )?;
+    modrinth::write_entries(paths, inst, &entries)?;
+    Ok(installed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_one(
+    http: &Http,
+    key: &str,
+    paths: &Paths,
+    inst: &Instance,
+    project_id: &str,
+    file_id: Option<&str>,
+    title: &str,
+    icon_url: Option<&str>,
+    project_type: &str,
+    entries: &mut Vec<ContentEntry>,
+    visited: &mut HashSet<String>,
+) -> Result<String, String> {
+    let all = versions(http, key, project_id, &inst.mc, project_type, inst.loader)?;
+    let version = match file_id {
+        Some(file_id) => all
+            .into_iter()
+            .find(|version| version.id == format!("cf:{file_id}"))
+            .ok_or_else(|| "Selected file is no longer available".to_owned())?,
+        None => all
+            .into_iter()
+            .next()
+            .ok_or_else(|| "No compatible CurseForge file found".to_owned())?,
+    };
+    if !visited.insert(version.id.clone()) {
+        return Ok(format!("Installed {title}"));
+    }
+    let file = version
+        .files
+        .first()
+        .ok_or_else(|| format!("{title} has no downloadable file"))?;
+    if file.url.is_empty() {
+        return Err(format!(
+            "{title}: the author disabled third-party downloads, install it from the CurseForge site"
+        ));
+    }
+    let file_name = Path::new(&file.filename)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download.jar".to_owned());
+    let dir = paths
+        .instance_dir(inst)
+        .join(modrinth::content_dir(project_type));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = dir.join(&file_name);
+    http.download(
+        &file.url,
+        &target,
+        None,
+        (file.size > 0).then_some(file.size),
+        &mut |_| {},
+    )?;
+    if let Some(index) = entries
+        .iter()
+        .position(|entry| entry.project_id == project_id)
+    {
+        let old = entries.remove(index);
+        if old.file_name != file_name {
+            let _ = std::fs::remove_file(dir.join(old.file_name));
+        }
+    }
+    entries.push(ContentEntry {
+        project_id: project_id.to_owned(),
+        version_id: version.id.clone(),
+        project_type: project_type.to_owned(),
+        title: title.to_owned(),
+        icon_url: icon_url.map(str::to_owned),
+        version_number: version.version_number.clone(),
+        file_name,
+        enabled: true,
+    });
+
+    for dependency in &version.dependencies {
+        let Some(dependency_id) = &dependency.project_id else {
+            continue;
+        };
+        let info = project(http, key, dependency_id, "mod");
+        let dep_title = info
+            .as_ref()
+            .map(|project| project.title.clone())
+            .unwrap_or_else(|_| dependency_id.clone());
+        let dep_icon = info.ok().and_then(|project| project.icon_url);
+        let _ = install_one(
+            http,
+            key,
+            paths,
+            inst,
+            dependency_id,
+            None,
+            &dep_title,
+            dep_icon.as_deref(),
+            "mod",
+            entries,
+            visited,
+        );
+    }
+    Ok(format!("Installed {title} {}", version.version_number))
+}
+
+fn plain_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut in_tag = false;
+    let mut chars = html.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                if matches!(chars.peek(), Some(' ')) {
+                    text.push(' ');
+                }
+            }
+            _ if in_tag => {}
+            '&' => {
+                let mut entity = String::new();
+                while let Some(&next) = chars.peek() {
+                    if next == ';' || entity.len() > 10 {
+                        break;
+                    }
+                    entity.push(next);
+                    chars.next();
+                }
+                if chars.peek() == Some(&';') {
+                    chars.next();
+                }
+                text.push(match entity.as_str() {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    "nbsp" => ' ',
+                    _ => ' ',
+                });
+            }
+            '\n' | '\r' | '\t' => text.push(' '),
+            _ => text.push(ch),
+        }
+    }
+    let mut cleaned = String::with_capacity(text.len());
+    let mut last_space = false;
+    for ch in text.chars() {
+        if ch == ' ' {
+            if !last_space {
+                cleaned.push(ch);
+            }
+            last_space = true;
+        } else {
+            cleaned.push(ch);
+            last_space = false;
+        }
+    }
+    cleaned.trim().to_owned()
+}

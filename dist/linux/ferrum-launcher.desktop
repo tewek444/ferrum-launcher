@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ferrum Launcher
+Comment=Minecraft launcher written in Rust
+Exec=FerrumLauncher
+Icon=ferrum
+Terminal=false
+Categories=Game;
+StartupWMClass=Ferrum Launcher

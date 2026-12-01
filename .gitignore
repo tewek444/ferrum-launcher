@@ -1,0 +1,11 @@
+target/
+tools/zig/
+dist/stage/
+dist/FerrumLauncher.exe
+dist/FerrumSetup.exe
+dist/ferrum-launcher-linux-x86_64.tar.gz
+dist/linux/FerrumLauncher
+*.tmp
+*.ferrum-part
+.DS_Store
+Thumbs.db
