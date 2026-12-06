@@ -5703,7 +5703,7 @@ fn server_chart(
         ),
         Align2::LEFT_CENTER,
         title,
-        theme::semi_font(if compact { 12.0 } else { 13.0 }),
+        theme::semi_font(if compact { 11.0 } else { 11.5 }),
         theme::text(),
     );
     painter.text(
@@ -5718,9 +5718,9 @@ fn server_chart(
     );
     if let Some((left_icon, left_color, right_icon, right_color)) = legend {
         let y = (rect.top() + if compact { 12.0 } else { 15.0 }).round();
-        let size = 17.0;
+        let size = 14.0;
         let x_right = (rect.right() - 14.0 - size * 0.5).round();
-        let x_left = x_right - size - 9.0;
+        let x_left = x_right - size - 8.0;
         paint_svg_in_painter(
             app,
             &painter,
