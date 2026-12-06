@@ -5013,8 +5013,6 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     let folder = config.folder_path(&app.paths, inst);
     let view = server_view(app, inst, &folder);
 
-    server_header(app, ui, inst, &view);
-
     ui.add_space(8.0);
     let row_h = 220.0;
     let metrics_w = 248.0;
@@ -5036,133 +5034,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     }
 }
 
-fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView) {
-    egui::Frame::none()
-        .fill(theme::panel())
-        .stroke(Stroke::new(1.0, theme::border_soft()))
-        .rounding(Rounding::same(11.0))
-        .inner_margin(Margin::symmetric(14.0, 8.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(icon_rect, Rounding::same(10.0), ASTRAL_CHIP_ACTIVE);
-                paint_icon(
-                    ui.painter(),
-                    icon_rect.shrink(12.0),
-                    Icon::Server,
-                    theme::accent(),
-                    1.7,
-                );
-                ui.add_space(12.0);
-                let buttons_w = 96.0 + 104.0 + 96.0 + 34.0 + 8.0 * 4.0;
-                let text_w = (ui.available_width() - buttons_w).max(56.0);
-                let (text_rect, _) = ui.allocate_exact_size(vec2(text_w, 44.0), Sense::hover());
-                let loader = if inst.loader == Loader::Vanilla {
-                    String::new()
-                } else if inst.loader_version.is_empty() {
-                    inst.loader.name().to_owned()
-                } else {
-                    format!("{} {}", inst.loader.name(), inst.loader_version)
-                };
-                let gamemode = translate_gamemode(&view.gamemode);
-                let meta = if loader.is_empty() {
-                    format!("Minecraft {}  •  {}", inst.mc, gamemode)
-                } else {
-                    format!("Minecraft {}  •  {}  •  {}", inst.mc, loader, gamemode)
-                };
-                let text_painter = ui.painter().with_clip_rect(text_rect);
-                let text_x = text_rect.left().round();
-                text_painter.text(
-                    pos2(text_x, (text_rect.top() + 14.0).round()),
-                    Align2::LEFT_CENTER,
-                    &inst.name,
-                    theme::bold_font(17.0),
-                    theme::text(),
-                );
-                text_painter.text(
-                    pos2(text_x, (text_rect.top() + 31.0).round()),
-                    Align2::LEFT_CENTER,
-                    &meta,
-                    theme::regular_font(11.0),
-                    theme::muted(),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if server_action_button(
-                        ui,
-                        &format!("■  {}", tr("Stop")),
-                        96.0,
-                        theme::red(),
-                        Color32::WHITE,
-                        false,
-                        view.running,
-                        "server_stop",
-                    )
-                    .clicked()
-                    {
-                        app.stop_server();
-                    }
-                    if server_action_button(
-                        ui,
-                        &format!("↻  {}", tr("Restart")),
-                        104.0,
-                        theme::card(),
-                        theme::text(),
-                        true,
-                        view.running,
-                        "server_restart",
-                    )
-                    .clicked()
-                    {
-                        app.restart_server(&inst.id);
-                    }
-                    if server_action_button(
-                        ui,
-                        &format!("▶  {}", tr("Start")),
-                        96.0,
-                        theme::accent(),
-                        theme::on_accent(),
-                        false,
-                        !view.running && !view.blocked,
-                        "server_start",
-                    )
-                    .clicked()
-                    {
-                        app.start_server(&inst.id);
-                    }
-                    let (gear_rect, gear) =
-                        ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
-                    let gear_fill = if gear.hovered() {
-                        theme::card_hover()
-                    } else {
-                        theme::card()
-                    };
-                    ui.painter()
-                        .rect_filled(gear_rect, Rounding::same(8.0), gear_fill);
-                    paint_astral_icon(
-                        app,
-                        ui,
-                        gear_rect.shrink(7.0),
-                        AstralIcon::Settings,
-                        if gear.hovered() {
-                            ASTRAL_WHITE
-                        } else {
-                            ASTRAL_PRIMARY
-                        },
-                    );
-                    if gear.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if gear.clicked() {
-                        app.open_instance_settings(&inst.id);
-                    }
-                });
-            });
-        });
-}
-
+#[allow(dead_code)]
 fn server_action_button(
     ui: &mut Ui,
     label: &str,
@@ -5374,15 +5246,13 @@ fn server_metrics_column(
     width: f32,
     height: f32,
     view: &ServerView,
-    config: &crate::server::ServerConfig,
+    _config: &crate::server::ServerConfig,
 ) {
     ui.vertical(|ui| {
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 25.0) / 6.0).floor().clamp(26.0, 46.0);
-        let half = ((width - 5.0) / 2.0).floor();
-        let memory_total = (config.memory_mb.max(1024) as f64) / 1024.0;
+        let card_h = ((height - 10.0) / 3.0).floor().clamp(26.0, 72.0);
         server_metric_card(
             app,
             ui,
@@ -5408,26 +5278,6 @@ fn server_metrics_column(
             ui,
             width,
             card_h,
-            tr("CPU load"),
-            &format!("{:.2}%", view.cpu),
-            SvgIcon::Cpu,
-            Some(&view.cpu_hist),
-        );
-        server_metric_card(
-            app,
-            ui,
-            width,
-            card_h,
-            tr("Memory"),
-            &format!("{:.2} GiB / {:.1} GiB", view.mem_mb / 1024.0, memory_total),
-            SvgIcon::MemoryStick,
-            None,
-        );
-        server_metric_card(
-            app,
-            ui,
-            width,
-            card_h,
             tr("Disk"),
             &format!(
                 "{} / {}",
@@ -5437,29 +5287,6 @@ fn server_metrics_column(
             SvgIcon::HardDrive,
             None,
         );
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            server_metric_card(
-                app,
-                ui,
-                half,
-                card_h,
-                tr("Inbound"),
-                &format!("{:.2} MiB/s", view.net_in / 1_048_576.0),
-                SvgIcon::Download,
-                None,
-            );
-            server_metric_card(
-                app,
-                ui,
-                half,
-                card_h,
-                tr("Outbound"),
-                &format!("{:.2} MiB/s", view.net_out / 1_048_576.0),
-                SvgIcon::Upload,
-                None,
-            );
-        });
     });
 }
 

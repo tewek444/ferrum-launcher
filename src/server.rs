@@ -113,7 +113,7 @@ pub fn server_summary(folder: &Path) -> (String, String) {
         .get("server-ip")
         .map(|value| value.trim())
         .filter(|value| !value.is_empty() && *value != "0.0.0.0")
-        .unwrap_or("localhost");
+        .unwrap_or("127.0.0.1");
     let gamemode = props
         .get("gamemode")
         .map(|value| capitalize(value.trim()))
