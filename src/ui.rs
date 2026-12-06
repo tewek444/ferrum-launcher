@@ -101,6 +101,8 @@ enum SvgIcon {
     HardDrive,
     Download,
     Upload,
+    CloudDownload,
+    CloudUpload,
     Restart,
 }
 
@@ -119,6 +121,8 @@ impl SvgIcon {
             SvgIcon::HardDrive => "hard-drive",
             SvgIcon::Download => "download",
             SvgIcon::Upload => "upload",
+            SvgIcon::CloudDownload => "cloud-download",
+            SvgIcon::CloudUpload => "cloud-upload",
             SvgIcon::Restart => "restart",
         }
     }
@@ -162,6 +166,8 @@ impl SvgIcon {
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
             SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
+            SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
+            SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -180,6 +186,8 @@ impl SvgIcon {
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
             SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
+            SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
+            SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -5034,7 +5042,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     });
 
     ui.add_space(5.0);
-    server_charts(ui, &view, &config, CHARTS_H, chart_widths);
+    server_charts(app, ui, &view, &config, CHARTS_H, chart_widths);
 
     if view.running {
         ui.ctx()
@@ -5591,6 +5599,7 @@ fn server_metric_card(
 }
 
 fn server_charts(
+    app: &mut App,
     ui: &mut Ui,
     view: &ServerView,
     config: &crate::server::ServerConfig,
@@ -5608,6 +5617,7 @@ fn server_charts(
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         server_chart(
+            app,
             ui,
             vec2(widths[0], height),
             tr("CPU load"),
@@ -5619,6 +5629,7 @@ fn server_charts(
             None,
         );
         server_chart(
+            app,
             ui,
             vec2(widths[1], height),
             tr("Memory"),
@@ -5629,14 +5640,15 @@ fn server_charts(
             "0 MiB",
             None,
         );
-        let net_in = Color32::from_rgb(34, 211, 238);
-        let net_out = Color32::from_rgb(250, 204, 21);
+        let net_in = Color32::from_rgb(250, 204, 21);
+        let net_out = Color32::from_rgb(34, 211, 238);
         let net_top = if net_max < 10.0 {
             format!("{net_max:.2} MiB/s")
         } else {
             format!("{net_max:.0} MiB/s")
         };
         server_chart(
+            app,
             ui,
             vec2(widths[2], height),
             tr("Network"),
@@ -5649,12 +5661,18 @@ fn server_charts(
             net_max,
             &net_top,
             "0 MiB/s",
-            Some((tr("In"), net_in, tr("Out"), net_out)),
+            Some((
+                SvgIcon::CloudDownload,
+                net_in,
+                SvgIcon::CloudUpload,
+                net_out,
+            )),
         );
     });
 }
 
 fn server_chart(
+    app: &mut App,
     ui: &mut Ui,
     size: egui::Vec2,
     title: &str,
@@ -5663,7 +5681,7 @@ fn server_chart(
     max: f32,
     top_label: &str,
     bottom_label: &str,
-    legend: Option<(&str, Color32, &str, Color32)>,
+    legend: Option<(SvgIcon, Color32, SvgIcon, Color32)>,
 ) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let rect = Rect::from_min_max(
@@ -5698,24 +5716,25 @@ fn server_chart(
         theme::regular_font(if compact { 10.0 } else { 11.0 }),
         theme::muted(),
     );
-    if let Some((left, left_color, right, right_color)) = legend {
+    if let Some((left_icon, left_color, right_icon, right_color)) = legend {
         let y = (rect.top() + if compact { 12.0 } else { 15.0 }).round();
-        let right_text = painter.text(
-            pos2((rect.right() - 14.0).round(), y),
-            Align2::RIGHT_CENTER,
-            right,
-            theme::regular_font(10.0),
-            theme::muted(),
+        let size = 17.0;
+        let x_right = (rect.right() - 14.0 - size * 0.5).round();
+        let x_left = x_right - size - 9.0;
+        paint_svg_in_painter(
+            app,
+            &painter,
+            Rect::from_center_size(pos2(x_left, y), vec2(size, size)),
+            left_icon,
+            left_color,
         );
-        painter.circle_filled(pos2((right_text.left() - 8.0).round(), y), 3.0, right_color);
-        let left_text = painter.text(
-            pos2((right_text.left() - 20.0).round(), y),
-            Align2::RIGHT_CENTER,
-            left,
-            theme::regular_font(10.0),
-            theme::muted(),
+        paint_svg_in_painter(
+            app,
+            &painter,
+            Rect::from_center_size(pos2(x_right, y), vec2(size, size)),
+            right_icon,
+            right_color,
         );
-        painter.circle_filled(pos2(left_text.left() - 8.0, y), 3.0, left_color);
     }
 
     let graph = Rect::from_min_max(
