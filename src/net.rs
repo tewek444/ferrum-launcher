@@ -51,11 +51,7 @@ impl Http {
         serde_json::from_str(&text).map_err(|e| format!("{url}: invalid JSON: {e}"))
     }
 
-    pub fn get_text_headers(
-        &self,
-        url: &str,
-        headers: &[(&str, &str)],
-    ) -> Result<String, String> {
+    pub fn get_text_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
         let mut last = String::from("no HTTP client");
         for agent in &self.agents {
             for attempt in 0..2 {
@@ -87,6 +83,34 @@ impl Http {
     ) -> Result<T, String> {
         let text = self.get_text_headers(url, headers)?;
         serde_json::from_str(&text).map_err(|e| format!("{url}: invalid JSON: {e}"))
+    }
+
+    pub fn post_json<T: DeserializeOwned>(&self, url: &str, body: &str) -> Result<T, String> {
+        let mut last = String::from("no HTTP client");
+        for agent in &self.agents {
+            for attempt in 0..2 {
+                match agent
+                    .post(url)
+                    .set("Content-Type", "application/json")
+                    .send_string(body)
+                {
+                    Ok(response) => match response.into_string() {
+                        Ok(text) => {
+                            return serde_json::from_str(&text)
+                                .map_err(|error| format!("{url}: invalid JSON: {error}"));
+                        }
+                        Err(error) => last = format!("{url}: read error: {error}"),
+                    },
+                    Err(error) => {
+                        last = format!("{url}: {error}");
+                        if attempt == 0 {
+                            std::thread::sleep(Duration::from_millis(400));
+                        }
+                    }
+                }
+            }
+        }
+        Err(last)
     }
 
     pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -169,13 +193,15 @@ fn download_once(
 
     let resp = agent.get(url).call().map_err(|e| e.to_string())?;
     let mut reader = resp.into_reader();
-    let mut file = std::fs::File::create(&part)
-        .map_err(|e| format!("create {}: {e}", part.display()))?;
+    let mut file =
+        std::fs::File::create(&part).map_err(|e| format!("create {}: {e}", part.display()))?;
     let mut hasher = Sha1::new();
     let mut buf = vec![0u8; 128 * 1024];
     let mut total = 0u64;
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("read {url}: {e}"))?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("read {url}: {e}"))?;
         if n == 0 {
             break;
         }
@@ -233,7 +259,14 @@ pub fn sha1_file(path: &Path) -> Option<String> {
 /// Best-effort detection of a usable HTTP proxy:
 /// env vars first, then the Windows per-user proxy settings.
 pub fn detect_proxy() -> Option<String> {
-    for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ] {
         if let Ok(v) = std::env::var(key) {
             let v = v.trim();
             if !v.is_empty() {
@@ -258,7 +291,8 @@ pub fn detect_proxy() -> Option<String> {
                         let mut kv = part.splitn(2, '=');
                         let scheme = kv.next().unwrap_or("").trim();
                         let value = kv.next().unwrap_or("").trim();
-                        if (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+                        if (scheme.eq_ignore_ascii_case("http")
+                            || scheme.eq_ignore_ascii_case("https"))
                             && !value.is_empty()
                         {
                             return Some(normalize_proxy(value));

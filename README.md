@@ -13,6 +13,10 @@ Pure-Rust Minecraft launcher with an AstralRinth-like interface. No Electron, no
   - Update all, enable/disable and delete installed content.
 - CurseForge source support (requires a valid CurseForge API key in Settings → Resources).
 - Modrinth modpacks (`.mrpack`) and Prism/MultiMC instance import.
+- Custom setup wizard: finds Prism, MultiMC, PolyMC, CurseForge, Modrinth,
+  AstralRinth, ATLauncher, GDLauncher, TLauncher, SKLauncher, HMCL and the official
+  launcher, then migrates settings, accounts and selected instances. Modern Modrinth
+  and AstralRinth profiles are read from their SQLite `app.db`. Migration can be skipped.
 - Per-instance memory, Java, JVM/game arguments, env vars, resolution, fullscreen and hooks.
 - Multiple simultaneous installations (up to 3) with resumable `jobs.json`.
 - **Local server** tab: start / stop / kill, console with coloured logs, server folder,
@@ -37,9 +41,15 @@ See [Releases](https://github.com/tewek444/ferrum-launcher/releases).
 
 ```sh
 cargo build --release
+powershell -ExecutionPolicy Bypass -File build-installer.ps1
 ```
 
 Windows executable: `target/release/FerrumLauncher.exe`.
+
+`build-installer.ps1` applies the icon/version and writes `dist/FerrumLauncher.exe`
+and `dist/FerrumSetup.exe`. The installer is the same binary as the launcher: it
+opens the setup wizard when the file name contains `setup` (or with `--setup`),
+and copies itself into the install folder as `FerrumLauncher.exe`.
 
 Linux cross-build used during development:
 

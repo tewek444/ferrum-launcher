@@ -1,11 +1,12 @@
 use crate::i18n::tr;
 use crate::mc::{self, InstallMsg, JavaInfo};
-use serde::{Deserialize, Serialize};
 use crate::model::{is_valid_username, now_secs, Data, Instance, Loader, Paths};
 use crate::net::Http;
 use crate::theme;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,6 +27,88 @@ pub enum InstanceTab {
     Worlds,
     Server,
     Logs,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ContentFilter {
+    #[default]
+    All,
+    Mods,
+    Shaders,
+    ResourcePacks,
+    Enabled,
+    Disabled,
+}
+
+#[derive(Clone)]
+pub struct ContentVersionPicker {
+    pub instance_id: String,
+    pub project_id: String,
+    pub title: String,
+    pub project_type: String,
+    pub icon_url: Option<String>,
+    pub current_version_id: String,
+    pub versions: Vec<crate::modrinth::Version>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub seq: u64,
+    pub instance_mc: String,
+    pub instance_loader: Option<String>,
+    pub selected_version_id: String,
+    pub version_search: String,
+    pub show_incompatible: bool,
+}
+
+impl ContentVersionPicker {
+    pub fn compatible(&self, version: &crate::modrinth::Version) -> bool {
+        if self.project_type != "mod" {
+            return true;
+        }
+        let mc_ok = version.game_versions.is_empty()
+            || version
+                .game_versions
+                .iter()
+                .any(|mc| mc.eq_ignore_ascii_case(&self.instance_mc));
+        let loader_ok = self
+            .instance_loader
+            .as_deref()
+            .map(|loader| {
+                version.loaders.is_empty()
+                    || version
+                        .loaders
+                        .iter()
+                        .any(|item| item.eq_ignore_ascii_case(loader))
+            })
+            .unwrap_or(true);
+        mc_ok && loader_ok
+    }
+}
+
+impl ContentFilter {
+    pub fn matches(self, entry: &crate::modrinth::ContentEntry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Mods => entry.project_type == "mod" || entry.project_type.is_empty(),
+            Self::Shaders => entry.project_type == "shader",
+            Self::ResourcePacks => entry.project_type == "resourcepack",
+            Self::Enabled => entry.enabled,
+            Self::Disabled => !entry.enabled,
+        }
+    }
+}
+
+pub struct ContentCache {
+    pub instance_id: String,
+    pub entries: Vec<crate::modrinth::ContentEntry>,
+    pub keys: HashSet<String>,
+    pub key_index: HashMap<String, usize>,
+}
+
+pub struct ContentVisibleCache {
+    pub instance_id: String,
+    pub filter: ContentFilter,
+    pub query: String,
+    pub indices: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,7 +210,12 @@ pub struct CatalogState {
     pub category: Option<String>,
     pub page: u32,
     pub icon_paths: HashMap<String, String>,
+    pub categories: Vec<(String, String)>,
+    pub categories_for: Option<(CatalogSource, String)>,
+    pub categories_seq: u64,
     pub project: Option<CatalogProjectView>,
+    /// Set when the user edits the query; the search fires after a short pause.
+    pub query_edit_at: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -137,6 +225,12 @@ pub struct CatalogProjectView {
     pub versions: Vec<crate::modrinth::Version>,
     pub loading: bool,
     pub error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct ContentDeleteRequest {
+    pub instance_id: String,
+    pub entries: Vec<crate::modrinth::ContentEntry>,
 }
 
 pub struct ContentBusy {
@@ -242,10 +336,23 @@ pub struct Notice {
 }
 
 pub enum Event {
-    InstallPhase { id: String, phase: String },
-    InstallProgress { id: String, current: u64, total: u64 },
-    InstallDone { id: String, version: String },
-    InstallError { id: String, message: String },
+    InstallPhase {
+        id: String,
+        phase: String,
+    },
+    InstallProgress {
+        id: String,
+        current: u64,
+        total: u64,
+    },
+    InstallDone {
+        id: String,
+        version: String,
+    },
+    InstallError {
+        id: String,
+        message: String,
+    },
     Versions(Vec<String>),
     LoaderVersions {
         loader: Loader,
@@ -260,6 +367,10 @@ pub enum Event {
         project_id: String,
         result: Result<(crate::modrinth::Project, Vec<crate::modrinth::Version>), String>,
     },
+    CatalogCategories {
+        seq: u64,
+        result: Result<Vec<(String, String)>, String>,
+    },
     CatalogIcon {
         url: String,
         path: String,
@@ -267,6 +378,17 @@ pub enum Event {
     ContentDone {
         instance_id: String,
         result: Result<String, String>,
+    },
+    ContentIcon {
+        url: String,
+        path: String,
+    },
+    ContentMeta {
+        instance_id: String,
+    },
+    ContentVersions {
+        seq: u64,
+        result: Result<Vec<crate::modrinth::Version>, String>,
     },
 }
 
@@ -307,17 +429,32 @@ pub struct App {
     pub java: Option<JavaInfo>,
     pub notice: Option<Notice>,
     pub mod_search: String,
+    pub content_filter: ContentFilter,
+    pub content_selected: HashSet<String>,
+    pub content_icons: HashMap<String, String>,
+    pub content_icons_pending: HashSet<String>,
+    pub content_meta_pending: HashSet<String>,
+    pub content_version_picker: Option<ContentVersionPicker>,
+    pub content_delete: Option<ContentDeleteRequest>,
+    pub content_cache: Option<Arc<ContentCache>>,
+    pub content_visible_cache: Option<Arc<ContentVisibleCache>>,
     pub log_refresh: u64,
     pub tx: Sender<Event>,
     pub rx: Receiver<Event>,
     pub titlebar_dark: bool,
     pub window_centered: bool,
+    pub instance_view_epoch: u64,
+    pub tray_restore: Arc<AtomicBool>,
+    pub tray_quit: Arc<AtomicBool>,
+    #[cfg(windows)]
+    pub tray: Option<tray_icon::TrayIcon>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let paths = Paths::detect();
-        let data = Data::load(&paths);
+        let mut data = Data::load(&paths);
+        crate::migrate::repair_playtimes(&mut data);
         crate::i18n::set_lang(crate::i18n::lang_from_code(&data.lang));
         let theme_choice = match data.theme.as_str() {
             "dark" => ThemeChoice::Dark,
@@ -433,11 +570,25 @@ impl App {
             java,
             notice: None,
             mod_search: String::new(),
+            content_filter: ContentFilter::All,
+            content_selected: HashSet::new(),
+            content_icons: HashMap::new(),
+            content_icons_pending: HashSet::new(),
+            content_meta_pending: HashSet::new(),
+            content_version_picker: None,
+            content_delete: None,
+            content_cache: None,
+            content_visible_cache: None,
             log_refresh: 0,
             tx,
             rx,
             titlebar_dark: false,
             window_centered: false,
+            instance_view_epoch: 0,
+            tray_restore: Arc::new(AtomicBool::new(false)),
+            tray_quit: Arc::new(AtomicBool::new(false)),
+            #[cfg(windows)]
+            tray: None,
         };
         app.resume_jobs();
         app
@@ -450,15 +601,59 @@ impl App {
             .cloned()
     }
 
+    fn reset_instance_view(&mut self) {
+        self.instance_view_epoch = self.instance_view_epoch.wrapping_add(1);
+        self.catalog = None;
+        self.content_selected.clear();
+        self.content_version_picker = None;
+        self.content_delete = None;
+        self.content_filter = ContentFilter::All;
+        self.instance_draft = None;
+        self.world_delete_confirm = None;
+        self.server_settings_open = false;
+        self.server_config_draft = None;
+        self.mod_search.clear();
+        self.invalidate_content_cache();
+    }
+
     pub fn open_instance(&mut self, id: &str) {
         self.previous_page = None;
         self.selected = Some(id.to_owned());
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
-        self.mod_search.clear();
         self.account_menu = false;
-        self.server_settings_open = false;
-        self.server_config_draft = None;
+        self.reset_instance_view();
+    }
+
+    pub fn ensure_content_cache(&mut self, inst: &Instance) {
+        let valid = self
+            .content_cache
+            .as_ref()
+            .map(|cache| cache.instance_id == inst.id)
+            .unwrap_or(false);
+        if valid {
+            return;
+        }
+        let entries = crate::modrinth::ensure_content_entries(&self.paths, inst);
+        let mut keys = HashSet::with_capacity(entries.len());
+        let mut key_index = HashMap::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let key = format!("{}:{}", entry.project_type, entry.file_name);
+            keys.insert(key.clone());
+            key_index.insert(key, index);
+        }
+        self.content_cache = Some(Arc::new(ContentCache {
+            instance_id: inst.id.clone(),
+            entries,
+            keys,
+            key_index,
+        }));
+        self.content_visible_cache = None;
+    }
+
+    pub fn invalidate_content_cache(&mut self) {
+        self.content_cache = None;
+        self.content_visible_cache = None;
     }
 
     pub fn go_home(&mut self) {
@@ -468,6 +663,15 @@ impl App {
         self.create.icon_picker = false;
         self.create.error = None;
         self.account_menu = false;
+        self.catalog = None;
+        self.content_selected.clear();
+        self.content_version_picker = None;
+        self.content_delete = None;
+        self.instance_draft = None;
+        self.world_delete_confirm = None;
+        self.server_settings_open = false;
+        self.server_config_draft = None;
+        self.invalidate_content_cache();
     }
 
     pub fn open_create(&mut self) {
@@ -479,6 +683,7 @@ impl App {
             });
         }
         self.page = Page::Create;
+        self.catalog = None;
         self.create_step = CreateStep::Choose;
         self.create.icon_picker = false;
         self.create.icon_path = None;
@@ -511,13 +716,73 @@ impl App {
         Some(id)
     }
 
-    pub fn icon_texture_for(
+    pub fn icon_texture_for(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureId> {
+        let path = self.content_icons.get(url).cloned().or_else(|| {
+            cached_icon_path(&self.paths, url).map(|path| path.display().to_string())
+        })?;
+        self.texture_for(ctx, &path)
+    }
+
+    pub fn ensure_content_icons(&mut self, entries: &[crate::modrinth::ContentEntry]) {
+        let mut urls = Vec::new();
+        for entry in entries {
+            let Some(url) = entry.icon_url.as_deref() else {
+                continue;
+            };
+            if entry.icon_local.is_some()
+                || self.content_icons.contains_key(url)
+                || self.content_icons_pending.contains(url)
+            {
+                continue;
+            }
+            if !urls.iter().any(|existing| existing == url) {
+                urls.push(url.to_owned());
+            }
+        }
+        if urls.is_empty() {
+            return;
+        }
+        for url in &urls {
+            self.content_icons_pending.insert(url.clone());
+        }
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            for url in urls {
+                let path = download_icon(&http, &paths, &url).unwrap_or_default();
+                let _ = tx.send(Event::ContentIcon { url, path });
+            }
+        });
+    }
+
+    pub fn ensure_content_metadata(
         &mut self,
-        ctx: &egui::Context,
-        url: &str,
-    ) -> Option<egui::TextureId> {
-        let path = cached_icon_path(&self.paths, url)?;
-        self.texture_for(ctx, &path.display().to_string())
+        inst: &Instance,
+        entries: &[crate::modrinth::ContentEntry],
+    ) {
+        if !entries
+            .iter()
+            .any(|entry| !entry.meta_checked || entry.meta_version < 3)
+        {
+            return;
+        }
+        if !self.content_meta_pending.insert(inst.id.clone()) {
+            return;
+        }
+        let paths = self.paths.clone();
+        let inst = inst.clone();
+        let entries = entries.to_vec();
+        let tx = self.tx.clone();
+        let http = self.http.clone();
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::modrinth::enrich_content_entries(&http, &paths, &inst, entries);
+            }));
+            let _ = tx.send(Event::ContentMeta {
+                instance_id: inst.id.clone(),
+            });
+        });
     }
 
     pub fn pick_icon(&mut self, for_create: bool) {
@@ -671,6 +936,7 @@ impl App {
             });
         }
         self.page = Page::Settings;
+        self.catalog = None;
         self.settings_tab = SettingsTab::Appearance;
         self.create.icon_picker = false;
         self.create.error = None;
@@ -698,6 +964,93 @@ impl App {
 
     pub fn save(&self) {
         let _ = self.data.save(&self.paths);
+    }
+
+    pub fn minimize_window(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            if self.data.minimize_to_tray {
+                self.ensure_tray(ctx);
+                if let Some(tray) = &self.tray {
+                    let _ = tray.set_visible(true);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    return;
+                }
+            }
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+
+    pub fn hide_tray(&mut self) {
+        #[cfg(windows)]
+        if let Some(tray) = &self.tray {
+            let _ = tray.set_visible(false);
+        }
+    }
+
+    #[cfg(windows)]
+    fn ensure_tray(&mut self, ctx: &egui::Context) {
+        if self.tray.is_some() {
+            return;
+        }
+        let data = theme::make_icon();
+        let Ok(icon) = tray_icon::Icon::from_rgba(data.rgba, data.width, data.height) else {
+            return;
+        };
+        let open = tray_icon::menu::MenuItem::new(tr("Open"), true, None);
+        let close = tray_icon::menu::MenuItem::new(tr("Close"), true, None);
+        let menu = tray_icon::menu::Menu::new();
+        let _ = menu.append(&open);
+        let _ = menu.append(&close);
+        let Ok(tray) = tray_icon::TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("Ferrum Launcher")
+            .with_icon(icon)
+            .build()
+        else {
+            return;
+        };
+
+        let restore = self.tray_restore.clone();
+        let click_ctx = ctx.clone();
+        tray_icon::TrayIconEvent::set_event_handler(Some(move |event| {
+            let activate = matches!(
+                event,
+                tray_icon::TrayIconEvent::Click {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                } | tray_icon::TrayIconEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                }
+            );
+            if activate {
+                restore.store(true, Ordering::Relaxed);
+                crate::win::focus_existing_window();
+                click_ctx.request_repaint();
+            }
+        }));
+
+        let open_id = open.id().clone();
+        let close_id = close.id().clone();
+        let restore = self.tray_restore.clone();
+        let quit = self.tray_quit.clone();
+        let menu_ctx = ctx.clone();
+        tray_icon::menu::MenuEvent::set_event_handler(Some(Arc::new(
+            move |event: tray_icon::menu::MenuEvent| {
+                if event.id == open_id {
+                    restore.store(true, Ordering::Relaxed);
+                    crate::win::focus_existing_window();
+                    menu_ctx.request_repaint();
+                } else if event.id == close_id {
+                    quit.store(true, Ordering::Relaxed);
+                    menu_ctx.request_repaint();
+                }
+            },
+        )));
+
+        self.tray = Some(tray);
     }
 
     pub fn notify(&mut self, text: impl Into<String>) {
@@ -850,6 +1203,7 @@ impl App {
         self.selected = Some(id);
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
+        self.reset_instance_view();
         self.notify(tr("Instance created — press Play to install it"));
     }
 
@@ -914,7 +1268,11 @@ impl App {
             category: None,
             page: 0,
             icon_paths: HashMap::new(),
+            categories: Vec::new(),
+            categories_for: None,
+            categories_seq: 0,
             project: None,
+            query_edit_at: None,
         });
         self.catalog_search();
     }
@@ -926,6 +1284,7 @@ impl App {
         catalog.seq += 1;
         catalog.loading = true;
         catalog.error = None;
+        catalog.query_edit_at = None;
         let seq = catalog.seq;
         let query = catalog.query.clone();
         let project_type = catalog.project_type.clone();
@@ -940,6 +1299,35 @@ impl App {
         let http = self.http.clone();
         let tx = self.tx.clone();
         let key = self.data.curseforge_api_key.clone();
+        if source == CatalogSource::CurseForge {
+            let needs = self
+                .catalog
+                .as_ref()
+                .map(|catalog| {
+                    catalog.categories_for.as_ref()
+                        != Some(&(CatalogSource::CurseForge, project_type.clone()))
+                })
+                .unwrap_or(false);
+            if needs {
+                if let Some(catalog) = self.catalog.as_mut() {
+                    catalog.categories_for =
+                        Some((CatalogSource::CurseForge, project_type.clone()));
+                    catalog.categories_seq += 1;
+                    let cat_seq = catalog.categories_seq;
+                    let http = self.http.clone();
+                    let tx = self.tx.clone();
+                    let key = self.data.curseforge_api_key.clone();
+                    let project_type = project_type.clone();
+                    std::thread::spawn(move || {
+                        let result = crate::curseforge::categories(&http, &key, &project_type);
+                        let _ = tx.send(Event::CatalogCategories {
+                            seq: cat_seq,
+                            result,
+                        });
+                    });
+                }
+            }
+        }
         std::thread::spawn(move || {
             let result = match source {
                 CatalogSource::Modrinth => {
@@ -975,6 +1363,7 @@ impl App {
                     },
                     page * 20,
                     20,
+                    category.as_deref(),
                 ),
             };
             let _ = tx.send(Event::CatalogResults { seq, result });
@@ -1229,8 +1618,14 @@ impl App {
             .map(|value| value.to_string_lossy().to_string())
             .unwrap_or_else(|| "Imported instance".to_owned());
         if let Ok(cfg) = std::fs::read_to_string(folder.join("instance.cfg")) {
-            if let Some(line) = cfg.lines().find(|line| line.trim_start().starts_with("name=")) {
-                let value = line.split_once('=').map(|(_, value)| value.trim()).unwrap_or("");
+            if let Some(line) = cfg
+                .lines()
+                .find(|line| line.trim_start().starts_with("name="))
+            {
+                let value = line
+                    .split_once('=')
+                    .map(|(_, value)| value.trim())
+                    .unwrap_or("");
                 if !value.is_empty() {
                     name = value.to_owned();
                 }
@@ -1256,7 +1651,10 @@ impl App {
         self.selected = Some(id.clone());
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
-        self.notify(tr("Prism instance imported — press Play to install the loader"));
+        self.reset_instance_view();
+        self.notify(tr(
+            "Prism instance imported — press Play to install the loader",
+        ));
     }
 
     pub fn open_modpack_catalog(&mut self) {
@@ -1330,6 +1728,7 @@ impl App {
         self.selected = Some(instance_id.clone());
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
+        self.reset_instance_view();
         let http = self.http.clone();
         let paths = self.paths.clone();
         let tx = self.tx.clone();
@@ -1371,32 +1770,179 @@ impl App {
         });
     }
 
+    pub fn open_content_version_picker(&mut self, id: &str, entry: &crate::modrinth::ContentEntry) {
+        if entry.project_id.is_empty() || entry.project_id.starts_with("local:") {
+            self.notify_error(tr("This file is not linked to a Modrinth project"));
+            return;
+        }
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let seq = self
+            .content_version_picker
+            .as_ref()
+            .map(|picker| picker.seq + 1)
+            .unwrap_or(1);
+        self.content_version_picker = Some(ContentVersionPicker {
+            instance_id: id.to_owned(),
+            project_id: entry.project_id.clone(),
+            title: entry.title.clone(),
+            project_type: entry.project_type.clone(),
+            icon_url: entry.icon_url.clone(),
+            current_version_id: entry.version_id.clone(),
+            versions: Vec::new(),
+            loading: true,
+            error: None,
+            seq,
+            instance_mc: inst.mc.clone(),
+            instance_loader: crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned),
+            selected_version_id: entry.version_id.clone(),
+            version_search: String::new(),
+            show_incompatible: false,
+        });
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let project_id = entry.project_id.clone();
+        std::thread::spawn(move || {
+            let result = crate::modrinth::versions_all(&http, &project_id);
+            let _ = tx.send(Event::ContentVersions { seq, result });
+        });
+    }
+
+    pub fn install_content_version(&mut self, version: crate::modrinth::Version) {
+        let Some(picker) = self.content_version_picker.clone() else {
+            return;
+        };
+        let Some(inst) = self.data.instance(&picker.instance_id).cloned() else {
+            return;
+        };
+        if self.content_busy.is_some() {
+            self.notify("Another content install is already running");
+            return;
+        }
+        self.content_version_picker = None;
+        let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
+        self.content_busy = Some(ContentBusy {
+            instance_id: inst.id.clone(),
+            title: format!("Switching {} to {}", picker.title, version.version_number),
+            done: false,
+            error: None,
+            started: Instant::now(),
+        });
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::modrinth::install_project_version(
+                &http,
+                &paths,
+                &inst,
+                &picker.project_id,
+                &version.id,
+                &picker.title,
+                picker.icon_url.as_deref(),
+                &picker.project_type,
+                loader.as_deref(),
+            );
+            let _ = tx.send(Event::ContentDone {
+                instance_id: inst.id.clone(),
+                result,
+            });
+        });
+    }
+
+    pub fn update_content_entry(&mut self, id: &str, project_id: &str) {
+        if self.content_busy.is_some() {
+            self.notify("Another content install is already running");
+            return;
+        }
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
+        self.content_busy = Some(ContentBusy {
+            instance_id: id.to_owned(),
+            title: "Updating content".to_owned(),
+            done: false,
+            error: None,
+            started: Instant::now(),
+        });
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        let project_id = project_id.to_owned();
+        std::thread::spawn(move || {
+            let result =
+                crate::modrinth::update_entry(&http, &paths, &inst, &project_id, loader.as_deref());
+            let _ = tx.send(Event::ContentDone {
+                instance_id: inst.id.clone(),
+                result,
+            });
+        });
+    }
+
     pub fn toggle_content_entry(&mut self, id: &str, project_id: &str, enabled: bool) {
         let Some(inst) = self.data.instance(id).cloned() else {
             return;
         };
         match crate::modrinth::set_enabled(&self.paths, &inst, project_id, enabled) {
-            Ok(()) => self.notify(if enabled {
-                tr("Content enabled")
-            } else {
-                tr("Content disabled")
-            }),
+            Ok(()) => {
+                self.invalidate_content_cache();
+                self.notify(if enabled {
+                    tr("Content enabled")
+                } else {
+                    tr("Content disabled")
+                });
+            }
             Err(error) => self.notify_error(format!("Could not toggle content: {error}")),
         }
     }
 
-    pub fn delete_content_entry(&mut self, id: &str, project_id: &str) {
-        let Some(inst) = self.data.instance(id).cloned() else {
+    pub fn request_content_delete(
+        &mut self,
+        instance_id: &str,
+        entries: Vec<crate::modrinth::ContentEntry>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        self.content_delete = Some(ContentDeleteRequest {
+            instance_id: instance_id.to_owned(),
+            entries,
+        });
+    }
+
+    pub fn cancel_content_delete(&mut self) {
+        self.content_delete = None;
+    }
+
+    pub fn confirm_content_delete(&mut self) {
+        let Some(request) = self.content_delete.take() else {
             return;
         };
-        match crate::modrinth::delete_entry(&self.paths, &inst, project_id) {
-            Ok(()) => self.notify(tr("Content deleted")),
-            Err(error) => self.notify_error(format!("Could not delete content: {error}")),
+        let Some(instance) = self.data.instance(&request.instance_id).cloned() else {
+            return;
+        };
+        let mut failed = 0;
+        for entry in &request.entries {
+            if crate::modrinth::delete_entry(&self.paths, &instance, &entry.project_id).is_err() {
+                failed += 1;
+            }
+            let key = format!("{}:{}", entry.project_type, entry.file_name);
+            self.content_selected.remove(&key);
+        }
+        self.invalidate_content_cache();
+        if failed > 0 {
+            self.notify_error(format!("{}: {failed}", tr("Could not delete content")));
+        } else {
+            self.notify(tr("Content deleted"));
         }
     }
 
     pub fn install_for(&self, id: &str) -> Option<&InstallUi> {
-        self.installs.iter().find(|install| install.instance_id == id)
+        self.installs
+            .iter()
+            .find(|install| install.instance_id == id)
     }
 
     pub fn dismiss_install(&mut self, id: &str) {
@@ -1494,13 +2040,7 @@ impl App {
                 }
             };
 
-            let result = mc::install(
-                &http,
-                &paths,
-                &inst,
-                java_override.as_deref(),
-                &emit,
-            );
+            let result = mc::install(&http, &paths, &inst, java_override.as_deref(), &emit);
             let tx = tx.lock().unwrap();
             match result {
                 Ok(version) => {
@@ -1581,10 +2121,7 @@ impl App {
     pub fn play_world(&mut self, id: &str, world: &str) {
         self.start_game_inner(
             id,
-            &[
-                "--quickPlaySingleplayer".to_owned(),
-                world.to_owned(),
-            ],
+            &["--quickPlaySingleplayer".to_owned(), world.to_owned()],
         );
     }
 
@@ -1612,9 +2149,7 @@ impl App {
         if !mc::is_installed(&inst, &self.paths)
             || mc::detect_java(
                 mc::required_java(&inst.mc),
-                inst.java_path
-                    .as_deref()
-                    .or(self.data.java_path.as_deref()),
+                inst.java_path.as_deref().or(self.data.java_path.as_deref()),
             )
             .is_none()
         {
@@ -1704,11 +2239,7 @@ impl App {
                         install.total = 0;
                     }
                 }
-                Event::InstallProgress {
-                    id,
-                    current,
-                    total,
-                } => {
+                Event::InstallProgress { id, current, total } => {
                     if let Some(install) = self
                         .installs
                         .iter_mut()
@@ -1740,11 +2271,7 @@ impl App {
                                 .map(|(_, value)| value.to_owned()),
                             Loader::NeoForge => version
                                 .strip_prefix("neoforge-")
-                                .or_else(|| {
-                                    version
-                                        .split_once("-forge-")
-                                        .map(|(_, value)| value)
-                                })
+                                .or_else(|| version.split_once("-forge-").map(|(_, value)| value))
                                 .map(|v| v.to_owned()),
                             Loader::Fabric => version
                                 .strip_prefix("fabric-loader-")
@@ -1811,10 +2338,8 @@ impl App {
                                                 if let Some(path) =
                                                     download_icon(&http, &paths, &url)
                                                 {
-                                                    let _ = tx.send(Event::CatalogIcon {
-                                                        url,
-                                                        path,
-                                                    });
+                                                    let _ =
+                                                        tx.send(Event::CatalogIcon { url, path });
                                                 }
                                             }
                                         });
@@ -1843,15 +2368,66 @@ impl App {
                         }
                     }
                 }
+                Event::CatalogCategories { seq, result } => {
+                    if let Some(catalog) = self.catalog.as_mut() {
+                        if catalog.categories_seq == seq {
+                            match result {
+                                Ok(categories) => {
+                                    catalog.categories = categories;
+                                    if let Some(category) = catalog.category.clone() {
+                                        if !catalog.categories.iter().any(|(id, _)| id == &category)
+                                        {
+                                            catalog.category = None;
+                                        }
+                                    }
+                                }
+                                Err(_) => catalog.categories.clear(),
+                            }
+                            catalog.categories_for =
+                                Some((catalog.source, catalog.project_type.clone()));
+                        }
+                    }
+                }
                 Event::CatalogIcon { url, path } => {
                     if let Some(catalog) = self.catalog.as_mut() {
                         catalog.icon_paths.insert(url, path);
+                    }
+                }
+                Event::ContentIcon { url, path } => {
+                    self.content_icons_pending.remove(&url);
+                    if !path.is_empty() {
+                        self.content_icons.insert(url, path);
+                    }
+                }
+                Event::ContentMeta { instance_id } => {
+                    self.content_meta_pending.remove(&instance_id);
+                    self.invalidate_content_cache();
+                }
+                Event::ContentVersions { seq, result } => {
+                    if let Some(picker) = self.content_version_picker.as_mut() {
+                        if picker.seq == seq {
+                            picker.loading = false;
+                            match result {
+                                Ok(versions) => {
+                                    if picker.selected_version_id.is_empty() {
+                                        picker.selected_version_id = versions
+                                            .iter()
+                                            .find(|version| picker.compatible(version))
+                                            .map(|version| version.id.clone())
+                                            .unwrap_or_default();
+                                    }
+                                    picker.versions = versions;
+                                }
+                                Err(error) => picker.error = Some(error),
+                            }
+                        }
                     }
                 }
                 Event::ContentDone {
                     instance_id,
                     result,
                 } => {
+                    self.invalidate_content_cache();
                     match result {
                         Ok(message) => {
                             if let Some(busy) = self.content_busy.as_mut() {
@@ -1859,8 +2435,7 @@ impl App {
                                 busy.title = message.clone();
                             }
                             self.notify(message);
-                            if self.pending_modpack_install.as_deref()
-                                == Some(instance_id.as_str())
+                            if self.pending_modpack_install.as_deref() == Some(instance_id.as_str())
                             {
                                 self.pending_modpack_install = None;
                                 self.open_instance(&instance_id);
@@ -1872,8 +2447,7 @@ impl App {
                                 busy.done = true;
                                 busy.error = Some(error.clone());
                             }
-                            if self.pending_modpack_install.as_deref()
-                                == Some(instance_id.as_str())
+                            if self.pending_modpack_install.as_deref() == Some(instance_id.as_str())
                             {
                                 self.pending_modpack_install = None;
                             }
@@ -1935,11 +2509,13 @@ impl App {
         let mut exited = None;
         if let Some(running) = &mut self.running {
             match running.child.try_wait() {
-                Ok(Some(status)) => exited = Some((
-                    running.instance_id.clone(),
-                    running.started.elapsed().as_secs(),
-                    status.code(),
-                )),
+                Ok(Some(status)) => {
+                    exited = Some((
+                        running.instance_id.clone(),
+                        running.started.elapsed().as_secs(),
+                        status.code(),
+                    ))
+                }
                 Ok(None) => {}
                 Err(_) => {}
             }
@@ -2152,6 +2728,13 @@ impl eframe::App for App {
                 self.window_centered = true;
             }
         }
+        if self.tray_restore.swap(false, Ordering::Relaxed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if self.tray_quit.swap(false, Ordering::Relaxed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         let theme_changed = self.pending_theme.is_some();
         if let Some(choice) = self.pending_theme.take() {
             theme::set_mode(match choice {
@@ -2166,6 +2749,16 @@ impl eframe::App for App {
                 self.titlebar_dark = set_title_bar_theme(theme::is_light());
             }
             ctx.request_repaint();
+        }
+        if !self.content_icons_pending.is_empty()
+            || !self.content_meta_pending.is_empty()
+            || self
+                .content_version_picker
+                .as_ref()
+                .map(|picker| picker.loading)
+                .unwrap_or(false)
+        {
+            ctx.request_repaint_after(Duration::from_millis(200));
         }
         if !self.titlebar_dark {
             #[cfg(windows)]
@@ -2192,4 +2785,3 @@ impl eframe::App for App {
         }
     }
 }
-

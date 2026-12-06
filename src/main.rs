@@ -1,18 +1,25 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod content_meta;
 mod curseforge;
 mod i18n;
 mod mc;
+mod migrate;
 mod model;
 mod modrinth;
 mod net;
 mod server;
+mod setup;
+mod sqlite_read;
 mod theme;
 mod ui;
 mod win;
 
 fn main() -> eframe::Result<()> {
+    if setup::requested() {
+        return setup::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("--test") {
         std::process::exit(cli_test());
     }
@@ -26,6 +33,12 @@ fn main() -> eframe::Result<()> {
         std::process::exit(cli_install_mod());
     }
 
+    let _single_instance = win::acquire_single_instance();
+    if _single_instance.is_none() {
+        win::focus_existing_window();
+        return Ok(());
+    }
+
     let icon = theme::make_icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -33,6 +46,7 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([940.0, 600.0])
             .with_title("Ferrum Launcher")
             .with_icon(icon)
+            .with_decorations(false)
             .with_app_id("ferrum-launcher"),
         vsync: true,
         centered: true,
@@ -58,7 +72,11 @@ fn cli_catalog() -> i32 {
     let http = net::Http::new();
     match modrinth::search(&http, &query, "mod", &inst.mc, loader) {
         Ok(response) => {
-            println!("total={} shown={}", response.total_hits, response.hits.len());
+            println!(
+                "total={} shown={}",
+                response.total_hits,
+                response.hits.len()
+            );
             for hit in response.hits.iter().take(10) {
                 println!(
                     "{}  {}  ({} downloads)\n  {}",

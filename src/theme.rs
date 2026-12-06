@@ -1,4 +1,6 @@
-﻿use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Stroke};
+use eframe::egui::{
+    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Stroke,
+};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,7 +74,7 @@ pub fn bg() -> Color32 {
     if is_light() {
         Color32::from_rgb(244, 245, 248)
     } else if is_oled() {
-        Color32::from_rgb(10, 10, 13)
+        Color32::from_rgb(0, 0, 0)
     } else {
         Color32::from_rgb(16, 17, 22)
     }
@@ -82,7 +84,7 @@ pub fn sidebar() -> Color32 {
     if is_light() {
         Color32::from_rgb(235, 236, 241)
     } else if is_oled() {
-        Color32::from_rgb(13, 13, 17)
+        Color32::from_rgb(16, 16, 19)
     } else {
         Color32::from_rgb(20, 21, 27)
     }
@@ -92,7 +94,7 @@ pub fn panel() -> Color32 {
     if is_light() {
         Color32::from_rgb(252, 252, 255)
     } else if is_oled() {
-        Color32::from_rgb(17, 17, 21)
+        Color32::from_rgb(16, 16, 19)
     } else {
         Color32::from_rgb(24, 25, 31)
     }
@@ -102,7 +104,7 @@ pub fn card() -> Color32 {
     if is_light() {
         Color32::from_rgb(247, 247, 251)
     } else if is_oled() {
-        Color32::from_rgb(23, 23, 28)
+        Color32::from_rgb(27, 27, 32)
     } else {
         Color32::from_rgb(31, 32, 40)
     }
@@ -112,7 +114,7 @@ pub fn card_hover() -> Color32 {
     if is_light() {
         Color32::from_rgb(238, 239, 245)
     } else if is_oled() {
-        Color32::from_rgb(30, 30, 36)
+        Color32::from_rgb(37, 37, 43)
     } else {
         Color32::from_rgb(40, 41, 50)
     }
@@ -122,7 +124,7 @@ pub fn card_active() -> Color32 {
     if is_light() {
         Color32::from_rgb(228, 230, 238)
     } else if is_oled() {
-        Color32::from_rgb(36, 36, 44)
+        Color32::from_rgb(46, 46, 54)
     } else {
         Color32::from_rgb(49, 50, 61)
     }
@@ -220,7 +222,13 @@ pub fn mono_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
-fn load_font(defs: &mut FontDefinitions, family: FontFamily, key: &str, path: &str, fallback: bool) -> bool {
+fn load_font(
+    defs: &mut FontDefinitions,
+    family: FontFamily,
+    key: &str,
+    path: &str,
+    fallback: bool,
+) -> bool {
     if let Ok(bytes) = std::fs::read(path) {
         defs.font_data
             .insert(key.to_owned(), FontData::from_owned(bytes));
@@ -371,7 +379,11 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 pub fn install_style(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
-    style.visuals = if is_light() { egui::Visuals::light() } else { egui::Visuals::dark() };
+    style.visuals = if is_light() {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     style.visuals.panel_fill = bg();
     style.visuals.window_fill = panel();
     style.visuals.extreme_bg_color = card();

@@ -1,31 +1,282 @@
-﻿use crate::app::{
-    App, CreateStep, InstanceSettingsTab, InstanceTab, Page, SettingsTab, ThemeChoice,
-    VersionMode,
+use crate::app::{
+    App, ContentFilter, ContentVisibleCache, CreateStep, InstanceSettingsTab, InstanceTab, Page,
+    SettingsTab, ThemeChoice, VersionMode,
 };
 use crate::i18n::{self, tr};
 use crate::mc;
-use crate::modrinth;
 use crate::model::{
-    format_bytes, format_playtime, format_relative, is_valid_username, open_folder, Instance, Loader,
+    format_bytes, format_playtime, format_relative, is_valid_username, open_folder, Instance,
+    Loader,
 };
+use crate::modrinth;
 use crate::theme;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, Id, Layout, Margin, Mesh, Rect, Response, RichText,
-    Rounding, ScrollArea, Sense, Shape, Stroke, Ui, Vec2,
+    Rounding, ScrollArea, Sense, Shape, Stroke, Ui,
 };
 use std::collections::HashSet;
+use std::sync::Arc;
 
 const PAD: f32 = 24.0;
+
+// Palette sampled from AstralRinth's content tab.
+const ASTRAL_HEADER: Color32 = Color32::from_rgb(16, 16, 19);
+const ASTRAL_ROW: Color32 = Color32::from_rgb(9, 9, 10);
+const ASTRAL_ROW_SELECTED: Color32 = Color32::from_rgb(20, 20, 23);
+const ASTRAL_CONTROL: Color32 = Color32::from_rgb(27, 27, 32);
+const ASTRAL_CHIP_ACTIVE: Color32 = Color32::from_rgb(7, 54, 27);
+const ASTRAL_TAB_ACTIVE: Color32 = Color32::from_rgb(19, 66, 41);
+const ASTRAL_TEXT_MUTED: Color32 = Color32::from_rgb(123, 130, 138);
+const ASTRAL_HEADER_TEXT: Color32 = Color32::from_rgb(150, 162, 176);
+const ASTRAL_ICON: Color32 = Color32::from_rgb(154, 164, 174);
+const ASTRAL_CHIP_TEXT: Color32 = Color32::from_rgb(176, 186, 197);
+const ASTRAL_BG: Color32 = Color32::from_rgb(16, 16, 19);
+const ASTRAL_SURFACE_4: Color32 = Color32::from_rgb(27, 27, 32);
+const ASTRAL_SURFACE_5: Color32 = Color32::from_rgb(37, 38, 43);
+const ASTRAL_PRIMARY: Color32 = Color32::from_rgb(176, 186, 197);
+const ASTRAL_SECONDARY: Color32 = Color32::from_rgb(150, 162, 176);
+const ASTRAL_GREEN: Color32 = Color32::from_rgb(27, 217, 106);
+const ASTRAL_ORANGE: Color32 = Color32::from_rgb(255, 163, 71);
+const ASTRAL_RED: Color32 = Color32::from_rgb(255, 73, 110);
+const ASTRAL_WHITE: Color32 = Color32::from_rgb(255, 255, 255);
+#[derive(Clone, Copy)]
+enum AstralIcon {
+    Home,
+    Library,
+    Settings,
+    Plus,
+    Trash,
+    CubeWire,
+    Timer,
+}
+
+fn astral_icon_texture(
+    app: &mut App,
+    ctx: &egui::Context,
+    icon: AstralIcon,
+) -> Option<egui::TextureId> {
+    let (name, bytes): (&str, &[u8]) = match icon {
+        AstralIcon::Home => ("home", include_bytes!("assets/astral/home.png")),
+        AstralIcon::Library => ("library", include_bytes!("assets/astral/library.png")),
+        AstralIcon::Settings => ("settings", include_bytes!("assets/astral/settings.png")),
+        AstralIcon::Plus => ("plus", include_bytes!("assets/astral/plus.png")),
+        AstralIcon::Trash => ("trash", include_bytes!("assets/astral/trash.png")),
+        AstralIcon::CubeWire => ("cube_wire", include_bytes!("assets/astral/cube_wire.png")),
+        AstralIcon::Timer => ("timer", include_bytes!("assets/astral/timer.png")),
+    };
+    let cache_key = format!("astral-icon:{name}");
+    if let Some(texture) = app.textures.get(&cache_key) {
+        return Some(texture.id());
+    }
+    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let color = egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    );
+    let texture = ctx.load_texture(cache_key.clone(), color, egui::TextureOptions::LINEAR);
+    let id = texture.id();
+    app.textures.insert(cache_key, texture);
+    Some(id)
+}
+
+fn paint_astral_icon(app: &mut App, ui: &Ui, rect: Rect, icon: AstralIcon, color: Color32) {
+    if let Some(texture) = astral_icon_texture(app, ui.ctx(), icon) {
+        egui::Image::new(egui::load::SizedTexture::new(texture, rect.size()))
+            .tint(color)
+            .paint_at(ui, rect);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SvgIcon {
+    Fabric,
+    Forge,
+    NeoForge,
+    Quilt,
+    Gamepad,
+}
+
+impl SvgIcon {
+    fn key(self) -> &'static str {
+        match self {
+            SvgIcon::Fabric => "fabric",
+            SvgIcon::Forge => "forge",
+            SvgIcon::NeoForge => "neoforge",
+            SvgIcon::Quilt => "quilt",
+            SvgIcon::Gamepad => "gamepad",
+        }
+    }
+
+    fn source(self) -> &'static str {
+        let light = theme::is_light();
+        match self {
+            SvgIcon::Fabric => {
+                if light {
+                    include_str!("assets/icons/light/fabric.svg")
+                } else {
+                    include_str!("assets/icons/fabric.svg")
+                }
+            }
+            SvgIcon::Forge => {
+                if light {
+                    include_str!("assets/icons/light/forge.svg")
+                } else {
+                    include_str!("assets/icons/forge.svg")
+                }
+            }
+            SvgIcon::NeoForge => {
+                if light {
+                    include_str!("assets/icons/light/neoforge.svg")
+                } else {
+                    include_str!("assets/icons/neoforge.svg")
+                }
+            }
+            SvgIcon::Quilt => {
+                if light {
+                    include_str!("assets/icons/light/quilt.svg")
+                } else {
+                    include_str!("assets/icons/quilt.svg")
+                }
+            }
+            SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
+        }
+    }
+
+    fn mono_source(self) -> &'static str {
+        match self {
+            SvgIcon::Fabric => include_str!("assets/icons/mono/fabric.svg"),
+            SvgIcon::Forge => include_str!("assets/icons/mono/forge.svg"),
+            SvgIcon::NeoForge => include_str!("assets/icons/mono/neoforge.svg"),
+            SvgIcon::Quilt => include_str!("assets/icons/mono/quilt.svg"),
+            SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
+        }
+    }
+}
+
+fn svg_icon_texture(
+    app: &mut App,
+    ctx: &egui::Context,
+    icon: SvgIcon,
+    color: Option<Color32>,
+) -> Option<egui::TextureId> {
+    let color_key = match color {
+        Some(color) => format!("{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
+        None => "native".to_owned(),
+    };
+    let cache_key = format!(
+        "svg-icon:{}:{}:{color_key}",
+        icon.key(),
+        if theme::is_light() { "light" } else { "dark" }
+    );
+    if let Some(texture) = app.textures.get(&cache_key) {
+        return Some(texture.id());
+    }
+    let mut source = match color {
+        Some(_) => icon.mono_source().to_owned(),
+        None => icon.source().to_owned(),
+    };
+    if color.is_some() {
+        source = source.replace("currentColor", &format!("#{color_key}"));
+    }
+    let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default()).ok()?;
+    let size = 64u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    let scale = size as f32 / 24.0;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let image =
+        egui::ColorImage::from_rgba_premultiplied([size as usize, size as usize], pixmap.data());
+    let texture = ctx.load_texture(cache_key.clone(), image, egui::TextureOptions::LINEAR);
+    let id = texture.id();
+    app.textures.insert(cache_key, texture);
+    Some(id)
+}
+
+fn paint_svg_icon(app: &mut App, ui: &Ui, rect: Rect, icon: SvgIcon, color: Option<Color32>) {
+    if let Some(texture) = svg_icon_texture(app, ui.ctx(), icon, color) {
+        egui::Image::new(egui::load::SizedTexture::new(texture, rect.size())).paint_at(ui, rect);
+    }
+}
+
+fn blend_color(fg: Color32, alpha: f32, bg: Color32) -> Color32 {
+    let a = alpha.clamp(0.0, 1.0);
+    let mix = |f: u8, b: u8| (f as f32 * a + b as f32 * (1.0 - a)).round() as u8;
+    Color32::from_rgb(
+        mix(fg.r(), bg.r()),
+        mix(fg.g(), bg.g()),
+        mix(fg.b(), bg.b()),
+    )
+}
+
+fn page_scroll_track() -> Color32 {
+    blend_color(theme::card(), 0.55, theme::bg())
+}
+
+fn page_scroll_handle() -> Color32 {
+    blend_color(theme::muted(), 0.32, theme::bg())
+}
+
+fn page_scroll_handle_hover() -> Color32 {
+    blend_color(theme::muted(), 0.5, theme::bg())
+}
+
+fn page_scroll_handle_active() -> Color32 {
+    blend_color(theme::muted(), 0.68, theme::bg())
+}
+
+fn page_scroll_style(base: &egui::Style) -> egui::Style {
+    let mut style = base.clone();
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.handle_min_length = 28.0;
+    style.spacing.scroll.bar_inner_margin = 3.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
+    style.visuals.extreme_bg_color = page_scroll_track();
+    style.visuals.widgets.inactive.bg_fill = page_scroll_handle();
+    style.visuals.widgets.hovered.bg_fill = page_scroll_handle_hover();
+    style.visuals.widgets.active.bg_fill = page_scroll_handle_active();
+    style
+}
+
+fn page_scroll_style_float(base: &egui::Style) -> egui::Style {
+    let mut style = page_scroll_style(base);
+    // Overlay the bar so it never takes width away from the page content.
+    style.spacing.scroll.floating = true;
+    style.spacing.scroll.floating_width = 8.0;
+    style.spacing.scroll.floating_allocated_width = 0.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
+    style.spacing.scroll.dormant_handle_opacity = 1.0;
+    style.spacing.scroll.active_handle_opacity = 1.0;
+    style.spacing.scroll.interact_handle_opacity = 1.0;
+    style.spacing.scroll.dormant_background_opacity = 1.0;
+    style.spacing.scroll.active_background_opacity = 1.0;
+    style.spacing.scroll.interact_background_opacity = 1.0;
+    style
+}
 
 pub fn draw(app: &mut App, ctx: &egui::Context) {
     let screen = ctx.screen_rect();
 
+    egui::TopBottomPanel::top("title_bar")
+        .exact_height(48.0)
+        .show_separator_line(false)
+        .frame(
+            egui::Frame::none()
+                .fill(ASTRAL_BG)
+                .inner_margin(Margin::same(0.0)),
+        )
+        .show(ctx, |ui| title_bar(app, ui));
+
     egui::SidePanel::left("sidebar")
         .exact_width(64.0)
         .resizable(false)
+        .show_separator_line(false)
         .frame(
             egui::Frame::none()
-                .fill(theme::sidebar())
+                .fill(ASTRAL_BG)
                 .inner_margin(Margin::same(0.0)),
         )
         .show(ctx, |ui| sidebar(app, ui));
@@ -33,6 +284,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     egui::SidePanel::right("right_panel")
         .exact_width(300.0)
         .resizable(false)
+        .show_separator_line(false)
         .frame(
             egui::Frame::none()
                 .fill(theme::panel())
@@ -44,6 +296,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
         .frame(
             egui::Frame::none()
                 .fill(theme::bg())
+                .rounding(egui::Rounding {
+                    nw: 20.0,
+                    ..Default::default()
+                })
                 .inner_margin(Margin::same(0.0)),
         )
         .show(ctx, |ui| {
@@ -51,7 +307,6 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
                 Page::Create | Page::Settings => app.previous_page.unwrap_or(Page::Home),
                 page => page,
             };
-            top_bar(app, ui, base_page);
             match base_page {
                 Page::Home => home_page(app, ui),
                 Page::Library => library_page(app, ui),
@@ -71,6 +326,12 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     if app.account_modal {
         account_modal_overlay(app, ctx);
     }
+    if app.content_version_picker.is_some() {
+        content_version_modal(app, ctx);
+    }
+    if app.content_delete.is_some() {
+        content_delete_overlay(app, ctx);
+    }
 
     // Subtle border between the main area and the right panel.
     let x = screen.right() - 300.0;
@@ -80,9 +341,11 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     ))
     .vline(
         x,
-        screen.y_range(),
-        Stroke::new(1.0, theme::border_soft()),
+        (screen.top() + 48.0)..=screen.bottom(),
+        Stroke::new(1.0, ASTRAL_SURFACE_4),
     );
+
+    window_resize_handles(ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -90,74 +353,50 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
 // ---------------------------------------------------------------------------
 
 fn sidebar(app: &mut App, ui: &mut Ui) {
-    ui.add_space(14.0);
     ui.vertical_centered(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
-        paint_logo(ui.painter(), rect);
-    });
-    ui.add_space(16.0);
-
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        if nav_button(ui, Icon::Home, app.page == Page::Home, tr("Home")).clicked() {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        if nav_button(
+            app,
+            ui,
+            AstralIcon::Home,
+            app.page == Page::Home,
+            tr("Home"),
+            None,
+        )
+        .clicked()
+        {
             app.go_home();
         }
-        if nav_button(ui, Icon::Grid, app.page == Page::Library, tr("Library")).clicked() {
+        if nav_button(
+            app,
+            ui,
+            AstralIcon::Library,
+            app.page == Page::Library,
+            tr("Library"),
+            None,
+        )
+        .clicked()
+        {
             app.selected = None;
             app.previous_page = None;
             app.page = Page::Library;
         }
 
-        ui.add_space(6.0);
-        let (line, _) = ui.allocate_exact_size(vec2(26.0, 1.0), Sense::hover());
-        ui.painter()
-            .rect_filled(line, Rounding::ZERO, theme::border_soft());
-        ui.add_space(4.0);
+        sidebar_divider(ui);
 
+        // Leave room for the plus + settings footer; the instance list
+        // itself fills the rest of the rail.
+        let list_height = (ui.available_height() - 125.0).max(60.0);
         let instances = app.data.instances.clone();
-        let list_height = (ui.available_height() - 178.0).max(90.0);
         ScrollArea::vertical()
             .id_salt("sidebar_instances")
             .max_height(list_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 7.0;
-                    let mut allocate_icon = |app: &mut App, inst: &Instance, draft: bool| {
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
-                        let selected = !draft
-                            && app.selected.as_deref() == Some(inst.id.as_str())
-                            && app.page == Page::Instance;
-                        if selected {
-                            ui.painter().rect_stroke(
-                                rect.expand(2.0),
-                                Rounding::same(10.0),
-                                Stroke::new(2.0, theme::accent()),
-                            );
-                        } else if draft {
-                            ui.painter().rect_stroke(
-                                rect.expand(2.0),
-                                Rounding::same(10.0),
-                                Stroke::new(1.5, theme::accent().gamma_multiply(0.7)),
-                            );
-                        }
-                        paint_instance_icon(app, ui, &ui.painter().clone(), rect, inst);
-                        if resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if resp.clicked() && !draft {
-                            app.open_instance(&inst.id);
-                        }
-                        resp.on_hover_text(if draft {
-                            tr("New instance").to_owned()
-                        } else {
-                            inst.name.clone()
-                        });
-                    };
-
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     for inst in &instances {
-                        allocate_icon(app, inst, false);
+                        sidebar_instance(app, ui, inst, false);
                     }
                     if app.page == Page::Create {
                         let mut draft = Instance::new(
@@ -169,166 +408,494 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
                         draft.id = "sidebar-draft".to_owned();
                         draft.icon_seed = app.create.icon_seed;
                         draft.icon_path = app.create.icon_path.clone();
-                        allocate_icon(app, &draft, true);
-                    }
-                    ui.add_space(3.0);
-                    if nav_button(ui, Icon::Plus, app.page == Page::Create, tr("Create instance"))
-                        .clicked()
-                    {
-                        app.open_create();
+                        sidebar_instance(app, ui, &draft, true);
                     }
                 });
             });
     });
 
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-        ui.add_space(12.0);
-        let avatar = avatar_rect(ui, vec2(34.0, 34.0));
-        paint_avatar(ui.painter(), avatar, &app.data.account);
-        let resp = ui.interact(avatar, Id::new("sidebar_avatar"), Sense::click());
-        if resp.clicked() {
-            app.open_settings();
-            app.settings_tab = SettingsTab::Defaults;
-            app.account_buf = app.data.account.clone();
-        }
-        resp.on_hover_text(tr("Account"));
-
-        ui.add_space(6.0);
-        if nav_button(ui, Icon::Settings, app.page == Page::Settings, tr("Settings")).clicked() {
+        ui.add_space(8.0);
+        if nav_button(app, ui, AstralIcon::Settings, false, tr("Settings"), None).clicked() {
             app.open_settings();
         }
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        if nav_button(
+            app,
+            ui,
+            AstralIcon::Plus,
+            false,
+            tr("Create instance"),
+            None,
+        )
+        .clicked()
+        {
+            app.open_create();
+        }
+        ui.add_space(8.0);
+        let (line, _) = ui.allocate_exact_size(vec2(32.0, 1.0), Sense::hover());
+        ui.painter()
+            .rect_filled(line, Rounding::ZERO, ASTRAL_SURFACE_5);
     });
 }
 
-fn avatar_rect(ui: &mut Ui, size: Vec2) -> Rect {
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    rect
-}
+fn sidebar_instance(app: &mut App, ui: &mut Ui, inst: &Instance, draft: bool) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+    let selected =
+        !draft && app.page == Page::Instance && app.selected.as_deref() == Some(inst.id.as_str());
+    if selected {
+        ui.painter().circle_filled(
+            rect.center(),
+            24.0,
+            blend_color(ASTRAL_GREEN, 0.25, ASTRAL_BG),
+        );
+    } else if draft {
+        ui.painter().circle_filled(
+            rect.center(),
+            24.0,
+            blend_color(ASTRAL_GREEN, 0.12, ASTRAL_BG),
+        );
+    } else if resp.hovered() {
+        ui.painter()
+            .circle_filled(rect.center(), 24.0, ASTRAL_SURFACE_4);
+    }
 
-fn nav_button(ui: &mut Ui, icon: Icon, selected: bool, tooltip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 40.0), Sense::click());
-    let hovered = resp.hovered();
-    if selected || hovered {
-        ui.painter().rect_filled(
-            rect,
-            Rounding::same(10.0),
-            if selected { theme::card() } else { theme::card_hover() },
+    let avatar_rect = Rect::from_center_size(rect.center(), vec2(30.0, 30.0));
+    let texture = inst
+        .icon_path
+        .as_deref()
+        .and_then(|path| app.texture_for(ui.ctx(), path));
+    if let Some(texture) = texture {
+        egui::Image::new(egui::load::SizedTexture::new(texture, avatar_rect.size()))
+            .rounding(Rounding::same(6.0))
+            .paint_at(ui, avatar_rect);
+        ui.painter().rect_stroke(
+            avatar_rect,
+            Rounding::same(6.0),
+            Stroke::new(1.0, ASTRAL_SURFACE_5),
+        );
+    } else {
+        let container = Rect::from_center_size(rect.center(), vec2(30.0, 30.0));
+        ui.painter()
+            .rect_filled(container, Rounding::same(6.0), ASTRAL_SURFACE_4);
+        ui.painter().rect_stroke(
+            container,
+            Rounding::same(6.0),
+            Stroke::new(1.0, ASTRAL_SURFACE_5),
+        );
+        paint_astral_icon(
+            app,
+            ui,
+            Rect::from_center_size(rect.center(), vec2(20.0, 20.0)),
+            AstralIcon::CubeWire,
+            ASTRAL_PRIMARY,
         );
     }
-    let color = if selected {
-        theme::accent()
-    } else if hovered {
-        theme::text()
-    } else {
-        theme::muted()
-    };
-    paint_icon(ui.painter(), rect.shrink(10.0), icon, color, 1.7);
+
     if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() && !draft {
+        app.open_instance(&inst.id);
+    }
+    resp.on_hover_text(if draft {
+        tr("New instance").to_owned()
+    } else {
+        inst.name.clone()
+    });
+}
+
+fn sidebar_divider(ui: &mut Ui) {
+    ui.add_space(8.0);
+    let (line, _) = ui.allocate_exact_size(vec2(32.0, 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(line, Rounding::ZERO, ASTRAL_SURFACE_5);
+    ui.add_space(8.0);
+}
+
+fn nav_button(
+    app: &mut App,
+    ui: &mut Ui,
+    icon: AstralIcon,
+    selected: bool,
+    tooltip: &str,
+    color_override: Option<Color32>,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+    let hovered = resp.hovered();
+    if selected {
+        ui.painter().circle_filled(
+            rect.center(),
+            24.0,
+            blend_color(ASTRAL_GREEN, 0.25, ASTRAL_BG),
+        );
+    } else if hovered {
+        ui.painter()
+            .circle_filled(rect.center(), 24.0, ASTRAL_SURFACE_4);
+    }
+    let color = if selected {
+        ASTRAL_GREEN
+    } else if let Some(color) = color_override {
+        color
+    } else if hovered {
+        ASTRAL_WHITE
+    } else {
+        ASTRAL_PRIMARY
+    };
+    paint_astral_icon(app, ui, rect.shrink(12.0), icon, color);
+    if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp.on_hover_text(tooltip)
 }
 
-fn top_bar(app: &mut App, ui: &mut Ui, base_page: Page) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 52.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::ZERO, theme::bg());
+fn title_bar(app: &mut App, ui: &mut Ui) {
+    let rect = ui.max_rect();
+    let center_y = rect.center().y;
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, Rounding::ZERO, ASTRAL_BG);
+
+    let logo_rect = Rect::from_center_size(pos2(rect.left() + 22.0, center_y), vec2(28.0, 28.0));
+    paint_logo(&painter, logo_rect);
+
+    let back_rect = Rect::from_center_size(pos2(rect.left() + 58.0, center_y), vec2(28.0, 28.0));
+    let forward_rect = Rect::from_center_size(pos2(rect.left() + 92.0, center_y), vec2(28.0, 28.0));
+    let back_enabled = app.page != Page::Home;
+    let back = window_nav_button(ui, back_rect, Icon::Back, back_enabled, "Back");
+    if back.clicked() && back_enabled {
+        app.go_home();
+    }
+    let _forward = window_nav_button(ui, forward_rect, Icon::Forward, false, "Forward");
+
+    let crumbs = breadcrumb_segments(app);
+    let mut x = rect.left() + 122.0;
+    let clip_right = (rect.right() - 430.0).max(x + 20.0);
+    let clipped = ui.painter().with_clip_rect(Rect::from_min_max(
+        pos2(rect.left() + 122.0, rect.top()),
+        pos2(clip_right, rect.bottom()),
+    ));
+    let mut home_rect = None;
+    for (index, (label, current)) in crumbs.iter().enumerate() {
+        let font = if *current {
+            theme::semi_font(16.0)
+        } else {
+            theme::regular_font(16.0)
+        };
+        let color = if *current {
+            ASTRAL_WHITE
+        } else {
+            ASTRAL_PRIMARY
+        };
+        let galley = ui.fonts(|fonts| fonts.layout_no_wrap(label.clone(), font, color));
+        let text_pos = pos2(x, center_y - galley.size().y / 2.0);
+        let segment_rect =
+            Rect::from_min_size(pos2(x, center_y - 12.0), vec2(galley.size().x, 24.0));
+        if index == 0 {
+            home_rect = Some(segment_rect);
+        }
+        clipped.galley(text_pos, galley.clone(), color);
+        x += galley.size().x;
+        if index + 1 < crumbs.len() {
+            paint_icon(
+                &clipped,
+                Rect::from_center_size(pos2(x + 12.0, center_y), vec2(16.0, 16.0)),
+                Icon::ChevronRight,
+                ASTRAL_SECONDARY,
+                1.5,
+            );
+            x += 32.0;
+        }
+    }
+    if let Some(home_rect) = home_rect {
+        let resp = ui.interact(home_rect, Id::new("breadcrumb_home"), Sense::click());
+        if resp.hovered() && app.page != Page::Home {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && app.page != Page::Home {
+            app.go_home();
+        }
+    }
+
+    let (status_text, status_color, status_text_color) = if let Some(running) = &app.running {
+        if let Some(inst) = app.data.instance(&running.instance_id) {
+            (inst.name.clone(), ASTRAL_GREEN, ASTRAL_WHITE)
+        } else {
+            (tr("Game running").to_owned(), ASTRAL_GREEN, ASTRAL_WHITE)
+        }
+    } else {
+        (
+            tr("No instances running").to_owned(),
+            ASTRAL_SECONDARY,
+            ASTRAL_SECONDARY,
+        )
+    };
+    let status_galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(status_text, theme::regular_font(14.0), status_text_color)
+    });
+    let controls_left = rect.right() - 144.0;
+    let pill_width = 12.0 + 8.0 + 8.0 + status_galley.size().x + 12.0;
+    let pill = Rect::from_min_size(
+        pos2(
+            (controls_left - 36.0 - pill_width).max(rect.left() + 220.0),
+            center_y - 16.0,
+        ),
+        vec2(pill_width, 32.0),
+    );
+    painter.rect_stroke(
+        pill,
+        Rounding::same(12.0),
+        Stroke::new(1.0, ASTRAL_SURFACE_5),
+    );
+    painter.circle_filled(pos2(pill.left() + 18.0, center_y), 4.0, status_color);
+    painter.galley(
+        pos2(pill.left() + 30.0, center_y - status_galley.size().y / 2.0),
+        status_galley,
+        status_text_color,
+    );
+
+    let drag_left = (x + 16.0).max(rect.left() + 122.0);
+    let drag_right = (pill.left() - 12.0).max(drag_left);
+    if drag_right > drag_left {
+        let drag = ui.interact(
+            Rect::from_min_max(pos2(drag_left, rect.top()), pos2(drag_right, rect.bottom())),
+            Id::new("title_bar_drag"),
+            Sense::click_and_drag(),
+        );
+        if drag.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            toggle_window_maximized(ui.ctx());
+        }
+    }
+
+    let maximized = ui
+        .ctx()
+        .input(|input| input.viewport().maximized.unwrap_or(false));
+    let minimize_rect =
+        Rect::from_min_size(pos2(rect.right() - 144.0, rect.top()), vec2(40.0, 48.0));
+    let maximize_rect =
+        Rect::from_min_size(pos2(rect.right() - 92.0, rect.top()), vec2(40.0, 48.0));
+    let close_rect = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top()), vec2(40.0, 48.0));
+    if window_control_button(ui, minimize_rect, Icon::Minimize, false, "Minimize") {
+        app.minimize_window(ui.ctx());
+    }
+    if window_control_button(
+        ui,
+        maximize_rect,
+        if maximized {
+            Icon::Restore
+        } else {
+            Icon::Maximize
+        },
+        false,
+        "Maximize",
+    ) {
+        toggle_window_maximized(ui.ctx());
+    }
+    if window_control_button(ui, close_rect, Icon::Close, true, "Close") {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
     painter.hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::border_soft()),
-    );
-
-    let back_rect = Rect::from_center_size(
-        pos2(rect.left() + 28.0, rect.center().y),
-        vec2(32.0, 32.0),
-    );
-    let enabled = base_page != Page::Home;
-    let back_resp = ui.interact(
-        back_rect,
-        Id::new("nav_back"),
-        if enabled { Sense::click() } else { Sense::hover() },
-    );
-    if back_resp.hovered() && enabled {
-        painter.rect_filled(back_rect, Rounding::same(8.0), theme::card_hover());
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    paint_icon(
-        painter,
-        back_rect.shrink(9.0),
-        Icon::Back,
-        if enabled { theme::text() } else { theme::dim() },
-        1.7,
-    );
-    if back_resp.clicked() && enabled {
-        app.go_home();
-    }
-
-    let title = breadcrumb(app, base_page);
-    painter.text(
-        pos2(rect.left() + 54.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        &title,
-        theme::regular_font(13.0),
-        theme::muted(),
-    );
-
-    // Status pill on the right.
-    let (status_text, status_color) = if let Some(running) = &app.running {
-        if let Some(inst) = app.data.instance(&running.instance_id) {
-            (format!("{} {}", inst.name, tr("running")), theme::accent())
-        } else {
-            (tr("Game running").to_owned(), theme::accent())
-        }
-    } else {
-        (tr("No instances running").to_owned(), theme::dim())
-    };
-    let galley = ui.fonts(|f| {
-        f.layout_no_wrap(status_text, theme::regular_font(12.0), theme::muted())
-    });
-    let pill_w = galley.size().x + 34.0;
-    let pill = Rect::from_center_size(
-        pos2(rect.right() - 16.0 - pill_w / 2.0, rect.center().y),
-        vec2(pill_w, 28.0),
-    );
-    painter.rect_filled(pill, Rounding::same(14.0), theme::card());
-    painter.rect_stroke(
-        pill,
-        Rounding::same(14.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
-    painter.circle_filled(
-        pos2(pill.left() + 13.0, pill.center().y),
-        4.0,
-        status_color,
-    );
-    painter.galley(
-        pos2(pill.left() + 23.0, pill.center().y - galley.size().y / 2.0),
-        galley,
-        theme::muted(),
+        Stroke::new(1.0, ASTRAL_SURFACE_4),
     );
 }
 
-fn breadcrumb(app: &App, base_page: Page) -> String {
-    match base_page {
-        Page::Home => tr("Home").to_owned(),
+fn window_nav_button(
+    ui: &mut Ui,
+    rect: Rect,
+    icon: Icon,
+    enabled: bool,
+    tooltip: &'static str,
+) -> Response {
+    let resp = ui.interact(
+        rect,
+        Id::new(("window_nav", tooltip)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if resp.hovered() && enabled {
+        ASTRAL_SURFACE_5
+    } else {
+        ASTRAL_SURFACE_4
+    };
+    ui.painter().circle_filled(rect.center(), 14.0, fill);
+    paint_icon(
+        ui.painter(),
+        rect.shrink(6.0),
+        icon,
+        if enabled {
+            ASTRAL_PRIMARY
+        } else {
+            Color32::from_rgb(72, 78, 88)
+        },
+        1.6,
+    );
+    if resp.hovered() && enabled {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tooltip)
+}
+
+fn window_control_button(
+    ui: &mut Ui,
+    rect: Rect,
+    icon: Icon,
+    close: bool,
+    tooltip: &'static str,
+) -> bool {
+    let resp = ui.interact(rect, Id::new(("window_control", tooltip)), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            Rounding::ZERO,
+            if close { ASTRAL_RED } else { ASTRAL_SURFACE_4 },
+        );
+    }
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
+        icon,
+        if close && resp.hovered() {
+            Color32::BLACK
+        } else {
+            ASTRAL_PRIMARY
+        },
+        1.4,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tooltip).clicked()
+}
+
+fn toggle_window_maximized(ctx: &egui::Context) {
+    let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+}
+
+fn breadcrumb_segments(app: &App) -> Vec<(String, bool)> {
+    match app.page {
+        Page::Home => vec![(tr("Home").to_owned(), true)],
+        Page::Library => vec![
+            (tr("Home").to_owned(), false),
+            (tr("Library").to_owned(), true),
+        ],
         Page::Instance => {
             let name = app
                 .selected_instance()
-                .map(|i| i.name)
+                .map(|inst| inst.name)
                 .unwrap_or_else(|| tr("Instance").to_owned());
             if app.catalog.is_some() {
-                format!("{}  ›  {name}  ›  {}", tr("Home"), tr("Install content"))
+                vec![
+                    (tr("Home").to_owned(), false),
+                    (name, false),
+                    (tr("Install content").to_owned(), true),
+                ]
             } else {
-                format!("{}  ›  {name}  ›  {}", tr("Home"), tab_name(app.tab))
+                vec![
+                    (tr("Home").to_owned(), false),
+                    (name, false),
+                    (tab_name(app.tab).to_owned(), true),
+                ]
             }
         }
-        Page::Library => tr("Library").to_owned(),
-        Page::Create => tr("Home  ›  Create instance").to_owned(),
-        Page::Settings => tr("Settings").to_owned(),
+        Page::Create => vec![
+            (tr("Home").to_owned(), false),
+            (tr("Create instance").to_owned(), true),
+        ],
+        Page::Settings => vec![
+            (tr("Home").to_owned(), false),
+            (tr("Settings").to_owned(), true),
+        ],
     }
+}
+
+fn window_resize_handles(ctx: &egui::Context) {
+    let screen = ctx.screen_rect();
+    let edge = 5.0;
+    let corner = 10.0;
+    let handles: [(Rect, egui::ResizeDirection, egui::CursorIcon); 8] = [
+        (
+            Rect::from_min_size(screen.min, vec2(screen.width(), edge)),
+            egui::ResizeDirection::North,
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            Rect::from_min_size(
+                pos2(screen.left(), screen.bottom() - edge),
+                vec2(screen.width(), edge),
+            ),
+            egui::ResizeDirection::South,
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            Rect::from_min_size(
+                pos2(screen.left(), screen.top()),
+                vec2(edge, screen.height()),
+            ),
+            egui::ResizeDirection::West,
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (
+            Rect::from_min_size(
+                pos2(screen.right() - edge, screen.top()),
+                vec2(edge, screen.height()),
+            ),
+            egui::ResizeDirection::East,
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (
+            Rect::from_min_size(screen.min, vec2(corner, corner)),
+            egui::ResizeDirection::NorthWest,
+            egui::CursorIcon::ResizeNwSe,
+        ),
+        (
+            Rect::from_min_size(
+                pos2(screen.right() - corner, screen.top()),
+                vec2(corner, corner),
+            ),
+            egui::ResizeDirection::NorthEast,
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (
+            Rect::from_min_size(
+                pos2(screen.left(), screen.bottom() - corner),
+                vec2(corner, corner),
+            ),
+            egui::ResizeDirection::SouthWest,
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (
+            Rect::from_min_size(
+                pos2(screen.right() - corner, screen.bottom() - corner),
+                vec2(corner, corner),
+            ),
+            egui::ResizeDirection::SouthEast,
+            egui::CursorIcon::ResizeNwSe,
+        ),
+    ];
+    egui::Area::new(Id::new("window_resize_handles"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            for (index, (rect, direction, cursor)) in handles.iter().enumerate() {
+                let resp = ui.interact(*rect, Id::new(("window_resize", index)), Sense::drag());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(*cursor);
+                }
+                if resp.drag_started() {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::BeginResize(*direction));
+                }
+            }
+        });
 }
 
 fn tab_name(tab: InstanceTab) -> &'static str {
@@ -459,10 +1026,8 @@ fn library_page(app: &mut App, ui: &mut Ui) {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    let (thumb, _) = ui.allocate_exact_size(
-                                        vec2(42.0, 42.0),
-                                        Sense::hover(),
-                                    );
+                                    let (thumb, _) =
+                                        ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
                                     let painter = ui.painter().clone();
                                     paint_instance_icon(app, ui, &painter, thumb, inst);
                                     ui.add_space(10.0);
@@ -478,16 +1043,11 @@ fn library_page(app: &mut App, ui: &mut Ui) {
                                                 .color(theme::muted()),
                                         );
                                     });
-                                    ui.with_layout(
-                                        Layout::right_to_left(Align::Center),
-                                        |ui| {
-                                            if secondary_button(ui, tr("Open instance"))
-                                                .clicked()
-                                            {
-                                                app.open_instance(&inst.id);
-                                            }
-                                        },
-                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if secondary_button(ui, tr("Open instance")).clicked() {
+                                            app.open_instance(&inst.id);
+                                        }
+                                    });
                                 });
                             });
                         ui.add_space(8.0);
@@ -560,8 +1120,7 @@ fn library_page(app: &mut App, ui: &mut Ui) {
                                     theme::muted(),
                                 );
                                 if resp.hovered() {
-                                    ui.ctx()
-                                        .set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 }
                                 if resp.clicked() {
                                     app.open_instance(&inst.id);
@@ -696,7 +1255,11 @@ fn instance_card(app: &mut App, ui: &mut Ui, inst: &Instance) {
         play_rect,
         label,
         enabled,
-        if running { theme::red() } else { theme::accent() },
+        if running {
+            theme::red()
+        } else {
+            theme::accent()
+        },
         if running {
             Color32::WHITE
         } else {
@@ -720,7 +1283,10 @@ fn instance_card(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
     for i in 0..3 {
         painter.circle_filled(
-            pos2(kebab_rect.center().x, kebab_rect.center().y - 6.0 + i as f32 * 6.0),
+            pos2(
+                kebab_rect.center().x,
+                kebab_rect.center().y - 6.0 + i as f32 * 6.0,
+            ),
             1.6,
             theme::muted(),
         );
@@ -730,8 +1296,7 @@ fn instance_card(app: &mut App, ui: &mut Ui, inst: &Instance) {
         return;
     }
 
-    let click_rect =
-        Rect::from_min_max(rect.min, pos2(kebab_rect.left() - 4.0, rect.max.y));
+    let click_rect = Rect::from_min_max(rect.min, pos2(kebab_rect.left() - 4.0, rect.max.y));
     let resp = ui.interact(click_rect, Id::new(("card", &inst.id)), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -759,10 +1324,8 @@ fn discover_card(ui: &mut Ui) {
         Stroke::new(1.0, theme::border_soft()),
     );
 
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.left() + 40.0, rect.center().y),
-        vec2(36.0, 36.0),
-    );
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 40.0, rect.center().y), vec2(36.0, 36.0));
     painter.rect_filled(
         icon_rect,
         Rounding::same(10.0),
@@ -791,10 +1354,7 @@ fn discover_card(ui: &mut Ui) {
     );
     paint_icon(
         painter,
-        Rect::from_center_size(
-            pos2(rect.right() - 26.0, rect.center().y),
-            vec2(18.0, 18.0),
-        ),
+        Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), vec2(18.0, 18.0)),
         Icon::Forward,
         theme::muted(),
         1.6,
@@ -810,6 +1370,10 @@ fn discover_card(ui: &mut Ui) {
 // ---------------------------------------------------------------------------
 
 fn right_panel(app: &mut App, ui: &mut Ui) {
+    if app.catalog.is_some() {
+        catalog_filters_sidebar(app, ui);
+        return;
+    }
     ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -848,6 +1412,181 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         });
 }
 
+fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
+    use crate::app::CatalogSource;
+    let Some(catalog) = app.catalog.clone() else {
+        return;
+    };
+    let Some(inst) = app.data.instance(&catalog.instance_id).cloned() else {
+        return;
+    };
+    let mut new_source: Option<CatalogSource> = None;
+    let mut new_category: Option<Option<String>> = None;
+    let mut reset = false;
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(tr("Filters"))
+                .font(theme::semi_font(16.0))
+                .color(theme::text()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if content_text_action(ui, tr("Reset"), theme::muted()).clicked() {
+                reset = true;
+            }
+        });
+    });
+    ui.add_space(10.0);
+
+    let normal_style: egui::Style = ui.style().as_ref().clone();
+    ui.set_style(page_scroll_style(&normal_style));
+    ScrollArea::vertical()
+        .id_salt("catalog_filters")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_style(normal_style.clone());
+
+            catalog_section_label(ui, tr("Source"));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                if content_filter_chip(ui, "Modrinth", catalog.source == CatalogSource::Modrinth)
+                    .clicked()
+                {
+                    new_source = Some(CatalogSource::Modrinth);
+                }
+                if content_filter_chip(
+                    ui,
+                    "CurseForge",
+                    catalog.source == CatalogSource::CurseForge,
+                )
+                .clicked()
+                {
+                    new_source = Some(CatalogSource::CurseForge);
+                }
+            });
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(12.0);
+
+            catalog_section_label(ui, tr("Game version"));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                catalog_locked_chip(ui, &inst.mc);
+            });
+            ui.add_space(5.0);
+            ui.label(
+                RichText::new(tr("From the instance"))
+                    .font(theme::regular_font(10.5))
+                    .color(theme::dim()),
+            );
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(12.0);
+
+            catalog_section_label(ui, tr("Loader"));
+            ui.add_space(6.0);
+            let loader = if inst.loader_version.is_empty() {
+                inst.loader.name().to_owned()
+            } else {
+                format!("{} {}", inst.loader.name(), inst.loader_version)
+            };
+            ui.horizontal(|ui| {
+                catalog_locked_chip(ui, &loader);
+            });
+            ui.add_space(5.0);
+            ui.label(
+                RichText::new(tr("From the instance"))
+                    .font(theme::regular_font(10.5))
+                    .color(theme::dim()),
+            );
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(12.0);
+
+            catalog_section_label(ui, tr("Categories"));
+            ui.add_space(6.0);
+            if catalog.source == CatalogSource::Modrinth {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                    if content_filter_chip(ui, tr("All categories"), catalog.category.is_none())
+                        .clicked()
+                    {
+                        new_category = Some(None);
+                    }
+                    for (slug, label) in catalog_categories(&catalog.project_type) {
+                        if content_filter_chip(
+                            ui,
+                            tr(label),
+                            catalog.category.as_deref() == Some(*slug),
+                        )
+                        .clicked()
+                        {
+                            new_category = Some(Some((*slug).to_owned()));
+                        }
+                    }
+                });
+            } else if catalog.categories.is_empty() {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    paint_spinner(
+                        ui.painter(),
+                        rect,
+                        ui.input(|i| i.time) as f32,
+                        theme::accent(),
+                    );
+                    ui.label(
+                        RichText::new(tr("Loading categories…"))
+                            .font(theme::regular_font(11.0))
+                            .color(theme::muted()),
+                    );
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                    if content_filter_chip(ui, tr("All categories"), catalog.category.is_none())
+                        .clicked()
+                    {
+                        new_category = Some(None);
+                    }
+                    for (id, label) in &catalog.categories {
+                        if content_filter_chip(
+                            ui,
+                            &translated_curseforge_category(label),
+                            catalog.category.as_deref() == Some(id),
+                        )
+                        .clicked()
+                        {
+                            new_category = Some(Some(id.clone()));
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
+        });
+    ui.set_style(normal_style);
+
+    if reset {
+        new_source = Some(CatalogSource::Modrinth);
+        new_category = Some(None);
+    }
+    if new_source.is_some() || new_category.is_some() {
+        if let Some(catalog) = app.catalog.as_mut() {
+            if let Some(source) = new_source {
+                catalog.source = source;
+                catalog.category = None;
+            }
+            if let Some(category) = new_category {
+                catalog.category = category;
+            }
+            catalog.page = 0;
+            catalog.project = None;
+        }
+        app.catalog_search();
+    }
+}
+
 fn account_menu(app: &mut App, ui: &mut Ui) {
     let accounts = app.data.accounts.clone();
     egui::Frame::none()
@@ -882,7 +1621,11 @@ fn account_menu(app: &mut App, ui: &mut Ui) {
                     Align2::LEFT_CENTER,
                     account,
                     theme::regular_font(12.0),
-                    if active { theme::text() } else { theme::muted() },
+                    if active {
+                        theme::text()
+                    } else {
+                        theme::muted()
+                    },
                 );
                 if accounts.len() > 1 {
                     let delete_rect = Rect::from_center_size(
@@ -981,10 +1724,7 @@ fn account_card(app: &mut App, ui: &mut Ui) {
     );
     paint_icon(
         painter,
-        Rect::from_center_size(
-            pos2(rect.right() - 18.0, rect.center().y),
-            vec2(16.0, 16.0),
-        ),
+        Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(16.0, 16.0)),
         Icon::ChevronDown,
         theme::muted(),
         1.5,
@@ -1001,8 +1741,7 @@ fn account_card(app: &mut App, ui: &mut Ui) {
 
 fn panel_notifications(app: &mut App, ui: &mut Ui) {
     if let Some(notice) = &app.notice {
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
         ui.painter()
             .rect_filled(rect, Rounding::same(9.0), theme::card());
         ui.painter().rect_stroke(
@@ -1020,7 +1759,11 @@ fn panel_notifications(app: &mut App, ui: &mut Ui) {
         paint_icon(
             ui.painter(),
             Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(18.0, 18.0)),
-            if notice.error { Icon::Close } else { Icon::Check },
+            if notice.error {
+                Icon::Close
+            } else {
+                Icon::Check
+            },
             if notice.error {
                 theme::red()
             } else {
@@ -1116,13 +1859,12 @@ fn panel_notifications(app: &mut App, ui: &mut Ui) {
                 theme::muted()
             },
         );
-        let bar = Rect::from_min_size(
-            rect.min + vec2(12.0, 38.0),
-            vec2(rect.width() - 24.0, 6.0),
-        );
+        let bar = Rect::from_min_size(rect.min + vec2(12.0, 38.0), vec2(rect.width() - 24.0, 6.0));
         ui.painter()
             .rect_filled(bar, Rounding::same(3.0), theme::card_active());
-        let fraction = install.progress_fraction().max(if install.done { 1.0 } else { 0.03 });
+        let fraction = install
+            .progress_fraction()
+            .max(if install.done { 1.0 } else { 0.03 });
         ui.painter().rect_filled(
             Rect::from_min_size(bar.min, vec2(bar.width() * fraction, bar.height())),
             Rounding::same(3.0),
@@ -1138,7 +1880,11 @@ fn panel_notifications(app: &mut App, ui: &mut Ui) {
             if install.done {
                 tr("Installed").to_owned()
             } else {
-                format!("{} / {}", format_bytes(install.current), format_bytes(install.total))
+                format!(
+                    "{} / {}",
+                    format_bytes(install.current),
+                    format_bytes(install.total)
+                )
             },
             theme::regular_font(10.0),
             theme::muted(),
@@ -1176,14 +1922,7 @@ fn placeholder_banner(ui: &mut Ui, caption: &str, height: f32) {
 }
 
 #[allow(dead_code)]
-fn news_card(
-    ui: &mut Ui,
-    title: &str,
-    date: &str,
-    c1: Color32,
-    c2: Color32,
-    url: &str,
-) {
+fn news_card(ui: &mut Ui, title: &str, date: &str, c1: Color32, c2: Color32, url: &str) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::click());
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(12.0), c2);
@@ -1309,6 +2048,547 @@ fn catalog_categories(project_type: &str) -> &'static [(&'static str, &'static s
     }
 }
 
+fn catalog_type_tabs(ui: &mut Ui, current: &str) -> Option<String> {
+    let mut selected = None;
+    egui::Frame::none()
+        .fill(ASTRAL_HEADER)
+        .rounding(Rounding::same(12.0))
+        .inner_margin(Margin::symmetric(2.0, 2.0))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+            ui.horizontal(|ui| {
+                for (kind, label) in [
+                    ("mod", tr("Mods")),
+                    ("resourcepack", tr("Resource packs")),
+                    ("datapack", tr("Datapacks")),
+                    ("shader", tr("Shaders")),
+                ] {
+                    let active = current == kind;
+                    let font = theme::semi_font(13.0);
+                    let text_color = if active {
+                        theme::accent()
+                    } else {
+                        ASTRAL_WHITE
+                    };
+                    let text_w = ui
+                        .fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), text_color))
+                        .size()
+                        .x;
+                    let (rect, resp) =
+                        ui.allocate_exact_size(vec2(text_w + 26.0, 30.0), Sense::click());
+                    if active {
+                        ui.painter()
+                            .rect_filled(rect, Rounding::same(9.0), ASTRAL_TAB_ACTIVE);
+                    } else if resp.hovered() {
+                        ui.painter()
+                            .rect_filled(rect, Rounding::same(9.0), ASTRAL_CONTROL);
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font,
+                        text_color,
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        selected = Some(kind.to_owned());
+                    }
+                }
+            });
+        });
+    selected
+}
+
+fn catalog_section_label(ui: &mut Ui, label: &str) {
+    ui.label(
+        RichText::new(label.to_uppercase())
+            .font(theme::semi_font(10.5))
+            .color(ASTRAL_HEADER_TEXT),
+    );
+}
+
+fn catalog_locked_chip(ui: &mut Ui, label: &str) {
+    let galley = ui.fonts(|f| {
+        f.layout_no_wrap(
+            label.to_owned(),
+            theme::regular_font(11.0),
+            ASTRAL_CHIP_TEXT,
+        )
+    });
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 22.0, 24.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, Rounding::same(12.0), ASTRAL_CONTROL);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(12.0),
+        Stroke::new(1.0, ASTRAL_SURFACE_5),
+    );
+    ui.painter().galley(
+        pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        ASTRAL_CHIP_TEXT,
+    );
+}
+
+fn catalog_page_button(ui: &mut Ui, icon: Icon, enabled: bool, salt: &str) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    let resp = ui.interact(
+        rect,
+        Id::new(("catalog_page", salt, rect.min.x as i32)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if !enabled {
+        ASTRAL_HEADER
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        ASTRAL_CONTROL
+    };
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(14.0, 14.0)),
+        icon,
+        if enabled { theme::text() } else { theme::dim() },
+        1.5,
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+#[derive(Clone, Copy)]
+enum ChipIcon {
+    Loader(SvgIcon),
+    Vector(Icon),
+}
+
+fn loader_svg(slug: &str) -> Option<SvgIcon> {
+    match slug {
+        "fabric" => Some(SvgIcon::Fabric),
+        "forge" => Some(SvgIcon::Forge),
+        "neoforge" => Some(SvgIcon::NeoForge),
+        "quilt" => Some(SvgIcon::Quilt),
+        _ => None,
+    }
+}
+
+fn loader_label(icon: SvgIcon) -> &'static str {
+    match icon {
+        SvgIcon::Fabric => "Fabric",
+        SvgIcon::Forge => "Forge",
+        SvgIcon::NeoForge => "NeoForge",
+        SvgIcon::Quilt => "Quilt",
+        SvgIcon::Gamepad => "",
+    }
+}
+
+fn format_compact_count(value: u64) -> String {
+    if value >= 1_000_000 {
+        format!("{:.2}M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{:.1}k", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
+}
+
+fn catalog_results_cards(
+    app: &mut App,
+    ui: &mut Ui,
+    catalog: &crate::app::CatalogState,
+    installed: &HashSet<String>,
+) {
+    if let Some(error) = &catalog.error {
+        ui.label(
+            RichText::new(error)
+                .font(theme::regular_font(12.0))
+                .color(theme::red()),
+        );
+    }
+
+    if catalog.results.is_empty() && !catalog.loading && catalog.error.is_none() {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, Rounding::same(12.0), theme::card());
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            tr("No results. Try a different query or content type."),
+            theme::regular_font(12.0),
+            theme::muted(),
+        );
+    }
+
+    for hit in &catalog.results {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 118.0), Sense::hover());
+        let painter = ui.painter().clone();
+        let hovered = ui
+            .input(|i| i.pointer.hover_pos())
+            .map(|p| rect.contains(p))
+            .unwrap_or(false);
+        painter.rect_filled(
+            rect,
+            Rounding::same(11.0),
+            if hovered {
+                theme::card()
+            } else {
+                theme::panel()
+            },
+        );
+        painter.rect_stroke(
+            rect,
+            Rounding::same(11.0),
+            Stroke::new(
+                1.0,
+                if hovered {
+                    theme::card_hover()
+                } else {
+                    theme::card()
+                },
+            ),
+        );
+        let icon_rect = Rect::from_min_size(rect.min + vec2(14.0, 20.0), vec2(64.0, 64.0));
+        paint_catalog_icon(app, ui, &painter, icon_rect, hit, &catalog.icon_paths);
+
+        let text_x = icon_rect.right() + 14.0;
+        let text_right = rect.right() - 175.0;
+        let text = painter.with_clip_rect(Rect::from_min_max(
+            pos2(text_x, rect.top() + 8.0),
+            pos2(text_right, rect.top() + 76.0),
+        ));
+
+        let title_font = theme::semi_font(14.5);
+        let title_width = ui
+            .fonts(|f| f.layout_no_wrap(hit.title.clone(), title_font.clone(), theme::text()))
+            .size()
+            .x;
+        text.text(
+            pos2(text_x, rect.top() + 22.0),
+            Align2::LEFT_CENTER,
+            &hit.title,
+            title_font.clone(),
+            theme::text(),
+        );
+        if !hit.author.trim().is_empty() {
+            text.text(
+                pos2(text_x + title_width + 8.0, rect.top() + 23.0),
+                Align2::LEFT_CENTER,
+                format!("{} {}", tr("by"), hit.author),
+                theme::regular_font(10.5),
+                theme::muted(),
+            );
+        }
+
+        let mut description = egui::text::LayoutJob::default();
+        description.wrap.max_width = (text_right - text_x).max(80.0);
+        description.wrap.max_rows = 2;
+        description.wrap.overflow_character = Some('…');
+        description.append(
+            &hit.description,
+            0.0,
+            egui::TextFormat {
+                font_id: theme::regular_font(11.0),
+                color: theme::muted(),
+                ..Default::default()
+            },
+        );
+        let description = ui.fonts(|fonts| fonts.layout_job(description));
+        painter.galley(pos2(text_x, rect.top() + 38.0), description, theme::muted());
+
+        let stat_font = theme::regular_font(10.5);
+        let stat_color = theme::muted();
+        let stat_y = rect.top() + 64.0;
+        let mut stat_x = rect.right() - 16.0;
+        if hit.follows > 0 {
+            let text = format_compact_count(hit.follows);
+            let width = ui
+                .fonts(|f| f.layout_no_wrap(text.clone(), stat_font.clone(), stat_color))
+                .size()
+                .x;
+            painter.text(
+                pos2(stat_x, stat_y),
+                Align2::RIGHT_CENTER,
+                &text,
+                stat_font.clone(),
+                stat_color,
+            );
+            paint_icon(
+                &painter,
+                Rect::from_center_size(pos2(stat_x - width - 8.0, stat_y), vec2(12.0, 12.0)),
+                Icon::Heart,
+                stat_color,
+                1.2,
+            );
+            stat_x -= width + 8.0 + 12.0;
+        }
+        if hit.downloads > 0 {
+            if hit.follows > 0 {
+                stat_x -= 10.0;
+            }
+            let text = format_compact_count(hit.downloads);
+            let width = ui
+                .fonts(|f| f.layout_no_wrap(text.clone(), stat_font.clone(), stat_color))
+                .size()
+                .x;
+            painter.text(
+                pos2(stat_x, stat_y),
+                Align2::RIGHT_CENTER,
+                &text,
+                stat_font.clone(),
+                stat_color,
+            );
+            paint_icon(
+                &painter,
+                Rect::from_center_size(pos2(stat_x - width - 8.0, stat_y), vec2(12.0, 12.0)),
+                Icon::Download,
+                stat_color,
+                1.2,
+            );
+        }
+
+        let chip_font = theme::regular_font(9.5);
+        let chip_y = rect.bottom() - 24.0;
+        let chip_center_y = chip_y + 10.0;
+        let mut chips_right = rect.right() - 16.0;
+        if let Some(updated) = crate::model::parse_rfc3339_secs(&hit.date_modified) {
+            let text = crate::model::format_relative(updated);
+            let width = ui
+                .fonts(|f| f.layout_no_wrap(text.clone(), chip_font.clone(), theme::muted()))
+                .size()
+                .x;
+            let right = rect.right() - 16.0;
+            painter.text(
+                pos2(right, chip_center_y),
+                Align2::RIGHT_CENTER,
+                &text,
+                chip_font.clone(),
+                theme::muted(),
+            );
+            paint_icon(
+                &painter,
+                Rect::from_center_size(pos2(right - width - 7.0, chip_center_y), vec2(11.0, 11.0)),
+                Icon::Clock,
+                theme::muted(),
+                1.1,
+            );
+            chips_right = right - width - 7.0 - 11.0 - 10.0;
+        }
+
+        let mut chips: Vec<(String, Option<ChipIcon>)> = Vec::new();
+        if hit.client_side == "required" || hit.client_side == "optional" {
+            chips.push((
+                tr("Client side").to_owned(),
+                Some(ChipIcon::Vector(Icon::Monitor)),
+            ));
+        }
+        if hit.server_side == "required" || hit.server_side == "optional" {
+            chips.push((
+                tr("Server side").to_owned(),
+                Some(ChipIcon::Vector(Icon::Server)),
+            ));
+        }
+        for slug in &hit.categories {
+            let lower = slug.trim().to_lowercase();
+            if lower.is_empty()
+                || lower == "client"
+                || lower == "server"
+                || loader_svg(&lower).is_some()
+            {
+                continue;
+            }
+            let label = catalog_tag_label(slug);
+            if !chips
+                .iter()
+                .any(|(existing, _)| existing.eq_ignore_ascii_case(&label))
+            {
+                chips.push((label, None));
+            }
+        }
+        for slug in &hit.categories {
+            if let Some(icon) = loader_svg(&slug.to_lowercase()) {
+                let label = loader_label(icon);
+                if !chips.iter().any(|(existing, _)| existing.as_str() == label) {
+                    chips.push((label.to_owned(), Some(ChipIcon::Loader(icon))));
+                }
+            }
+        }
+        if chips.is_empty() {
+            chips.push((
+                match hit.project_type.as_str() {
+                    "resourcepack" => tr("Resource pack").to_owned(),
+                    "shader" => tr("Shader").to_owned(),
+                    "datapack" => tr("Datapack").to_owned(),
+                    _ => tr("Mod").to_owned(),
+                },
+                None,
+            ));
+        }
+
+        let mut chip_x = text_x;
+        for (label, icon) in chips {
+            let text_width = ui
+                .fonts(|f| f.layout_no_wrap(label.clone(), chip_font.clone(), ASTRAL_CHIP_TEXT))
+                .size()
+                .x;
+            let icon_space = if icon.is_some() { 17.0 } else { 0.0 };
+            let chip_width = text_width + 14.0 + icon_space;
+            if chip_x + chip_width > chips_right {
+                break;
+            }
+            let chip_rect = Rect::from_min_size(pos2(chip_x, chip_y), vec2(chip_width, 20.0));
+            painter.rect_filled(chip_rect, Rounding::same(10.0), theme::card());
+            painter.rect_stroke(
+                chip_rect,
+                Rounding::same(10.0),
+                Stroke::new(1.0, theme::card_hover()),
+            );
+            let mut content_x = chip_rect.left() + 7.0;
+            if let Some(icon) = icon {
+                let icon_rect = Rect::from_center_size(
+                    pos2(content_x + 6.0, chip_rect.center().y),
+                    vec2(12.0, 12.0),
+                );
+                match icon {
+                    ChipIcon::Loader(icon) => paint_svg_icon(app, ui, icon_rect, icon, None),
+                    ChipIcon::Vector(icon) => {
+                        paint_icon(&painter, icon_rect, icon, ASTRAL_CHIP_TEXT, 1.2)
+                    }
+                }
+                content_x += 17.0;
+            }
+            painter.text(
+                pos2(content_x, chip_rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                chip_font.clone(),
+                ASTRAL_CHIP_TEXT,
+            );
+            chip_x += chip_width + 4.0;
+        }
+
+        let is_installed = installed.contains(&hit.project_id);
+        if is_installed {
+            let badge = Rect::from_center_size(
+                pos2(rect.right() - 76.0, rect.top() + 24.0),
+                vec2(108.0, 28.0),
+            );
+            painter.rect_filled(badge, Rounding::same(8.0), theme::panel());
+            painter.rect_stroke(
+                badge,
+                Rounding::same(8.0),
+                Stroke::new(1.0, theme::accent().gamma_multiply(0.55)),
+            );
+            paint_icon(
+                &painter,
+                Rect::from_center_size(
+                    pos2(badge.left() + 15.0, badge.center().y),
+                    vec2(12.0, 12.0),
+                ),
+                Icon::Check,
+                theme::accent(),
+                1.6,
+            );
+            painter.text(
+                pos2(badge.center().x + 8.0, badge.center().y),
+                Align2::CENTER_CENTER,
+                tr("Installed"),
+                theme::semi_font(11.0),
+                theme::accent(),
+            );
+        } else {
+            let install_rect = Rect::from_center_size(
+                pos2(rect.right() - 76.0, rect.top() + 24.0),
+                vec2(108.0, 28.0),
+            );
+            let install = accent_button_at(
+                ui,
+                install_rect,
+                tr("Install"),
+                app.content_busy
+                    .as_ref()
+                    .map(|busy| busy.done)
+                    .unwrap_or(true),
+                theme::accent(),
+                theme::on_accent(),
+                Some(("catalog_install", hit.project_id.as_str())),
+            );
+            if install.clicked() {
+                app.install_catalog_project(hit.clone());
+            }
+        }
+
+        let click_rect = Rect::from_min_max(rect.min, pos2(rect.right() - 134.0, rect.max.y));
+        let card_resp = ui.interact(
+            click_rect,
+            Id::new(("catalog_open", hit.project_id.as_str())),
+            Sense::click(),
+        );
+        if card_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if card_resp.clicked() {
+            app.open_catalog_project(hit.clone());
+        }
+        ui.add_space(7.0);
+    }
+}
+
+fn translated_curseforge_category(name: &str) -> String {
+    let key = match name.trim().to_lowercase().as_str() {
+        "world gen" | "worldgen" => Some("Worldgen"),
+        "optimization" => Some("Optimization"),
+        "technology" => Some("Technology"),
+        "adventure" | "adventure and rpg" => Some("Adventure"),
+        "magic" => Some("Magic"),
+        "decoration" => Some("Decoration"),
+        "library" => Some("Library"),
+        "utility" => Some("Utility"),
+        "storage" => Some("Storage"),
+        "food" => Some("Food"),
+        "equipment" | "armor, tools, and weapons" => Some("Equipment"),
+        "mobs" => Some("Mobs"),
+        "api" => Some("API"),
+        "client" => Some("Client"),
+        "server" => Some("Server"),
+        _ => None,
+    };
+    match key {
+        Some(key) => tr(key).to_owned(),
+        None => name.to_owned(),
+    }
+}
+
+fn catalog_tag_label(slug: &str) -> String {
+    for project_type in ["mod", "resourcepack", "shader", "datapack"] {
+        for (candidate, label) in catalog_categories(project_type) {
+            if *candidate == slug {
+                return tr(label).to_owned();
+            }
+        }
+    }
+    match slug {
+        "neoforge" => "NeoForge".to_owned(),
+        "fabric" => "Fabric".to_owned(),
+        "quilt" => "Quilt".to_owned(),
+        "forge" => "Forge".to_owned(),
+        "client" => tr("Client").to_owned(),
+        "server" => tr("Server").to_owned(),
+        _ => category_title(slug),
+    }
+}
+
 fn catalog_project_url(hit: &modrinth::SearchHit) -> String {
     if hit.project_id.starts_with("cf:") {
         let kind = match hit.project_type.as_str() {
@@ -1416,10 +2696,7 @@ fn paint_catalog_icon(
         .as_deref()
         .and_then(|url| app.icon_texture_for(ui.ctx(), url))
         .or_else(|| {
-            let path = hit
-                .icon_url
-                .as_ref()
-                .and_then(|url| icon_paths.get(url))?;
+            let path = hit.icon_url.as_ref().and_then(|url| icon_paths.get(url))?;
             app.texture_for(ui.ctx(), path)
         });
     if let Some(texture) = texture {
@@ -1430,11 +2707,7 @@ fn paint_catalog_icon(
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             Color32::WHITE,
         );
-        painter.rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(1.0, theme::border()),
-        );
+        painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
         return;
     }
     let seed = seed(&hit.title);
@@ -1456,11 +2729,7 @@ fn paint_catalog_icon(
         theme::bold_font(rect.width() * 0.4),
         theme::text(),
     );
-    painter.rect_stroke(
-        rect,
-        Rounding::same(9.0),
-        Stroke::new(1.0, theme::border()),
-    );
+    painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
 }
 
 fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
@@ -1481,561 +2750,664 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
         .map(|entry| entry.project_id)
         .collect();
 
-    ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(PAD);
-            ui.horizontal(|ui| {
-                ui.add_space(PAD);
-                ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - PAD).max(240.0));
-
-                    ui.horizontal(|ui| {
-                        if secondary_button(ui, tr("‹  Content")).clicked() {
-                            close = true;
-                        }
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(tr("Install content"))
-                                .font(theme::bold_font(26.0))
-                                .color(theme::text()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            egui::Frame::none()
-                                .fill(theme::card())
-                                .stroke(Stroke::new(1.0, theme::border_soft()))
-                                .rounding(Rounding::same(14.0))
-                                .inner_margin(Margin::symmetric(12.0, 6.0))
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{}  •  {}", inst.name, inst.mc))
-                                            .font(theme::regular_font(11.0))
-                                            .color(theme::muted()),
-                                    );
-                                });
-                        });
-                    });
-                    ui.add_space(14.0);
-
-                    if let Some(view) = &catalog.project {
-                        // Project detail header.
-                        ui.horizontal(|ui| {
-                            if secondary_button(ui, tr("‹  Back to results")).clicked() {
-                                back_to_results = true;
-                            }
-                        });
-                        ui.add_space(12.0);
-                        if view.loading {
-                            ui.horizontal(|ui| {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                                paint_spinner(
-                                    ui.painter(),
-                                    rect,
-                                    ui.input(|i| i.time) as f32,
-                                    theme::accent(),
-                                );
-                                ui.label(
-                                    RichText::new(tr("Loading project…"))
-                                        .font(theme::regular_font(12.0))
-                                        .color(theme::muted()),
-                                );
-                            });
-                        } else if let Some(error) = &view.error {
-                            ui.label(
-                                RichText::new(error)
-                                    .font(theme::regular_font(12.0))
-                                    .color(theme::red()),
-                            );
-                        } else if let Some(project) = &view.project {
-                            ui.horizontal_top(|ui| {
-                                let (icon_rect, _) =
-                                    ui.allocate_exact_size(vec2(92.0, 92.0), Sense::hover());
-                                let painter = ui.painter().clone();
-                                paint_catalog_icon(
-                                    app,
-                                    ui,
-                                    &painter,
-                                    icon_rect,
-                                    &view.hit,
-                                    &catalog.icon_paths,
-                                );
-                                ui.add_space(14.0);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(&project.title)
-                                            .font(theme::bold_font(25.0))
-                                            .color(theme::text()),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{}  •  {}  •  {} downloads",
-                                            view.hit.author,
-                                            project.categories.join(", "),
-                                            format_downloads(project.downloads)
-                                        ))
-                                        .font(theme::regular_font(11.5))
-                                        .color(theme::muted()),
-                                    );
-                                    ui.add_space(8.0);
-                                    ui.horizontal(|ui| {
-                                        if accent_button(ui, tr("Install"), true).clicked() {
-                                            app.install_catalog_project(view.hit.clone());
-                                        }
-                                        if secondary_icon_button(
-                                            ui,
-                                            tr("Open in browser"),
-                                            Icon::Globe,
-                                        )
-                                        .clicked()
-                                        {
-                                            ui.ctx().open_url(egui::OpenUrl::new_tab(
-                                                catalog_project_url(&view.hit),
-                                            ));
-                                        }
-                                        if installed.contains(&view.hit.project_id) {
-                                            ui.label(
-                                                RichText::new(tr("Installed"))
-                                                    .font(theme::regular_font(11.0))
-                                                    .color(theme::accent()),
-                                            );
-                                        }
-                                    });
-                                });
-                            });
-                            ui.add_space(16.0);
-                            let description = if project.body.trim().is_empty() {
-                                project.description.as_str()
-                            } else {
-                                project.body.as_str()
-                            };
-                            let description: String =
-                                clean_project_text(description).chars().take(9000).collect();
-                            ui.label(
-                                RichText::new(description)
-                                    .font(theme::regular_font(12.0))
-                                    .color(theme::muted()),
-                            );
-                            ui.add_space(18.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} ({})",
-                                    tr("Versions"),
-                                    view.versions.len()
-                                ))
-                                .font(theme::semi_font(16.0))
-                                .color(theme::text()),
-                            );
-                            ui.add_space(8.0);
-                            if view.versions.is_empty() {
-                                ui.label(
-                                    RichText::new(tr("No compatible versions found."))
-                                        .font(theme::regular_font(11.5))
-                                        .color(theme::muted()),
-                                );
-                            }
-                            for version in view.versions.iter().take(40) {
-                                let (row, _) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 48.0),
-                                    Sense::hover(),
-                                );
-                                ui.painter().rect_filled(
-                                    row,
-                                    Rounding::same(8.0),
-                                    theme::card(),
-                                );
-                                ui.painter().text(
-                                    pos2(row.left() + 12.0, row.center().y - 7.0),
-                                    Align2::LEFT_CENTER,
-                                    &version.version_number,
-                                    theme::semi_font(12.0),
-                                    theme::text(),
-                                );
-                                ui.painter().text(
-                                    pos2(row.left() + 12.0, row.center().y + 9.0),
-                                    Align2::LEFT_CENTER,
-                                    format!(
-                                        "{}  •  {}",
-                                        version.game_versions.join(", "),
-                                        format_downloads(version.downloads)
-                                    ),
-                                    theme::regular_font(9.5),
-                                    theme::muted(),
-                                );
-                                let install_rect = Rect::from_center_size(
-                                    pos2(row.right() - 60.0, row.center().y),
-                                    vec2(104.0, 30.0),
-                                );
-                                let response = accent_button_at(
-                                    ui,
-                                    install_rect,
-                                    tr("Install"),
-                                    true,
-                                    theme::accent(),
-                                    theme::on_accent(),
-                                    Some(("version_install", &version.id)),
-                                );
-                                if response.clicked() {
-                                    app.install_catalog_version(&version.id);
+    if catalog.project.is_none() {
+        ui.horizontal(|ui| {
+            let (back_rect, back_resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+            let back_fill = if back_resp.hovered() {
+                theme::card_hover()
+            } else {
+                theme::card()
+            };
+            ui.painter()
+                .rect_filled(back_rect, Rounding::same(9.0), back_fill);
+            paint_icon(
+                ui.painter(),
+                back_rect.shrink(9.0),
+                Icon::Back,
+                theme::text(),
+                1.6,
+            );
+            if back_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if back_resp.clicked() {
+                close = true;
+            }
+            ui.add_space(10.0);
+            if let Some(kind) = catalog_type_tabs(ui, &catalog.project_type) {
+                new_type = Some(kind);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let sort_label = match catalog.sort {
+                    crate::app::CatalogSort::Relevance => tr("Relevance"),
+                    crate::app::CatalogSort::Downloads => tr("Downloads"),
+                    crate::app::CatalogSort::Newest => tr("Newest"),
+                    crate::app::CatalogSort::Updated => tr("Updated"),
+                };
+                ui.scope(|ui| {
+                    let mut style: egui::Style = ui.style().as_ref().clone();
+                    style
+                        .text_styles
+                        .insert(egui::TextStyle::Button, theme::semi_font(12.0));
+                    style.spacing.interact_size.y = 28.0;
+                    ui.set_style(style);
+                    egui::ComboBox::from_id_salt("catalog_sort")
+                        .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
+                        .width(158.0)
+                        .show_ui(ui, |ui| {
+                            for sort in [
+                                crate::app::CatalogSort::Relevance,
+                                crate::app::CatalogSort::Downloads,
+                                crate::app::CatalogSort::Newest,
+                                crate::app::CatalogSort::Updated,
+                            ] {
+                                if ui
+                                    .selectable_label(catalog.sort == sort, tr(sort.label()))
+                                    .clicked()
+                                {
+                                    new_sort = Some(sort);
                                 }
-                                ui.add_space(5.0);
-                            }
-                        }
-                        ui.add_space(20.0);
-                        return;
-                    }
-
-                    // Type tabs.
-                    ui.horizontal(|ui| {
-                        for (kind, label) in [
-                            ("mod", tr("Mods")),
-                            ("resourcepack", tr("Resource packs")),
-                            ("shader", tr("Shaders")),
-                            ("datapack", tr("Datapacks")),
-                        ] {
-                            if chip(ui, label, catalog.project_type == kind).clicked() {
-                                new_type = Some(kind.to_owned());
-                            }
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            egui::Frame::none()
-                                .fill(theme::card())
-                                .stroke(Stroke::new(1.0, theme::border_soft()))
-                                .rounding(Rounding::same(9.0))
-                                .inner_margin(Margin::symmetric(5.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        if chip(ui, "CurseForge", catalog.source == crate::app::CatalogSource::CurseForge).clicked() {
-                                            new_source = Some(crate::app::CatalogSource::CurseForge);
-                                        }
-                                        if chip(ui, "Modrinth", catalog.source == crate::app::CatalogSource::Modrinth).clicked() {
-                                            new_source = Some(crate::app::CatalogSource::Modrinth);
-                                        }
-                                    });
-                                });
-                        });
-                    });
-                    ui.add_space(10.0);
-
-                    ui.horizontal(|ui| {
-                        let search_w = (ui.available_width() - 92.0).max(180.0);
-                        let response = ui.add_sized(
-                            [search_w, 36.0],
-                            egui::TextEdit::singleline(&mut query)
-                                .hint_text(tr("Search content…"))
-                                .vertical_align(Align::Center)
-                                .margin(Margin::symmetric(10.0, 8.0)),
-                        );
-                        if response.lost_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        {
-                            do_search = true;
-                        }
-                        if accent_button(ui, tr("Search"), true).clicked() {
-                            do_search = true;
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if catalog.source == crate::app::CatalogSource::Modrinth {
-                            let selected = catalog
-                                .category
-                                .as_deref()
-                                .map(category_title)
-                                .unwrap_or_else(|| tr("All categories").to_owned());
-                            egui::ComboBox::from_id_salt("catalog_category")
-                                .selected_text(selected)
-                                .width(150.0)
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_label(
-                                            catalog.category.is_none(),
-                                            tr("All categories"),
-                                        )
-                                        .clicked()
-                                    {
-                                        new_category = Some(None);
-                                    }
-                                    for (slug, label) in
-                                        catalog_categories(&catalog.project_type)
-                                    {
-                                        if ui
-                                            .selectable_label(
-                                                catalog.category.as_deref() == Some(*slug),
-                                                *label,
-                                            )
-                                            .clicked()
-                                        {
-                                            new_category = Some(Some((*slug).to_owned()));
-                                        }
-                                    }
-                                });
-                        }
-                        let sort_label = match catalog.sort {
-                            crate::app::CatalogSort::Relevance => tr("Relevance"),
-                            crate::app::CatalogSort::Downloads => tr("Downloads"),
-                            crate::app::CatalogSort::Newest => tr("Newest"),
-                            crate::app::CatalogSort::Updated => tr("Updated"),
-                        };
-                        egui::ComboBox::from_id_salt("catalog_sort")
-                            .selected_text(sort_label)
-                            .width(142.0)
-                            .show_ui(ui, |ui| {
-                                for sort in [
-                                    crate::app::CatalogSort::Relevance,
-                                    crate::app::CatalogSort::Downloads,
-                                    crate::app::CatalogSort::Newest,
-                                    crate::app::CatalogSort::Updated,
-                                ] {
-                                    if ui
-                                        .selectable_label(catalog.sort == sort, sort.label())
-                                        .clicked()
-                                    {
-                                        new_sort = Some(sort);
-                                    }
-                                }
-                            });
-                        if catalog.total_hits > 0 {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}: {}",
-                                    tr("Found"),
-                                    catalog.total_hits
-                                ))
-                                .font(theme::regular_font(10.5))
-                                .color(theme::dim()),
-                            );
-                        }
-                    });
-                    ui.add_space(12.0);
-
-                    if catalog.loading {
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                            paint_spinner(
-                                ui.painter(),
-                                rect,
-                                ui.input(|i| i.time) as f32,
-                                theme::accent(),
-                            );
-                            ui.label(
-                                RichText::new(tr("Searching Modrinth…"))
-                                    .font(theme::regular_font(12.0))
-                                    .color(theme::muted()),
-                            );
-                        });
-                    } else if let Some(error) = &catalog.error {
-                        ui.label(
-                            RichText::new(error)
-                                .font(theme::regular_font(12.0))
-                                .color(theme::red()),
-                        );
-                    }
-
-                    if catalog.results.is_empty() && !catalog.loading && catalog.error.is_none() {
-                        let (rect, _) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), 130.0),
-                            Sense::hover(),
-                        );
-                        ui.painter().rect_filled(rect, Rounding::same(12.0), theme::card());
-                        ui.painter().text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            tr("No results. Try a different query or content type."),
-                            theme::regular_font(12.0),
-                            theme::muted(),
-                        );
-                    }
-
-                    for hit in &catalog.results {
-                        let (rect, _) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), 104.0),
-                            Sense::hover(),
-                        );
-                        let painter = ui.painter().clone();
-                        painter.rect_filled(
-                            rect,
-                            Rounding::same(11.0),
-                            if ui
-                                .input(|i| i.pointer.hover_pos())
-                                .map(|p| rect.contains(p))
-                                .unwrap_or(false)
-                            {
-                                theme::card_hover()
-                            } else {
-                                theme::card()
-                            },
-                        );
-                        painter.rect_stroke(
-                            rect,
-                            Rounding::same(11.0),
-                            Stroke::new(1.0, theme::border_soft()),
-                        );
-                        let icon_rect =
-                            Rect::from_min_size(rect.min + vec2(14.0, 20.0), vec2(64.0, 64.0));
-                        paint_catalog_icon(
-                            app,
-                            ui,
-                            &painter,
-                            icon_rect,
-                            hit,
-                            &catalog.icon_paths,
-                        );
-                        let text_clip = Rect::from_min_max(
-                            pos2(icon_rect.right() + 14.0, rect.top() + 8.0),
-                            pos2(rect.right() - 150.0, rect.bottom() - 6.0),
-                        );
-                        let text = painter.with_clip_rect(text_clip);
-                        text.text(
-                            pos2(icon_rect.right() + 14.0, rect.top() + 26.0),
-                            Align2::LEFT_CENTER,
-                            &hit.title,
-                            theme::semi_font(14.5),
-                            theme::text(),
-                        );
-                        text.text(
-                            pos2(icon_rect.right() + 14.0, rect.top() + 46.0),
-                            Align2::LEFT_CENTER,
-                            format!(
-                                "{}  •  {} downloads  •  {}",
-                                hit.author,
-                                format_downloads(hit.downloads),
-                                match hit.project_type.as_str() {
-                                    "resourcepack" => tr("Resource pack"),
-                                    "shader" => tr("Shader"),
-                                    "datapack" => tr("Datapack"),
-                                    _ => tr("Mod"),
-                                }
-                            ),
-                            theme::regular_font(10.5),
-                            theme::muted(),
-                        );
-                        text.text(
-                            pos2(icon_rect.right() + 14.0, rect.top() + 72.0),
-                            Align2::LEFT_CENTER,
-                            &hit.description,
-                            theme::regular_font(11.0),
-                            theme::muted(),
-                        );
-
-                        let is_installed = installed.contains(&hit.project_id);
-                        let install_rect = Rect::from_center_size(
-                            pos2(rect.right() - 76.0, rect.center().y),
-                            vec2(104.0, 32.0),
-                        );
-                        let install = accent_button_at(
-                            ui,
-                            install_rect,
-                            if is_installed {
-                                tr("Installed")
-                            } else {
-                                tr("Install")
-                            },
-                            !is_installed
-                                && app
-                                    .content_busy
-                                    .as_ref()
-                                    .map(|busy| busy.done)
-                                    .unwrap_or(true),
-                            if is_installed {
-                                theme::card_active()
-                            } else {
-                                theme::accent()
-                            },
-                            if is_installed {
-                                theme::muted()
-                            } else {
-                                theme::on_accent()
-                            },
-                            Some(("catalog_install", hit.project_id.as_str())),
-                        );
-                        if install.clicked() {
-                            app.install_catalog_project(hit.clone());
-                        }
-                        let browser = Rect::from_center_size(
-                            pos2(rect.right() - 146.0, rect.center().y),
-                            vec2(30.0, 30.0),
-                        );
-                        let browser_resp = ui.interact(
-                            browser,
-                            Id::new(("catalog_browser", hit.project_id.as_str())),
-                            Sense::click(),
-                        );
-                        if browser_resp.hovered() {
-                            ui.painter().rect_filled(
-                                browser,
-                                Rounding::same(7.0),
-                                theme::card_active(),
-                            );
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        paint_icon(
-                            ui.painter(),
-                            browser.shrink(7.0),
-                            Icon::Globe,
-                            if browser_resp.hovered() {
-                                theme::text()
-                            } else {
-                                theme::muted()
-                            },
-                            1.5,
-                        );
-                        if browser_resp.clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(
-                                catalog_project_url(hit),
-                            ));
-                        }
-
-                        let click_rect = Rect::from_min_max(
-                            rect.min,
-                            pos2(browser.left() - 4.0, rect.max.y),
-                        );
-                        let card_resp = ui.interact(
-                            click_rect,
-                            Id::new(("catalog_open", hit.project_id.as_str())),
-                            Sense::click(),
-                        );
-                        if card_resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if card_resp.clicked() {
-                            app.open_catalog_project(hit.clone());
-                        }
-                        ui.add_space(7.0);
-                    }
-
-                    if catalog.total_hits > 0 {
-                        let pages = ((catalog.total_hits + 19) / 20).max(1);
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            if secondary_button(ui, tr("‹  Previous")).clicked()
-                                && catalog.page > 0
-                            {
-                                new_page = Some(catalog.page - 1);
-                            }
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} {} / {}  •  {}",
-                                    tr("Page"),
-                                    catalog.page + 1,
-                                    pages,
-                                    catalog.total_hits
-                                ))
-                                .font(theme::regular_font(11.0))
-                                .color(theme::muted()),
-                            );
-                            if secondary_button(ui, tr("Next  ›")).clicked()
-                                && catalog.page + 1 < pages
-                            {
-                                new_page = Some(catalog.page + 1);
                             }
                         });
-                    }
-                    ui.add_space(24.0);
                 });
             });
         });
+        ui.add_space(12.0);
+
+        let pages = if catalog.total_hits > 0 {
+            ((catalog.total_hits + 19) / 20).max(1)
+        } else {
+            0
+        };
+        ui.horizontal(|ui| {
+            let pagination_w = if pages > 0 { 140.0 } else { 0.0 };
+            let search_w = (ui.available_width() - pagination_w - 10.0).max(160.0);
+            let search_rect = Rect::from_min_size(ui.cursor().min, vec2(search_w, 34.0));
+            ui.painter()
+                .rect_filled(search_rect, Rounding::same(9.0), ASTRAL_CONTROL);
+            let response = ui.add_sized(
+                [search_w, 34.0],
+                egui::TextEdit::singleline(&mut query)
+                    .frame(false)
+                    .vertical_align(Align::Center)
+                    .margin(Margin {
+                        left: 34.0,
+                        right: 12.0,
+                        top: 0.0,
+                        bottom: 0.0,
+                    })
+                    .hint_text(tr("Search content…"))
+                    .font(theme::regular_font(13.0)),
+            );
+            if response.changed() {
+                if let Some(catalog) = app.catalog.as_mut() {
+                    catalog.query = query.clone();
+                    catalog.page = 0;
+                    catalog.query_edit_at = Some(std::time::Instant::now());
+                }
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(320));
+            }
+            if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                do_search = true;
+            }
+            if response.lost_focus() && query != catalog.query {
+                do_search = true;
+            }
+            let search_icon_rect = Rect::from_center_size(
+                pos2(search_rect.left() + 17.0, search_rect.center().y),
+                vec2(24.0, 24.0),
+            );
+            let search_icon_resp = ui.interact(
+                search_icon_rect,
+                Id::new("catalog_search_icon"),
+                Sense::click(),
+            );
+            paint_icon(
+                ui.painter(),
+                search_icon_rect.shrink(4.0),
+                Icon::Search,
+                if search_icon_resp.hovered() {
+                    theme::text()
+                } else {
+                    ASTRAL_ICON
+                },
+                1.5,
+            );
+            if search_icon_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if search_icon_resp.clicked() {
+                do_search = true;
+            }
+            if pages > 0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if catalog_page_button(
+                        ui,
+                        Icon::Forward,
+                        catalog.page + 1 < pages,
+                        "catalog_next",
+                    )
+                    .clicked()
+                    {
+                        new_page = Some(catalog.page + 1);
+                    }
+                    ui.label(
+                        RichText::new(format!("{} / {}", catalog.page + 1, pages))
+                            .font(theme::regular_font(11.5))
+                            .color(theme::muted()),
+                    );
+                    if catalog_page_button(ui, Icon::Back, catalog.page > 0, "catalog_prev")
+                        .clicked()
+                    {
+                        new_page = Some(catalog.page - 1);
+                    }
+                });
+            }
+        });
+        ui.add_space(12.0);
+
+        catalog_results_cards(app, ui, &catalog, &installed);
+        ui.add_space(24.0);
+    } else {
+        ui.horizontal(|ui| {
+            if secondary_button(ui, tr("‹  Content")).clicked() {
+                close = true;
+            }
+        });
+        ui.add_space(10.0);
+        if let Some(view) = &catalog.project {
+            // Project detail header.
+            ui.horizontal(|ui| {
+                if secondary_button(ui, tr("‹  Back to results")).clicked() {
+                    back_to_results = true;
+                }
+            });
+            ui.add_space(12.0);
+            if view.loading {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    paint_spinner(
+                        ui.painter(),
+                        rect,
+                        ui.input(|i| i.time) as f32,
+                        theme::accent(),
+                    );
+                    ui.label(
+                        RichText::new(tr("Loading project…"))
+                            .font(theme::regular_font(12.0))
+                            .color(theme::muted()),
+                    );
+                });
+            } else if let Some(error) = &view.error {
+                ui.label(
+                    RichText::new(error)
+                        .font(theme::regular_font(12.0))
+                        .color(theme::red()),
+                );
+            } else if let Some(project) = &view.project {
+                ui.horizontal_top(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(92.0, 92.0), Sense::hover());
+                    let painter = ui.painter().clone();
+                    paint_catalog_icon(
+                        app,
+                        ui,
+                        &painter,
+                        icon_rect,
+                        &view.hit,
+                        &catalog.icon_paths,
+                    );
+                    ui.add_space(14.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&project.title)
+                                .font(theme::bold_font(25.0))
+                                .color(theme::text()),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  •  {}  •  {} {}",
+                                view.hit.author,
+                                project.categories.join(", "),
+                                format_downloads(project.downloads),
+                                tr("downloads")
+                            ))
+                            .font(theme::regular_font(11.5))
+                            .color(theme::muted()),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if accent_button(ui, tr("Install"), true).clicked() {
+                                app.install_catalog_project(view.hit.clone());
+                            }
+                            if secondary_icon_button(ui, tr("Open in browser"), Icon::Globe)
+                                .clicked()
+                            {
+                                ui.ctx()
+                                    .open_url(egui::OpenUrl::new_tab(catalog_project_url(
+                                        &view.hit,
+                                    )));
+                            }
+                            if installed.contains(&view.hit.project_id) {
+                                ui.label(
+                                    RichText::new(tr("Installed"))
+                                        .font(theme::regular_font(11.0))
+                                        .color(theme::accent()),
+                                );
+                            }
+                        });
+                    });
+                });
+                ui.add_space(16.0);
+                let description = if project.body.trim().is_empty() {
+                    project.description.as_str()
+                } else {
+                    project.body.as_str()
+                };
+                let description: String =
+                    clean_project_text(description).chars().take(9000).collect();
+                ui.label(
+                    RichText::new(description)
+                        .font(theme::regular_font(12.0))
+                        .color(theme::muted()),
+                );
+                ui.add_space(18.0);
+                ui.label(
+                    RichText::new(format!("{} ({})", tr("Versions"), view.versions.len()))
+                        .font(theme::semi_font(16.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(8.0);
+                if view.versions.is_empty() {
+                    ui.label(
+                        RichText::new(tr("No compatible versions found."))
+                            .font(theme::regular_font(11.5))
+                            .color(theme::muted()),
+                    );
+                }
+                for version in view.versions.iter().take(40) {
+                    let (row, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+                    ui.painter()
+                        .rect_filled(row, Rounding::same(8.0), theme::card());
+                    ui.painter().text(
+                        pos2(row.left() + 12.0, row.center().y - 7.0),
+                        Align2::LEFT_CENTER,
+                        &version.version_number,
+                        theme::semi_font(12.0),
+                        theme::text(),
+                    );
+                    ui.painter().text(
+                        pos2(row.left() + 12.0, row.center().y + 9.0),
+                        Align2::LEFT_CENTER,
+                        format!(
+                            "{}  •  {}",
+                            version.game_versions.join(", "),
+                            format_downloads(version.downloads)
+                        ),
+                        theme::regular_font(9.5),
+                        theme::muted(),
+                    );
+                    let install_rect = Rect::from_center_size(
+                        pos2(row.right() - 60.0, row.center().y),
+                        vec2(104.0, 30.0),
+                    );
+                    let response = accent_button_at(
+                        ui,
+                        install_rect,
+                        tr("Install"),
+                        true,
+                        theme::accent(),
+                        theme::on_accent(),
+                        Some(("version_install", &version.id)),
+                    );
+                    if response.clicked() {
+                        app.install_catalog_version(&version.id);
+                    }
+                    ui.add_space(5.0);
+                }
+            }
+            ui.add_space(20.0);
+            return;
+        }
+
+        // Type tabs.
+        ui.horizontal(|ui| {
+            for (kind, label) in [
+                ("mod", tr("Mods")),
+                ("resourcepack", tr("Resource packs")),
+                ("shader", tr("Shaders")),
+                ("datapack", tr("Datapacks")),
+            ] {
+                if chip(ui, label, catalog.project_type == kind).clicked() {
+                    new_type = Some(kind.to_owned());
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::Frame::none()
+                    .fill(theme::card())
+                    .stroke(Stroke::new(1.0, theme::border_soft()))
+                    .rounding(Rounding::same(9.0))
+                    .inner_margin(Margin::symmetric(5.0, 4.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if chip(
+                                ui,
+                                "CurseForge",
+                                catalog.source == crate::app::CatalogSource::CurseForge,
+                            )
+                            .clicked()
+                            {
+                                new_source = Some(crate::app::CatalogSource::CurseForge);
+                            }
+                            if chip(
+                                ui,
+                                "Modrinth",
+                                catalog.source == crate::app::CatalogSource::Modrinth,
+                            )
+                            .clicked()
+                            {
+                                new_source = Some(crate::app::CatalogSource::Modrinth);
+                            }
+                        });
+                    });
+            });
+        });
+        ui.add_space(10.0);
+
+        ui.horizontal(|ui| {
+            let search_w = (ui.available_width() - 92.0).max(180.0);
+            let response = ui.add_sized(
+                [search_w, 36.0],
+                egui::TextEdit::singleline(&mut query)
+                    .hint_text(tr("Search content…"))
+                    .vertical_align(Align::Center)
+                    .margin(Margin::symmetric(10.0, 8.0)),
+            );
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                do_search = true;
+            }
+            if accent_button(ui, tr("Search"), true).clicked() {
+                do_search = true;
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if catalog.source == crate::app::CatalogSource::Modrinth {
+                let selected = catalog
+                    .category
+                    .as_deref()
+                    .map(category_title)
+                    .unwrap_or_else(|| tr("All categories").to_owned());
+                egui::ComboBox::from_id_salt("catalog_category")
+                    .selected_text(selected)
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(catalog.category.is_none(), tr("All categories"))
+                            .clicked()
+                        {
+                            new_category = Some(None);
+                        }
+                        for (slug, label) in catalog_categories(&catalog.project_type) {
+                            if ui
+                                .selectable_label(
+                                    catalog.category.as_deref() == Some(*slug),
+                                    *label,
+                                )
+                                .clicked()
+                            {
+                                new_category = Some(Some((*slug).to_owned()));
+                            }
+                        }
+                    });
+            }
+            let sort_label = match catalog.sort {
+                crate::app::CatalogSort::Relevance => tr("Relevance"),
+                crate::app::CatalogSort::Downloads => tr("Downloads"),
+                crate::app::CatalogSort::Newest => tr("Newest"),
+                crate::app::CatalogSort::Updated => tr("Updated"),
+            };
+            egui::ComboBox::from_id_salt("catalog_sort")
+                .selected_text(sort_label)
+                .width(142.0)
+                .show_ui(ui, |ui| {
+                    for sort in [
+                        crate::app::CatalogSort::Relevance,
+                        crate::app::CatalogSort::Downloads,
+                        crate::app::CatalogSort::Newest,
+                        crate::app::CatalogSort::Updated,
+                    ] {
+                        if ui
+                            .selectable_label(catalog.sort == sort, sort.label())
+                            .clicked()
+                        {
+                            new_sort = Some(sort);
+                        }
+                    }
+                });
+            if catalog.total_hits > 0 {
+                ui.label(
+                    RichText::new(format!("{}: {}", tr("Found"), catalog.total_hits))
+                        .font(theme::regular_font(10.5))
+                        .color(theme::dim()),
+                );
+            }
+        });
+        ui.add_space(12.0);
+
+        if catalog.loading {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                paint_spinner(
+                    ui.painter(),
+                    rect,
+                    ui.input(|i| i.time) as f32,
+                    theme::accent(),
+                );
+                ui.label(
+                    RichText::new(tr("Searching Modrinth…"))
+                        .font(theme::regular_font(12.0))
+                        .color(theme::muted()),
+                );
+            });
+        } else if let Some(error) = &catalog.error {
+            ui.label(
+                RichText::new(error)
+                    .font(theme::regular_font(12.0))
+                    .color(theme::red()),
+            );
+        }
+
+        if catalog.results.is_empty() && !catalog.loading && catalog.error.is_none() {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
+            ui.painter()
+                .rect_filled(rect, Rounding::same(12.0), theme::card());
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                tr("No results. Try a different query or content type."),
+                theme::regular_font(12.0),
+                theme::muted(),
+            );
+        }
+
+        for hit in &catalog.results {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
+            let painter = ui.painter().clone();
+            painter.rect_filled(
+                rect,
+                Rounding::same(11.0),
+                if ui
+                    .input(|i| i.pointer.hover_pos())
+                    .map(|p| rect.contains(p))
+                    .unwrap_or(false)
+                {
+                    theme::card_hover()
+                } else {
+                    theme::card()
+                },
+            );
+            painter.rect_stroke(
+                rect,
+                Rounding::same(11.0),
+                Stroke::new(1.0, theme::border_soft()),
+            );
+            let icon_rect = Rect::from_min_size(rect.min + vec2(14.0, 20.0), vec2(64.0, 64.0));
+            paint_catalog_icon(app, ui, &painter, icon_rect, hit, &catalog.icon_paths);
+            let text_clip = Rect::from_min_max(
+                pos2(icon_rect.right() + 14.0, rect.top() + 8.0),
+                pos2(rect.right() - 150.0, rect.bottom() - 6.0),
+            );
+            let text = painter.with_clip_rect(text_clip);
+            text.text(
+                pos2(icon_rect.right() + 14.0, rect.top() + 26.0),
+                Align2::LEFT_CENTER,
+                &hit.title,
+                theme::semi_font(14.5),
+                theme::text(),
+            );
+            text.text(
+                pos2(icon_rect.right() + 14.0, rect.top() + 46.0),
+                Align2::LEFT_CENTER,
+                format!(
+                    "{}  •  {} {}  •  {}",
+                    hit.author,
+                    format_downloads(hit.downloads),
+                    tr("downloads"),
+                    match hit.project_type.as_str() {
+                        "resourcepack" => tr("Resource pack"),
+                        "shader" => tr("Shader"),
+                        "datapack" => tr("Datapack"),
+                        _ => tr("Mod"),
+                    }
+                ),
+                theme::regular_font(10.5),
+                theme::muted(),
+            );
+            text.text(
+                pos2(icon_rect.right() + 14.0, rect.top() + 72.0),
+                Align2::LEFT_CENTER,
+                &hit.description,
+                theme::regular_font(11.0),
+                theme::muted(),
+            );
+
+            let is_installed = installed.contains(&hit.project_id);
+            let install_rect = Rect::from_center_size(
+                pos2(rect.right() - 76.0, rect.center().y),
+                vec2(104.0, 32.0),
+            );
+            let install = accent_button_at(
+                ui,
+                install_rect,
+                if is_installed {
+                    tr("Installed")
+                } else {
+                    tr("Install")
+                },
+                !is_installed
+                    && app
+                        .content_busy
+                        .as_ref()
+                        .map(|busy| busy.done)
+                        .unwrap_or(true),
+                if is_installed {
+                    theme::card_active()
+                } else {
+                    theme::accent()
+                },
+                if is_installed {
+                    theme::muted()
+                } else {
+                    theme::on_accent()
+                },
+                Some(("catalog_install", hit.project_id.as_str())),
+            );
+            if install.clicked() {
+                app.install_catalog_project(hit.clone());
+            }
+            let browser = Rect::from_center_size(
+                pos2(rect.right() - 146.0, rect.center().y),
+                vec2(30.0, 30.0),
+            );
+            let browser_resp = ui.interact(
+                browser,
+                Id::new(("catalog_browser", hit.project_id.as_str())),
+                Sense::click(),
+            );
+            if browser_resp.hovered() {
+                ui.painter()
+                    .rect_filled(browser, Rounding::same(7.0), theme::card_active());
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            paint_icon(
+                ui.painter(),
+                browser.shrink(7.0),
+                Icon::Globe,
+                if browser_resp.hovered() {
+                    theme::text()
+                } else {
+                    theme::muted()
+                },
+                1.5,
+            );
+            if browser_resp.clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(catalog_project_url(hit)));
+            }
+
+            let click_rect = Rect::from_min_max(rect.min, pos2(browser.left() - 4.0, rect.max.y));
+            let card_resp = ui.interact(
+                click_rect,
+                Id::new(("catalog_open", hit.project_id.as_str())),
+                Sense::click(),
+            );
+            if card_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if card_resp.clicked() {
+                app.open_catalog_project(hit.clone());
+            }
+            ui.add_space(7.0);
+        }
+
+        if catalog.total_hits > 0 {
+            let pages = ((catalog.total_hits + 19) / 20).max(1);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if secondary_button(ui, tr("‹  Previous")).clicked() && catalog.page > 0 {
+                    new_page = Some(catalog.page - 1);
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "{} {} / {}  •  {}",
+                        tr("Page"),
+                        catalog.page + 1,
+                        pages,
+                        catalog.total_hits
+                    ))
+                    .font(theme::regular_font(11.0))
+                    .color(theme::muted()),
+                );
+                if secondary_button(ui, tr("Next  ›")).clicked() && catalog.page + 1 < pages {
+                    new_page = Some(catalog.page + 1);
+                }
+            });
+        }
+        ui.add_space(24.0);
+    }
+
+    let pending_search = app
+        .catalog
+        .as_ref()
+        .and_then(|catalog| catalog.query_edit_at)
+        .is_some_and(|at| at.elapsed() >= std::time::Duration::from_millis(300));
+    if pending_search {
+        do_search = true;
+    }
 
     if close {
         app.catalog = None;
@@ -2046,6 +3418,20 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             catalog.project = None;
         }
         return;
+    }
+    if new_type.is_some()
+        || new_source.is_some()
+        || new_sort.is_some()
+        || new_category.is_some()
+        || new_page.is_some()
+    {
+        if let Some(catalog) = app.catalog.as_mut() {
+            if catalog.query != query {
+                catalog.query = query.clone();
+                catalog.page = 0;
+            }
+            catalog.query_edit_at = None;
+        }
     }
     if let Some(kind) = new_type {
         if let Some(catalog) = app.catalog.as_mut() {
@@ -2096,6 +3482,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             catalog.query = query;
             catalog.page = 0;
             catalog.project = None;
+            catalog.query_edit_at = None;
         }
         app.catalog_search();
     }
@@ -2115,14 +3502,19 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
         return;
     };
 
-    if app.catalog.is_some() {
-        content_installer_page(app, ui, &inst);
-        return;
-    }
+    let normal_style: egui::Style = ui.style().as_ref().clone();
+    ui.set_style(page_scroll_style_float(&normal_style));
 
+    let page_scroll_id = (
+        "instance_page_scroll",
+        inst.id.clone(),
+        app.instance_view_epoch,
+    );
     ScrollArea::vertical()
+        .id_salt(page_scroll_id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.set_style(normal_style.clone());
             ui.add_space(PAD);
             ui.horizontal(|ui| {
                 ui.add_space(PAD);
@@ -2137,46 +3529,30 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
                         .unwrap_or(false);
                     let installing = app.install_for(&inst.id).is_some();
 
-                    let (header_rect, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 70.0),
-                        Sense::hover(),
-                    );
+                    let (header_rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 94.0), Sense::hover());
                     let painter = ui.painter().with_clip_rect(header_rect);
                     let thumb =
-                        Rect::from_min_size(header_rect.min + vec2(0.0, 1.0), vec2(66.0, 66.0));
-                    paint_instance_icon(app, ui, &painter, thumb, &inst);
-                    painter.text(
-                        pos2(thumb.right() + 14.0, header_rect.top() + 20.0),
-                        Align2::LEFT_CENTER,
-                        &inst.name,
-                        theme::bold_font(27.0),
-                        theme::text(),
-                    );
-                    painter.text(
-                        pos2(thumb.right() + 14.0, header_rect.top() + 48.0),
-                        Align2::LEFT_CENTER,
-                        format!(
-                            "{}  •  {}",
-                            inst.meta_line(),
-                            if inst.playtime > 0 {
-                                format_playtime(inst.playtime)
-                            } else {
-                                tr("0 minutes").to_owned()
-                            }
-                        ),
-                        theme::regular_font(12.0),
-                        theme::muted(),
-                    );
+                        Rect::from_min_size(header_rect.min + vec2(0.0, 1.0), vec2(64.0, 64.0));
+                    paint_instance_icon_styled(app, ui, &painter, thumb, &inst, 14.0, None, 0.0);
 
                     let button_w = 96.0;
                     let button_rect = Rect::from_center_size(
-                        pos2(header_rect.right() - button_w / 2.0, header_rect.center().y),
+                        pos2(
+                            header_rect.right() - button_w / 2.0,
+                            header_rect.top() + 33.0,
+                        ),
                         vec2(button_w, 34.0),
                     );
                     let (label, fill, fg, enabled) = if running {
                         (tr("■  Stop"), theme::red(), Color32::WHITE, true)
                     } else if installing {
-                        (tr("Installing…"), theme::card_active(), theme::muted(), false)
+                        (
+                            tr("Installing…"),
+                            theme::card_active(),
+                            theme::muted(),
+                            false,
+                        )
                     } else {
                         (tr("▶  Play"), theme::accent(), theme::on_accent(), true)
                     };
@@ -2198,7 +3574,7 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
                     }
 
                     let gear_rect = Rect::from_center_size(
-                        pos2(button_rect.left() - 22.0, header_rect.center().y),
+                        pos2(button_rect.left() - 22.0, button_rect.center().y),
                         vec2(34.0, 34.0),
                     );
                     let gear = ui.interact(
@@ -2213,13 +3589,19 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
                     };
                     let gear_painter = ui.painter().with_clip_rect(gear_rect);
                     gear_painter.rect_filled(gear_rect, Rounding::same(8.0), gear_fill);
-                    paint_icon(
-                        &gear_painter,
-                        gear_rect.shrink(9.0),
-                        Icon::Settings,
-                        if gear.hovered() { theme::text() } else { theme::muted() },
-                        1.5,
-                    );
+                    if let Some(texture) = astral_icon_texture(app, ui.ctx(), AstralIcon::Settings)
+                    {
+                        gear_painter.image(
+                            texture,
+                            gear_rect.shrink(7.0),
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            if gear.hovered() {
+                                ASTRAL_WHITE
+                            } else {
+                                ASTRAL_PRIMARY
+                            },
+                        );
+                    }
                     if gear.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
@@ -2227,12 +3609,40 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
                         app.open_instance_settings(&inst.id);
                     }
 
-                    ui.add_space(12.0);
-                    tabs(app, ui);
-                    ui.add_space(14.0);
+                    let text_clip = Rect::from_min_max(
+                        header_rect.min,
+                        pos2(gear_rect.left() - 16.0, header_rect.bottom()),
+                    );
+                    let text_painter = ui.painter().with_clip_rect(text_clip);
+                    let text_x = thumb.right() + 14.0;
+                    text_painter.text(
+                        pos2(text_x, header_rect.top() + 11.0),
+                        Align2::LEFT_CENTER,
+                        &inst.name,
+                        theme::bold_font(24.0),
+                        theme::text(),
+                    );
+                    paint_instance_meta(app, &text_painter, ui, text_x, header_rect.top(), &inst);
+
+                    ui.painter().hline(
+                        header_rect.x_range(),
+                        header_rect.bottom() - 0.5,
+                        Stroke::new(1.0, ASTRAL_CONTROL),
+                    );
+                    ui.add_space(10.0);
+                    if app.catalog.is_none() {
+                        tabs(app, ui);
+                        ui.add_space(10.0);
+                    }
 
                     match app.tab {
-                        InstanceTab::Content => content_tab(app, ui, &inst),
+                        InstanceTab::Content => {
+                            if app.catalog.is_some() {
+                                content_installer_page(app, ui, &inst);
+                            } else {
+                                content_tab(app, ui, &inst);
+                            }
+                        }
                         InstanceTab::Files => files_tab(app, ui, &inst),
                         InstanceTab::Worlds => worlds_tab(app, ui, &inst),
                         InstanceTab::Server => server_tab(app, ui, &inst),
@@ -2242,108 +3652,421 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
                 });
             });
         });
+    ui.set_style(normal_style);
+}
+
+#[derive(Clone, Copy)]
+enum MetaIcon {
+    Svg(SvgIcon),
+    Astral(AstralIcon),
+}
+
+fn paint_meta_icon(
+    app: &mut App,
+    ui: &Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    icon: MetaIcon,
+    color: Color32,
+) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    match icon {
+        MetaIcon::Svg(icon) => {
+            if let Some(texture) = svg_icon_texture(app, ui.ctx(), icon, Some(color)) {
+                painter.image(texture, rect, uv, Color32::WHITE);
+            }
+        }
+        MetaIcon::Astral(icon) => {
+            if let Some(texture) = astral_icon_texture(app, ui.ctx(), icon) {
+                painter.image(texture, rect, uv, color);
+            }
+        }
+    }
+}
+
+fn paint_instance_meta(
+    app: &mut App,
+    painter: &egui::Painter,
+    ui: &Ui,
+    x0: f32,
+    top: f32,
+    inst: &Instance,
+) {
+    let text_color = ASTRAL_SECONDARY;
+    let icon_color = ASTRAL_ICON;
+    let font = theme::regular_font(15.0);
+    let icon_size = 15.0;
+    let icon_gap = 7.0;
+    let line_height = 27.0;
+    let max_right = painter.clip_rect().right();
+
+    let mut segments: Vec<(String, MetaIcon)> = Vec::new();
+    segments.push((
+        format!("Minecraft {}", inst.mc),
+        MetaIcon::Svg(SvgIcon::Gamepad),
+    ));
+    if inst.loader != Loader::Vanilla {
+        let loader_icon = match inst.loader {
+            Loader::Fabric => SvgIcon::Fabric,
+            Loader::Forge => SvgIcon::Forge,
+            Loader::NeoForge => SvgIcon::NeoForge,
+            Loader::Quilt => SvgIcon::Quilt,
+            Loader::Vanilla => SvgIcon::Gamepad,
+        };
+        let loader = if inst.loader_version.is_empty() {
+            inst.loader.name().to_owned()
+        } else {
+            format!("{} {}", inst.loader.name(), inst.loader_version)
+        };
+        segments.push((loader, MetaIcon::Svg(loader_icon)));
+    }
+    let playtime = if inst.playtime > 0 {
+        format_playtime(inst.playtime)
+    } else {
+        tr("0 minutes").to_owned()
+    };
+    segments.push((playtime, MetaIcon::Astral(AstralIcon::Timer)));
+
+    let dot = "•";
+    let dot_width = ui
+        .fonts(|f| f.layout_no_wrap(dot.to_owned(), font.clone(), ASTRAL_TEXT_MUTED))
+        .size()
+        .x;
+    let separator = 8.0 + dot_width + 8.0;
+
+    let mut line_y = top + 40.0;
+    let mut x = x0;
+    let mut line_empty = true;
+    for (text, icon) in segments {
+        let text_width = ui
+            .fonts(|f| f.layout_no_wrap(text.clone(), font.clone(), text_color))
+            .size()
+            .x;
+        let needed = icon_size + icon_gap + text_width + if line_empty { 0.0 } else { separator };
+        if !line_empty && x + needed > max_right && line_y < top + 41.0 {
+            line_y += line_height;
+            x = x0;
+            line_empty = true;
+        }
+        if !line_empty {
+            painter.text(
+                pos2(x + 8.0, line_y),
+                Align2::LEFT_CENTER,
+                dot,
+                font.clone(),
+                ASTRAL_TEXT_MUTED,
+            );
+            x += separator;
+        }
+        paint_meta_icon(
+            app,
+            ui,
+            painter,
+            Rect::from_center_size(
+                pos2(x + icon_size / 2.0, line_y),
+                vec2(icon_size, icon_size),
+            ),
+            icon,
+            icon_color,
+        );
+        x += icon_size + icon_gap;
+        painter.text(
+            pos2(x, line_y),
+            Align2::LEFT_CENTER,
+            &text,
+            font.clone(),
+            text_color,
+        );
+        x += text_width;
+        line_empty = false;
+    }
 }
 
 fn tabs(app: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        for (tab, label) in [
-            (InstanceTab::Content, tr("Content")),
-            (InstanceTab::Files, tr("Files")),
-            (InstanceTab::Worlds, tr("Worlds")),
-            (InstanceTab::Server, tr("Local server")),
-            (InstanceTab::Logs, tr("Logs")),
-        ] {
-            let active = app.tab == tab;
-            let galley = ui.fonts(|f| {
-                f.layout_no_wrap(
-                    label.to_owned(),
-                    if active {
-                        theme::semi_font(13.0)
+    egui::Frame::none()
+        .fill(ASTRAL_HEADER)
+        .rounding(Rounding::same(12.0))
+        .inner_margin(Margin::symmetric(2.0, 2.0))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+            ui.horizontal(|ui| {
+                for (tab, label, icon) in [
+                    (InstanceTab::Content, tr("Content"), Icon::Leaf),
+                    (InstanceTab::Files, tr("Files"), Icon::Folder),
+                    (InstanceTab::Worlds, tr("Worlds"), Icon::Globe),
+                    (InstanceTab::Logs, tr("Logs"), Icon::Terminal),
+                    (InstanceTab::Server, tr("Local server"), Icon::Server),
+                ] {
+                    let active = app.tab == tab;
+                    let font = theme::semi_font(13.0);
+                    let text_color = if active {
+                        theme::accent()
                     } else {
-                        theme::regular_font(13.0)
-                    },
-                    if active { theme::accent() } else { theme::muted() },
-                )
+                        ASTRAL_WHITE
+                    };
+                    let icon_color = if active {
+                        theme::accent()
+                    } else {
+                        ASTRAL_PRIMARY
+                    };
+                    let text_w = ui
+                        .fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), text_color))
+                        .size()
+                        .x;
+                    let pad = 10.0;
+                    let size = vec2(16.0 + 7.0 + text_w + pad * 2.0, 30.0);
+                    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                    if active {
+                        ui.painter()
+                            .rect_filled(rect, Rounding::same(9.0), ASTRAL_TAB_ACTIVE);
+                    } else if resp.hovered() {
+                        ui.painter()
+                            .rect_filled(rect, Rounding::same(9.0), ASTRAL_CONTROL);
+                    }
+                    paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            pos2(rect.left() + pad + 8.0, rect.center().y),
+                            vec2(16.0, 16.0),
+                        ),
+                        icon,
+                        icon_color,
+                        1.4,
+                    );
+                    ui.painter().text(
+                        pos2(rect.left() + pad + 23.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        font,
+                        text_color,
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        if tab == InstanceTab::Content {
+                            app.invalidate_content_cache();
+                        }
+                        app.tab = tab;
+                    }
+                }
             });
-            let size = vec2(galley.size().x + 26.0, 32.0);
-            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-            if active {
-                ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), Color32::from_rgb(21, 42, 31));
-            } else if resp.hovered() {
-                ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), theme::card_hover());
-            }
-            ui.painter().galley(
-                pos2(
-                    rect.center().x - galley.size().x / 2.0,
-                    rect.center().y - galley.size().y / 2.0,
-                ),
-                galley,
-                if active { theme::accent() } else { theme::muted() },
-            );
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if resp.clicked() {
-                app.tab = tab;
-            }
-        }
-    });
+        });
 }
 
-fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance) {
+fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance, content_count: usize) {
     ui.horizontal(|ui| {
-        let search_w = (ui.available_width() - 400.0).max(120.0);
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let browse_label = tr("Browse content");
+        let browse_w = astral_toolbar_button_width(ui, browse_label);
+        let search_w = (ui.available_width() - 34.0 - browse_w - 10.0).max(180.0);
+        let search_rect = Rect::from_min_size(ui.cursor().min, vec2(search_w, 34.0));
+        ui.painter()
+            .rect_filled(search_rect, Rounding::same(9.0), ASTRAL_CONTROL);
+        let hint = format!("{} {} {}...", tr("Search"), content_count, tr("projects"));
         ui.add_sized(
             [search_w, 34.0],
             egui::TextEdit::singleline(&mut app.mod_search)
-                .hint_text(tr("Search content…"))
+                .frame(false)
                 .vertical_align(Align::Center)
-                .margin(Margin::symmetric(10.0, 7.0)),
+                .margin(Margin {
+                    left: 34.0,
+                    right: 12.0,
+                    top: 0.0,
+                    bottom: 0.0,
+                })
+                .hint_text(hint)
+                .font(theme::regular_font(13.0)),
+        );
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                pos2(search_rect.left() + 19.0, search_rect.center().y),
+                vec2(16.0, 16.0),
+            ),
+            Icon::Search,
+            ASTRAL_ICON,
+            1.4,
         );
 
-        if accent_button(ui, tr("Install content"), true).clicked() {
-            app.open_catalog(&inst.id);
-        }
-        if secondary_button(ui, tr("Update all")).clicked() {
-            app.update_content(&inst.id);
-        }
-        if secondary_button(ui, tr("Open folder")).clicked() {
+        if astral_icon_button(ui, Icon::Folder, tr("Open folder")).clicked() {
             open_folder(&app.paths.instance_dir(inst));
+        }
+        if astral_toolbar_button(ui, browse_label, Icon::Compass, true).clicked() {
+            app.open_catalog(&inst.id);
         }
     });
 }
 
+fn astral_toolbar_button_width(ui: &Ui, label: &str) -> f32 {
+    let text_w = ui
+        .fonts(|f| f.layout_no_wrap(label.to_owned(), theme::semi_font(13.0), theme::text()))
+        .size()
+        .x;
+    (text_w + 16.0 + 6.0 + 22.0).max(96.0)
+}
+
+fn astral_icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+    let resp = ui.interact(
+        rect,
+        Id::new((
+            "astral_icon_btn",
+            tooltip,
+            rect.min.x as i32,
+            rect.min.y as i32,
+        )),
+        Sense::click(),
+    );
+    let fill = if resp.hovered() {
+        theme::card_hover()
+    } else {
+        ASTRAL_CONTROL
+    };
+    rounded_border(ui.painter(), rect, 9.0, fill, ASTRAL_SURFACE_5);
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
+        icon,
+        ASTRAL_WHITE,
+        1.4,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tooltip)
+}
+
+fn astral_toolbar_button(ui: &mut Ui, label: &str, icon: Icon, primary: bool) -> Response {
+    let width = astral_toolbar_button_width(ui, label);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
+    let resp = ui.interact(
+        rect,
+        Id::new((
+            "astral_toolbar",
+            label,
+            rect.min.x as i32,
+            rect.min.y as i32,
+        )),
+        Sense::click(),
+    );
+    let (fill, border, fg) = if primary {
+        (
+            if resp.hovered() {
+                theme::accent_hover()
+            } else {
+                theme::accent()
+            },
+            None,
+            theme::on_accent(),
+        )
+    } else {
+        (
+            if resp.hovered() {
+                theme::card_hover()
+            } else {
+                ASTRAL_CONTROL
+            },
+            Some(ASTRAL_SURFACE_5),
+            ASTRAL_WHITE,
+        )
+    };
+    if let Some(border) = border {
+        rounded_border(ui.painter(), rect, 9.0, fill, border);
+    } else {
+        ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
+    }
+    let text_w = ui
+        .fonts(|f| f.layout_no_wrap(label.to_owned(), theme::semi_font(13.0), fg))
+        .size()
+        .x;
+    let group_w = 16.0 + 6.0 + text_w;
+    let start = rect.center().x - group_w / 2.0;
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(start + 8.0, rect.center().y), vec2(16.0, 16.0)),
+        icon,
+        fg,
+        1.4,
+    );
+    ui.painter().text(
+        pos2(start + 22.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::semi_font(13.0),
+        fg,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
 fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
-    toolbar(app, ui, inst);
-    ui.add_space(10.0);
-
     let query = app.mod_search.trim().to_lowercase();
-    let entries = modrinth::read_entries(&app.paths, inst);
-    let installed_files: HashSet<String> = entries
-        .iter()
-        .map(|entry| entry.file_name.clone())
-        .collect();
+    app.ensure_content_cache(inst);
+    let content_count = app
+        .content_cache
+        .as_ref()
+        .map(|cache| cache.entries.len())
+        .unwrap_or(0);
+    toolbar(app, ui, inst, content_count);
+    ui.add_space(8.0);
+    content_filters(app, ui);
+    ui.add_space(8.0);
 
-    let filtered_entries: Vec<modrinth::ContentEntry> = entries
-        .iter()
-        .filter(|entry| {
-            query.is_empty()
-                || entry.title.to_lowercase().contains(&query)
-                || entry.file_name.to_lowercase().contains(&query)
+    let Some(cache) = app.content_cache.clone() else {
+        return;
+    };
+    let entries = &cache.entries;
+    app.ensure_content_metadata(inst, entries);
+    app.ensure_content_icons(entries);
+
+    let rebuild_visible = app
+        .content_visible_cache
+        .as_ref()
+        .map(|cache| {
+            cache.instance_id != inst.id
+                || cache.filter != app.content_filter
+                || cache.query != query
         })
-        .cloned()
-        .collect();
+        .unwrap_or(true);
+    if rebuild_visible {
+        let mut keyed: Vec<(usize, String, String)> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| app.content_filter.matches(entry))
+            .filter(|(_, entry)| {
+                query.is_empty()
+                    || entry.title.to_lowercase().contains(&query)
+                    || entry.author.to_lowercase().contains(&query)
+                    || entry.file_name.to_lowercase().contains(&query)
+            })
+            .map(|(index, entry)| {
+                (
+                    index,
+                    entry.title.to_lowercase(),
+                    entry.file_name.to_lowercase(),
+                )
+            })
+            .collect();
+        keyed.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)));
+        app.content_visible_cache = Some(Arc::new(ContentVisibleCache {
+            instance_id: inst.id.clone(),
+            filter: app.content_filter,
+            query: query.clone(),
+            indices: keyed.into_iter().map(|(index, _, _)| index).collect(),
+        }));
+    }
+    let Some(visible) = app.content_visible_cache.clone() else {
+        return;
+    };
 
-    let mods = mc::scan_mods(inst, &app.paths);
-    let filtered_mods: Vec<(String, bool)> = mods
-        .into_iter()
-        .filter(|(name, _)| !installed_files.contains(name))
-        .filter(|(name, _)| query.is_empty() || name.to_lowercase().contains(&query))
-        .collect();
+    if !app.content_selected.is_empty() {
+        app.content_selected.retain(|key| cache.keys.contains(key));
+    }
 
-    if filtered_entries.is_empty() && filtered_mods.is_empty() {
+    if visible.indices.is_empty() {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
         let painter = ui.painter();
         painter.rect_filled(rect, Rounding::same(12.0), theme::card());
@@ -2365,7 +4088,7 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         painter.text(
             pos2(rect.center().x, rect.center().y + 12.0),
             Align2::CENTER_CENTER,
-            if query.is_empty() {
+            if query.is_empty() && app.content_filter == ContentFilter::All {
                 tr("No content installed yet")
             } else {
                 tr("Nothing matches your search")
@@ -2383,187 +4106,592 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         return;
     }
 
-    for entry in &filtered_entries {
-        content_entry_row(app, ui, inst, entry);
-        ui.add_space(6.0);
+    let selected: Vec<&modrinth::ContentEntry> = app
+        .content_selected
+        .iter()
+        .filter_map(|key| cache.key_index.get(key))
+        .map(|&index| &entries[index])
+        .collect();
+    let selected_visible = visible
+        .indices
+        .iter()
+        .filter(|&&index| app.content_selected.contains(&content_key(&entries[index])))
+        .count();
+    let all_selected = selected_visible == visible.indices.len();
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let header = egui::Frame::none()
+        .fill(ASTRAL_HEADER)
+        .rounding(egui::Rounding {
+            nw: 14.0,
+            ne: 14.0,
+            ..Default::default()
+        })
+        .inner_margin(Margin {
+            left: 12.0,
+            right: 5.0,
+            top: 8.0,
+            bottom: 8.0,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if content_check(ui, all_selected).clicked() {
+                    if all_selected {
+                        for &index in &visible.indices {
+                            app.content_selected.remove(&content_key(&entries[index]));
+                        }
+                    } else {
+                        for &index in &visible.indices {
+                            app.content_selected.insert(content_key(&entries[index]));
+                        }
+                    }
+                }
+                ui.add_space(52.0);
+                ui.label(
+                    RichText::new(tr("Project"))
+                        .font(theme::semi_font(11.0))
+                        .color(ASTRAL_HEADER_TEXT),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(tr("Actions"))
+                            .font(theme::semi_font(11.0))
+                            .color(ASTRAL_HEADER_TEXT),
+                    );
+                });
+            });
+        });
+    ui.painter().hline(
+        header.response.rect.x_range(),
+        header.response.rect.bottom() - 0.5,
+        Stroke::new(1.0, ASTRAL_CONTROL),
+    );
+    let table_left = header.response.rect.left();
+    let table_right = header.response.rect.right();
+    let table_top = header.response.rect.top();
+
+    // The instance page lives inside one large outer ScrollArea. Render only
+    // rows intersecting its viewport and leave cheap spacers for the rest so
+    // the scrollbar still represents the full list.
+    let row_height = 58.0;
+    let count = visible.indices.len();
+    let list_top = ui.cursor().top();
+    let clip = ui.clip_rect();
+    let first =
+        (((clip.top() - list_top) / row_height).floor() as isize).clamp(0, count as isize) as usize;
+    let last = (((clip.bottom() - list_top) / row_height).ceil() as isize).clamp(0, count as isize)
+        as usize;
+    let first = first.saturating_sub(2);
+    let last = (last + 2).min(count);
+
+    ui.add_space(first as f32 * row_height);
+    for position in first..last {
+        let index = visible.indices[position];
+        content_entry_row(app, ui, inst, &entries[index], position + 1 == count);
     }
+    ui.add_space((count - last) as f32 * row_height);
+    ui.painter().rect_stroke(
+        Rect::from_min_max(
+            pos2(table_left, table_top),
+            pos2(table_right, list_top + count as f32 * row_height),
+        ),
+        Rounding::same(14.0),
+        Stroke::new(1.0, ASTRAL_CONTROL),
+    );
 
-    for (name, mut enabled) in filtered_mods {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
-        let hovered = ui
-            .input(|i| i.pointer.hover_pos())
-            .map(|p| rect.contains(p))
-            .unwrap_or(false);
-        let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            Rounding::same(9.0),
-            if hovered {
-                theme::card_hover()
-            } else {
-                theme::card()
-            },
-        );
-        painter.rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(1.0, theme::border_soft()),
-        );
-
-        let icon = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(28.0, 28.0));
-        painter.rect_filled(icon, Rounding::same(7.0), Color32::from_rgb(30, 34, 44));
-        paint_icon(
-            painter,
-            icon.shrink(8.0),
-            Icon::Layers,
-            theme::accent(),
-            1.5,
-        );
-        let text_clip = Rect::from_min_max(
-            pos2(icon.right() + 12.0, rect.top()),
-            pos2(rect.right() - 60.0, rect.bottom()),
-        );
-        painter.with_clip_rect(text_clip).text(
-            pos2(icon.right() + 12.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            &name,
-            theme::regular_font(13.0),
-            if enabled {
-                theme::text()
-            } else {
-                theme::muted()
-            },
-        );
-
-        let switch_rect = Rect::from_center_size(
-            pos2(rect.right() - 28.0, rect.center().y),
-            vec2(38.0, 22.0),
-        );
-        let resp = switch_at(ui, switch_rect, enabled, ("mod_switch", &name));
-        if resp.clicked() {
-            app.toggle_mod(&inst.id, &name, !enabled);
-            enabled = !enabled;
-        }
-        ui.add_space(6.0);
+    if !selected.is_empty() {
+        ui.add_space(64.0);
+        let viewport = ui.clip_rect();
+        let bar_width = (viewport.width() - 48.0).clamp(320.0, 620.0);
+        egui::Area::new(Id::new("content_selection_overlay"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(viewport.center().x, viewport.bottom() - 16.0))
+            .pivot(Align2::CENTER_BOTTOM)
+            .show(ui.ctx(), |ui| {
+                content_selection_bar(app, ui, inst, &selected, bar_width);
+            });
     }
 }
 
-fn content_entry_row(app: &mut App, ui: &mut Ui, inst: &Instance, entry: &modrinth::ContentEntry) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-    let hovered = ui
-        .input(|i| i.pointer.hover_pos())
-        .map(|p| rect.contains(p))
-        .unwrap_or(false);
+fn content_filters(app: &mut App, ui: &mut Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let filters = [
+            (ContentFilter::All, tr("All")),
+            (ContentFilter::Mods, tr("Mods")),
+            (ContentFilter::Shaders, tr("Shaders")),
+            (ContentFilter::ResourcePacks, tr("Resource packs")),
+            (ContentFilter::Enabled, tr("Enabled")),
+            (ContentFilter::Disabled, tr("Disabled")),
+        ];
+        for (filter, label) in filters {
+            if content_filter_chip(ui, label, app.content_filter == filter).clicked() {
+                app.content_filter = filter;
+            }
+        }
+    });
+}
+
+fn content_filter_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
+    let color = if active {
+        theme::accent()
+    } else {
+        ASTRAL_CHIP_TEXT
+    };
+    let galley =
+        ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), theme::regular_font(11.5), color));
+    let width = galley.size().x + 24.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
+    let fill = if active {
+        ASTRAL_CHIP_ACTIVE
+    } else if response.hovered() {
+        Color32::from_rgb(37, 37, 43)
+    } else {
+        ASTRAL_CONTROL
+    };
+    ui.painter().rect_filled(rect, Rounding::same(13.0), fill);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(13.0),
+        Stroke::new(
+            1.0,
+            if active {
+                theme::accent().gamma_multiply(0.45)
+            } else {
+                ASTRAL_CONTROL
+            },
+        ),
+    );
+    ui.painter().galley(
+        pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn content_selection_bar(
+    app: &mut App,
+    ui: &mut Ui,
+    inst: &Instance,
+    selected: &[&modrinth::ContentEntry],
+    bar_width: f32,
+) {
+    egui::Frame::none()
+        .fill(theme::card())
+        .stroke(Stroke::new(1.0, ASTRAL_SURFACE_5))
+        .rounding(Rounding::same(14.0))
+        .inner_margin(Margin::symmetric(16.0, 10.0))
+        .shadow(egui::epaint::Shadow {
+            offset: vec2(0.0, 6.0),
+            blur: 20.0,
+            spread: 0.0,
+            color: Color32::from_black_alpha(110),
+        })
+        .show(ui, |ui| {
+            ui.set_width((bar_width - 32.0).max(280.0));
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{}: {}", tr("Selected"), selected.len()))
+                        .font(theme::semi_font(13.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(2.0);
+                if content_text_action(ui, "×", theme::muted()).clicked() {
+                    app.content_selected.clear();
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if content_text_action(ui, tr("Delete"), theme::red()).clicked() {
+                        app.request_content_delete(
+                            &inst.id,
+                            selected.iter().map(|entry| (*entry).clone()).collect(),
+                        );
+                    }
+                    if content_text_action(ui, tr("Disable"), theme::muted()).clicked() {
+                        for entry in selected {
+                            let _ =
+                                modrinth::set_enabled(&app.paths, inst, &entry.project_id, false);
+                        }
+                        app.content_selected.clear();
+                        app.invalidate_content_cache();
+                        app.notify(tr("Content disabled"));
+                    }
+                    if content_text_action(ui, tr("Enable"), theme::accent()).clicked() {
+                        for entry in selected {
+                            let _ =
+                                modrinth::set_enabled(&app.paths, inst, &entry.project_id, true);
+                        }
+                        app.content_selected.clear();
+                        app.invalidate_content_cache();
+                        app.notify(tr("Content enabled"));
+                    }
+                });
+            });
+        });
+}
+
+fn content_entry_row(
+    app: &mut App,
+    ui: &mut Ui,
+    inst: &Instance,
+    entry: &modrinth::ContentEntry,
+    last: bool,
+) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+    let hovered = response.hovered();
+    let key = content_key(entry);
+    let checked = app.content_selected.contains(&key);
     let painter = ui.painter();
+    let rounding = if last {
+        Rounding {
+            sw: 14.0,
+            se: 14.0,
+            ..Default::default()
+        }
+    } else {
+        Rounding::ZERO
+    };
     painter.rect_filled(
         rect,
-        Rounding::same(9.0),
-        if hovered {
-            theme::card_hover()
+        rounding,
+        if checked {
+            if hovered {
+                ASTRAL_CONTROL
+            } else {
+                ASTRAL_ROW_SELECTED
+            }
+        } else if hovered {
+            ASTRAL_CONTROL
         } else {
-            theme::card()
+            ASTRAL_ROW
         },
     );
-    painter.rect_stroke(
-        rect,
-        Rounding::same(9.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
-
-    let icon = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(32.0, 32.0));
-    let icon_texture = entry
-        .icon_url
-        .as_deref()
-        .and_then(|url| app.icon_texture_for(ui.ctx(), url));
-    let color = Color32::from_rgb(
-        35 + (entry.title.len() as u8 % 30),
-        55 + (entry.title.len() as u8 % 40),
-        55 + (entry.title.len() as u8 % 35),
-    );
-    painter.rect_filled(icon, Rounding::same(8.0), color);
-    if let Some(texture) = icon_texture {
-        painter.image(
-            texture,
-            icon.shrink(1.0),
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE,
+    if !last {
+        painter.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, ASTRAL_CONTROL),
         );
+    }
+
+    let check_rect =
+        Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0));
+    let check = ui.interact(
+        check_rect,
+        Id::new(("content_check", key.as_str())),
+        Sense::click(),
+    );
+    paint_content_check(ui.painter(), check_rect, checked);
+    if check.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if check.clicked() {
+        if checked {
+            app.content_selected.remove(&key);
+        } else {
+            app.content_selected.insert(key.clone());
+        }
+    }
+
+    let icon_rect = Rect::from_min_size(
+        pos2(rect.left() + 40.0, rect.center().y - 18.0),
+        vec2(36.0, 36.0),
+    );
+    let color = content_color(&entry.title);
+    painter.rect_filled(icon_rect, Rounding::same(8.0), color);
+    if let Some(texture) = content_icon_texture(app, ui.ctx(), entry) {
+        egui::Image::new(egui::load::SizedTexture::new(texture, icon_rect.size()))
+            .rounding(Rounding::same(8.0))
+            .tint(Color32::from_white_alpha(if entry.enabled {
+                255
+            } else {
+                95
+            }))
+            .paint_at(ui, icon_rect);
     } else {
         painter.text(
-            icon.center(),
+            icon_rect.center(),
             Align2::CENTER_CENTER,
-            entry.title.chars().next().unwrap_or('?').to_uppercase().to_string(),
+            entry
+                .title
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string(),
             theme::bold_font(16.0),
             theme::text(),
         );
     }
-
-    let text_clip = Rect::from_min_max(
-        pos2(icon.right() + 12.0, rect.top()),
-        pos2(rect.right() - 110.0, rect.bottom()),
+    painter.rect_stroke(
+        icon_rect,
+        Rounding::same(8.0),
+        Stroke::new(1.0, ASTRAL_CONTROL),
     );
-    let text_painter = painter.with_clip_rect(text_clip);
-    text_painter.text(
-        pos2(icon.right() + 12.0, rect.top() + 18.0),
+
+    let text_left = icon_rect.right() + 12.0;
+    let text_right = rect.right() - 128.0;
+    let title_clip = Rect::from_min_max(
+        pos2(text_left, rect.top() + 7.0),
+        pos2(text_right, rect.top() + 31.0),
+    );
+    painter.with_clip_rect(title_clip).text(
+        pos2(text_left, rect.top() + 19.0),
         Align2::LEFT_CENTER,
         &entry.title,
-        theme::semi_font(13.0),
+        theme::semi_font(13.5),
         if entry.enabled {
             theme::text()
         } else {
-            theme::muted()
+            ASTRAL_TEXT_MUTED
         },
     );
-    text_painter.text(
-        pos2(icon.right() + 12.0, rect.top() + 36.0),
+
+    let secondary = content_secondary_text(entry);
+    let secondary_left = if entry.author.is_empty() {
+        text_left
+    } else {
+        let avatar =
+            Rect::from_center_size(pos2(text_left + 6.0, rect.top() + 40.0), vec2(12.0, 12.0));
+        painter.circle_filled(avatar.center(), 6.0, content_author_color(&entry.author));
+        painter.text(
+            avatar.center(),
+            Align2::CENTER_CENTER,
+            entry
+                .author
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string(),
+            theme::bold_font(7.0),
+            theme::text(),
+        );
+        text_left + 17.0
+    };
+    let secondary_clip = Rect::from_min_max(
+        pos2(secondary_left, rect.top() + 31.0),
+        pos2(text_right, rect.bottom() - 6.0),
+    );
+    painter.with_clip_rect(secondary_clip).text(
+        pos2(secondary_left, rect.top() + 40.0),
         Align2::LEFT_CENTER,
-        format!(
-            "{}  •  {}",
-            entry.version_number,
-            match entry.project_type.as_str() {
-                "resourcepack" => tr("Resource pack"),
-                "shader" => tr("Shader"),
-                "datapack" => tr("Datapack"),
-                _ => tr("Mod"),
-            }
-        ),
+        secondary,
         theme::regular_font(10.5),
-        theme::muted(),
+        if entry.enabled {
+            ASTRAL_TEXT_MUTED
+        } else {
+            theme::dim()
+        },
     );
 
-    let switch_rect = Rect::from_center_size(
-        pos2(rect.right() - 28.0, rect.center().y),
-        vec2(38.0, 22.0),
+    // Right-aligned action cluster. Equal pitch keeps the gaps between the
+    // version switch, the toggle and the delete button identical.
+    const ACTION_PITCH: f32 = 40.0;
+    const ACTION_RIGHT_OFFSET: f32 = 20.0;
+    let update_rect = Rect::from_center_size(
+        pos2(
+            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH * 2.0,
+            rect.center().y,
+        ),
+        vec2(26.0, 26.0),
     );
-    let switch = switch_at(ui, switch_rect, entry.enabled, ("content_switch", &entry.project_id));
+    let can_switch = !entry.project_id.is_empty()
+        && !entry.project_id.starts_with("local:")
+        && !entry.version_id.is_empty();
+    if can_switch {
+        let update = ui.interact(
+            update_rect,
+            Id::new(("content_update", key.as_str())),
+            Sense::click(),
+        );
+        if update.hovered() {
+            ui.painter()
+                .rect_filled(update_rect, Rounding::same(6.0), ASTRAL_CONTROL);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        paint_icon(
+            ui.painter(),
+            update_rect.shrink(4.0),
+            Icon::Refresh,
+            if update.hovered() {
+                theme::accent()
+            } else {
+                ASTRAL_ICON
+            },
+            1.5,
+        );
+        if update.clicked() {
+            app.open_content_version_picker(&inst.id, entry);
+        }
+        update.on_hover_text(tr("Switch version"));
+    }
+
+    let switch_rect = Rect::from_center_size(
+        pos2(
+            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH,
+            rect.center().y,
+        ),
+        vec2(40.0, 22.0),
+    );
+    let switch = content_switch_at(
+        ui,
+        switch_rect,
+        entry.enabled,
+        ("content_switch", key.as_str()),
+    );
     if switch.clicked() {
         app.toggle_content_entry(&inst.id, &entry.project_id, !entry.enabled);
     }
+    switch.on_hover_text(if entry.enabled {
+        tr("Disable")
+    } else {
+        tr("Enable")
+    });
 
     let delete_rect = Rect::from_center_size(
-        pos2(rect.right() - 64.0, rect.center().y),
+        pos2(rect.right() - ACTION_RIGHT_OFFSET, rect.center().y),
         vec2(24.0, 24.0),
     );
     let delete = ui.interact(
         delete_rect,
-        Id::new(("content_delete", &entry.project_id)),
+        Id::new(("content_delete", key.as_str())),
         Sense::click(),
     );
     if delete.hovered() {
         ui.painter()
-            .rect_filled(delete_rect, Rounding::same(6.0), theme::card_active());
+            .rect_filled(delete_rect, Rounding::same(6.0), ASTRAL_CONTROL);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    paint_icon(
-        ui.painter(),
-        delete_rect.shrink(7.0),
-        Icon::Close,
-        if delete.hovered() { theme::red() } else { theme::muted() },
-        1.5,
+    paint_astral_icon(
+        app,
+        ui,
+        delete_rect.shrink(2.0),
+        AstralIcon::Trash,
+        if delete.hovered() {
+            theme::red()
+        } else {
+            ASTRAL_ICON
+        },
     );
     if delete.clicked() {
-        app.delete_content_entry(&inst.id, &entry.project_id);
+        app.request_content_delete(&inst.id, vec![entry.clone()]);
     }
+    delete.on_hover_text(tr("Delete"));
+
+    response.on_hover_text(entry.file_name.clone());
+}
+
+fn content_check(ui: &mut Ui, checked: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+    paint_content_check(ui.painter(), rect, checked);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn paint_content_check(painter: &egui::Painter, rect: Rect, checked: bool) {
+    if checked {
+        painter.rect_filled(rect, Rounding::same(4.0), theme::accent());
+        painter.line_segment(
+            [
+                pos2(rect.left() + 4.0, rect.center().y + 0.2),
+                pos2(rect.center().x - 0.8, rect.bottom() - 4.2),
+            ],
+            Stroke::new(1.8, theme::on_accent()),
+        );
+        painter.line_segment(
+            [
+                pos2(rect.center().x - 0.8, rect.bottom() - 4.2),
+                pos2(rect.right() - 3.5, rect.top() + 4.0),
+            ],
+            Stroke::new(1.8, theme::on_accent()),
+        );
+    } else {
+        painter.rect_filled(rect, Rounding::same(4.0), theme::card());
+        painter.rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.1, theme::border()));
+    }
+}
+
+fn content_icon_texture(
+    app: &mut App,
+    ctx: &egui::Context,
+    entry: &modrinth::ContentEntry,
+) -> Option<egui::TextureId> {
+    if let Some(path) = entry.icon_local.as_deref() {
+        if let Some(texture) = app.texture_for(ctx, path) {
+            return Some(texture);
+        }
+    }
+    entry
+        .icon_url
+        .as_deref()
+        .and_then(|url| app.icon_texture_for(ctx, url))
+}
+
+fn content_key(entry: &modrinth::ContentEntry) -> String {
+    format!("{}:{}", entry.project_type, entry.file_name)
+}
+
+fn content_secondary_text(entry: &modrinth::ContentEntry) -> String {
+    let kind = match entry.project_type.as_str() {
+        "resourcepack" => tr("Resource pack"),
+        "shader" => tr("Shader"),
+        "datapack" => tr("Datapack"),
+        _ => tr("Mod"),
+    };
+    let mut parts = Vec::new();
+    if !entry.author.is_empty() {
+        parts.push(entry.author.clone());
+    }
+    if !entry.version_number.is_empty() {
+        parts.push(entry.version_number.clone());
+    }
+    if parts.is_empty() {
+        kind.to_owned()
+    } else {
+        parts.join("  •  ")
+    }
+}
+
+fn content_color(text: &str) -> Color32 {
+    let seed = text.bytes().fold(0u32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as u32)
+    });
+    Color32::from_rgb(
+        28 + (seed % 45) as u8,
+        45 + ((seed >> 4) % 55) as u8,
+        45 + ((seed >> 9) % 45) as u8,
+    )
+}
+
+fn content_author_color(author: &str) -> Color32 {
+    let seed = author.bytes().fold(0u32, |acc, byte| {
+        acc.wrapping_mul(17).wrapping_add(byte as u32)
+    });
+    Color32::from_rgb(
+        55 + (seed % 90) as u8,
+        70 + ((seed >> 3) % 90) as u8,
+        85 + ((seed >> 6) % 90) as u8,
+    )
+}
+
+fn content_text_action(ui: &mut Ui, label: &str, color: Color32) -> Response {
+    let button = egui::Button::new(
+        RichText::new(label)
+            .font(theme::semi_font(12.5))
+            .color(color),
+    )
+    .frame(false);
+    ui.add(button)
 }
 
 fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
@@ -2592,13 +4720,18 @@ fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
             entries.push((name, is_dir, size));
         }
     }
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    entries.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
 
     if entries.is_empty() {
         ui.label(
-            RichText::new(tr("Instance folder is empty — launch the game once to populate it."))
-                .font(theme::regular_font(12.0))
-                .color(theme::muted()),
+            RichText::new(tr(
+                "Instance folder is empty — launch the game once to populate it.",
+            ))
+            .font(theme::regular_font(12.0))
+            .color(theme::muted()),
         );
         return;
     }
@@ -2617,7 +4750,11 @@ fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
             ui.painter(),
             Rect::from_min_size(rect.min + vec2(8.0, 9.0), vec2(20.0, 20.0)),
             if is_dir { Icon::Folder } else { Icon::File },
-            if is_dir { theme::accent() } else { theme::muted() },
+            if is_dir {
+                theme::accent()
+            } else {
+                theme::muted()
+            },
             1.5,
         );
         ui.painter().text(
@@ -2694,15 +4831,11 @@ fn worlds_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
                             }
                         } else {
                             if secondary_button(ui, tr("Delete")).clicked() {
-                                app.world_delete_confirm =
-                                    Some((inst.id.clone(), world.clone()));
+                                app.world_delete_confirm = Some((inst.id.clone(), world.clone()));
                             }
                             if secondary_button(ui, tr("Open")).clicked() {
                                 open_folder(
-                                    &app.paths
-                                        .instance_dir(inst)
-                                        .join("saves")
-                                        .join(&world),
+                                    &app.paths.instance_dir(inst).join("saves").join(&world),
                                 );
                             }
                             if secondary_button(ui, tr("▶ Play")).clicked() {
@@ -2716,233 +4849,8 @@ fn worlds_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
 }
 
-fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(700));
-    let config = crate::server::ServerConfig::load(&app.paths, inst);
-    let folder = config.folder_path(&app.paths, inst);
-    let running = app
-        .server
-        .as_ref()
-        .map(|server| server.instance_id == inst.id)
-        .unwrap_or(false);
-    let another_running = app
-        .server
-        .as_ref()
-        .map(|server| server.instance_id != inst.id)
-        .unwrap_or(false);
-
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(tr("Local server"))
-                .font(theme::semi_font(18.0))
-                .color(theme::text()),
-        );
-        ui.add_space(8.0);
-        let (status_rect, _) = ui.allocate_exact_size(vec2(96.0, 24.0), Sense::hover());
-        ui.painter().rect_filled(
-            status_rect,
-            Rounding::same(12.0),
-            if running {
-                Color32::from_rgb(21, 64, 40)
-            } else {
-                theme::card()
-            },
-        );
-        ui.painter().text(
-            status_rect.center(),
-            Align2::CENTER_CENTER,
-            if running {
-                tr("Running")
-            } else {
-                tr("Stopped")
-            },
-            theme::regular_font(10.5),
-            if running { theme::accent() } else { theme::muted() },
-        );
-    });
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        if accent_button(ui, tr("Start"), !running && !another_running).clicked() {
-            app.start_server(&inst.id);
-        }
-        if secondary_button(ui, tr("Stop")).clicked() && running {
-            app.stop_server();
-        }
-        if secondary_button(ui, tr("Kill")).clicked() && running {
-            app.kill_server();
-        }
-        if secondary_button(ui, tr("Open folder")).clicked() {
-            open_folder(&folder);
-        }
-        if secondary_button(ui, tr("Settings")).clicked() {
-            if app.server_settings_open {
-                app.server_settings_open = false;
-            } else {
-                app.open_server_settings(&inst.id);
-            }
-        }
-    });
-
-    if another_running {
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(tr("Another local server is already running."))
-                .font(theme::regular_font(11.0))
-                .color(theme::red()),
-        );
-    }
-
-    if app.server_settings_open {
-        ui.add_space(12.0);
-        server_settings_panel(app, ui, inst, &config);
-    }
-
-    ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(tr("Console"))
-                .font(theme::semi_font(13.0))
-                .color(theme::text()),
-        );
-        if running {
-            let started = app
-                .server
-                .as_ref()
-                .map(|server| server.started.elapsed().as_secs())
-                .unwrap_or(0);
-            ui.label(
-                RichText::new(format!(
-                    "{} {}s",
-                    tr("uptime"),
-                    started
-                ))
-                .font(theme::regular_font(10.0))
-                .color(theme::dim()),
-            );
-        }
-    });
-    ui.add_space(6.0);
-    let log_text = if running {
-        app.server
-            .as_ref()
-            .map(|server| server.output(400).join("\n"))
-            .unwrap_or_default()
-    } else {
-        crate::server::tail_log(&folder, 400)
-    };
-    if log_text.trim().is_empty() {
-        ui.label(
-            RichText::new(tr("Server console is empty. Start the server to see logs here."))
-                .font(theme::regular_font(11.0))
-                .color(theme::muted()),
-        );
-    } else {
-        let job = log_layout(&log_text);
-        egui::Frame::none()
-            .fill(Color32::from_rgb(12, 12, 15))
-            .stroke(Stroke::new(1.0, theme::border_soft()))
-            .rounding(Rounding::same(10.0))
-            .inner_margin(Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.set_max_height(320.0);
-                ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .max_height(296.0)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(job)
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    });
-            });
-    }
-
-    ui.add_space(16.0);
-    ui.label(
-        RichText::new(tr("Server content"))
-            .font(theme::semi_font(16.0))
-            .color(theme::text()),
-    );
-    ui.add_space(6.0);
-    if !folder.exists() {
-        ui.label(
-            RichText::new(tr("Server folder does not exist yet. Choose it in Settings."))
-                .font(theme::regular_font(11.0))
-                .color(theme::muted()),
-        );
-        return;
-    }
-    let files = crate::server::content(&folder);
-    if files.is_empty() {
-        ui.label(
-            RichText::new(tr("No mods or other content in the server folder yet."))
-                .font(theme::regular_font(11.0))
-                .color(theme::muted()),
-        );
-        return;
-    }
-    for (dir, label) in crate::server::CONTENT_DIRS {
-        let group: Vec<&crate::server::ServerContentFile> =
-            files.iter().filter(|file| file.folder == dir).collect();
-        if group.is_empty() {
-            continue;
-        }
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(format!("{} ({})", tr(label), group.len()))
-                .font(theme::semi_font(11.0))
-                .color(theme::muted()),
-        );
-        ui.add_space(4.0);
-        for file in group {
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-            let hovered = ui
-                .input(|i| i.pointer.hover_pos())
-                .map(|pointer| rect.contains(pointer))
-                .unwrap_or(false);
-            if hovered {
-                ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), theme::card_hover());
-            }
-            paint_icon(
-                ui.painter(),
-                Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(20.0, 20.0)),
-                Icon::File,
-                if file.enabled { theme::accent() } else { theme::dim() },
-                1.4,
-            );
-            ui.painter().text(
-                pos2(rect.left() + 36.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                &file.name,
-                theme::regular_font(12.0),
-                if file.enabled { theme::text() } else { theme::muted() },
-            );
-            ui.painter().text(
-                pos2(rect.right() - 66.0, rect.center().y),
-                Align2::RIGHT_CENTER,
-                format_bytes(file.size),
-                theme::regular_font(9.5),
-                theme::dim(),
-            );
-            let switch_rect = Rect::from_center_size(
-                pos2(rect.right() - 24.0, rect.center().y),
-                vec2(38.0, 22.0),
-            );
-            if switch_at(ui, switch_rect, file.enabled, ("server_switch", &file.name)).clicked()
-            {
-                if let Err(error) =
-                    crate::server::toggle_content(&folder, file, !file.enabled)
-                {
-                    app.notify_error(error);
-                }
-            }
-        }
-    }
+fn server_tab(_app: &mut App, _ui: &mut Ui, _inst: &Instance) {
+    // Local server UI is intentionally empty.
 }
 
 fn server_settings_panel(
@@ -3136,9 +5044,7 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
                 .auto_shrink([false, false])
                 .max_height(396.0)
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend),
-                    );
+                    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                 });
         });
 }
@@ -3251,19 +5157,32 @@ fn modal_overlay(
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            egui::Frame::none()
-                .fill(theme::panel())
-                .stroke(Stroke::new(1.0, theme::border()))
-                .rounding(Rounding::same(14.0))
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.set_height(h);
-                    add(ui, app);
-                });
+            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            ui.painter()
+                .rect_filled(rect, Rounding::same(14.0), theme::panel());
+            ui.painter().rect_stroke(
+                rect,
+                Rounding::same(14.0),
+                Stroke::new(1.0, theme::border()),
+            );
+            let inner = rect.shrink(1.0);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(inner)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            child.set_clip_rect(rect);
+            add(&mut child, app);
         });
 }
 
-fn modal_header(ui: &mut Ui, title: &str, icon: Option<Icon>) -> bool {
+#[derive(Clone, Copy)]
+enum HeaderIcon {
+    Vector(Icon),
+    Astral(AstralIcon),
+}
+
+fn modal_header(app: &mut App, ui: &mut Ui, title: &str, icon: Option<HeaderIcon>) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
     let painter = ui.painter().clone();
     painter.hline(
@@ -3274,13 +5193,15 @@ fn modal_header(ui: &mut Ui, title: &str, icon: Option<Icon>) -> bool {
     let cy = rect.center().y;
     let mut x = rect.left() + 24.0;
     if let Some(icon) = icon {
-        paint_icon(
-            &painter,
-            Rect::from_center_size(pos2(x + 9.0, cy), vec2(18.0, 18.0)),
-            icon,
-            theme::text(),
-            1.6,
-        );
+        let icon_rect = Rect::from_center_size(pos2(x + 9.0, cy), vec2(18.0, 18.0));
+        match icon {
+            HeaderIcon::Vector(icon) => {
+                paint_icon(&painter, icon_rect, icon, theme::text(), 1.6);
+            }
+            HeaderIcon::Astral(icon) => {
+                paint_astral_icon(app, ui, icon_rect, icon, theme::text());
+            }
+        }
         x += 30.0;
     }
     painter.text(
@@ -3346,9 +5267,7 @@ fn rounded_border(
 
 fn secondary_button(ui: &mut Ui, label: &str) -> Response {
     let width = ui
-        .fonts(|f| {
-            f.layout_no_wrap(label.to_owned(), theme::semi_font(12.5), theme::text())
-        })
+        .fonts(|f| f.layout_no_wrap(label.to_owned(), theme::semi_font(12.5), theme::text()))
         .size()
         .x
         + 28.0;
@@ -3367,13 +5286,7 @@ fn secondary_button_at(ui: &mut Ui, rect: Rect, label: &str) -> Response {
     } else {
         theme::card()
     };
-    rounded_border(
-        ui.painter(),
-        rect,
-        8.0,
-        fill,
-        theme::border(),
-    );
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -3389,9 +5302,7 @@ fn secondary_button_at(ui: &mut Ui, rect: Rect, label: &str) -> Response {
 
 fn secondary_icon_button(ui: &mut Ui, label: &str, icon: Icon) -> Response {
     let width = ui
-        .fonts(|f| {
-            f.layout_no_wrap(label.to_owned(), theme::semi_font(12.0), theme::text())
-        })
+        .fonts(|f| f.layout_no_wrap(label.to_owned(), theme::semi_font(12.0), theme::text()))
         .size()
         .x
         + 54.0;
@@ -3401,19 +5312,10 @@ fn secondary_icon_button(ui: &mut Ui, label: &str, icon: Icon) -> Response {
     } else {
         theme::card()
     };
-    rounded_border(
-        ui.painter(),
-        rect,
-        8.0,
-        fill,
-        theme::border(),
-    );
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
     paint_icon(
         ui.painter(),
-        Rect::from_center_size(
-            pos2(rect.left() + 18.0, rect.center().y),
-            vec2(15.0, 15.0),
-        ),
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(15.0, 15.0)),
         icon,
         theme::text(),
         1.5,
@@ -3462,10 +5364,7 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
         x += 8.0;
         paint_icon(
             ui.painter(),
-            Rect::from_center_size(
-                pos2(rect.left() + 15.0, rect.center().y),
-                vec2(12.0, 12.0),
-            ),
+            Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(12.0, 12.0)),
             Icon::Check,
             theme::on_accent(),
             1.8,
@@ -3488,7 +5387,7 @@ fn create_modal_overlay(app: &mut App, ctx: &egui::Context) {
         CreateStep::Custom => (560.0, 640.0),
     };
     modal_overlay(app, ctx, width, height, |ui, app| {
-        if modal_header(ui, tr("Create instance"), None) {
+        if modal_header(app, ui, tr("Create instance"), None) {
             app.close_modal();
             return;
         }
@@ -3545,9 +5444,9 @@ fn create_choose(ui: &mut Ui, app: &mut App) {
 
         ui.add_space(16.0);
         ui.label(
-            RichText::new(
-                tr("An instance is a Minecraft setup with a specific loader, version, and mods."),
-            )
+            RichText::new(tr(
+                "An instance is a Minecraft setup with a specific loader, version, and mods.",
+            ))
             .font(theme::regular_font(11.5))
             .color(theme::muted()),
         );
@@ -3579,13 +5478,7 @@ fn create_type_card(ui: &mut Ui, icon: Icon, title: &str, description: &str) -> 
         Rounding::same(10.0),
         Color32::from_rgb(35, 35, 42),
     );
-    paint_icon(
-        painter,
-        icon_rect.shrink(12.0),
-        icon,
-        theme::text(),
-        1.5,
-    );
+    paint_icon(painter, icon_rect.shrink(12.0), icon, theme::text(), 1.5);
     painter.text(
         pos2(icon_rect.right() + 16.0, rect.top() + 30.0),
         Align2::LEFT_CENTER,
@@ -3661,21 +5554,23 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                             .selected_text(app.create.mc.clone())
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
-                                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                                    for version in versions {
-                                        let label = version.clone();
-                                        if ui
-                                            .selectable_value(
-                                                &mut app.create.mc,
-                                                version,
-                                                label,
-                                            )
-                                            .clicked()
-                                        {
-                                            app.on_mc_changed();
+                                egui::ScrollArea::vertical()
+                                    .max_height(360.0)
+                                    .show(ui, |ui| {
+                                        for version in versions {
+                                            let label = version.clone();
+                                            if ui
+                                                .selectable_value(
+                                                    &mut app.create.mc,
+                                                    version,
+                                                    label,
+                                                )
+                                                .clicked()
+                                            {
+                                                app.on_mc_changed();
+                                            }
                                         }
-                                    }
-                                });
+                                    });
                             });
                         ui.add_space(10.0);
 
@@ -3723,12 +5618,10 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                                 if versions.is_empty() {
                                     ui.add_sized(
                                         [ui.available_width(), 34.0],
-                                        egui::TextEdit::singleline(
-                                            &mut app.create.loader_version,
-                                        )
-                                        .hint_text(tr("Loader version"))
-                                        .vertical_align(Align::Center)
-                                        .margin(Margin::symmetric(10.0, 8.0)),
+                                        egui::TextEdit::singleline(&mut app.create.loader_version)
+                                            .hint_text(tr("Loader version"))
+                                            .vertical_align(Align::Center)
+                                            .margin(Margin::symmetric(10.0, 8.0)),
                                     );
                                 } else {
                                     let selected = if app.create.loader_version.is_empty() {
@@ -3740,9 +5633,9 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                                         .selected_text(selected)
                                         .width(ui.available_width())
                                         .show_ui(ui, |ui| {
-                                            egui::ScrollArea::vertical()
-                                                .max_height(260.0)
-                                                .show(ui, |ui| {
+                                            egui::ScrollArea::vertical().max_height(260.0).show(
+                                                ui,
+                                                |ui| {
                                                     for version in versions {
                                                         if ui
                                                             .selectable_value(
@@ -3755,7 +5648,8 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                                                             app.create.error = None;
                                                         }
                                                     }
-                                                });
+                                                },
+                                            );
                                         });
                                 }
                             }
@@ -3868,8 +5762,7 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for index in 0..8u64 {
-            let (rect, resp) =
-                ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
             paint_thumb(ui.painter(), rect, index);
             if app.create.icon_seed == Some(index) && app.create.icon_path.is_none() {
                 ui.painter().rect_stroke(
@@ -3896,7 +5789,12 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
 
 fn account_modal_overlay(app: &mut App, ctx: &egui::Context) {
     modal_overlay(app, ctx, 430.0, 300.0, |ui, app| {
-        if modal_header(ui, tr("Add account"), Some(Icon::Cup)) {
+        if modal_header(
+            app,
+            ui,
+            tr("Add account"),
+            Some(HeaderIcon::Vector(Icon::Cup)),
+        ) {
             app.account_modal = false;
             return;
         }
@@ -3949,19 +5847,1057 @@ fn account_modal_overlay(app: &mut App, ctx: &egui::Context) {
     });
 }
 
+fn content_version_modal(app: &mut App, ctx: &egui::Context) {
+    let screen = ctx.screen_rect();
+    let modal_width = ((screen.width() * 0.95 - 160.0).min(928.0)).max(820.0);
+    modal_overlay(app, ctx, modal_width, 660.0, |ui, app| {
+        let Some(picker) = app.content_version_picker.clone() else {
+            return;
+        };
+        let full = ui.max_rect();
+        let header_height = 90.0;
+        let footer_height = 72.0;
+        let header_rect = Rect::from_min_size(full.min, vec2(full.width(), header_height));
+        let footer_rect =
+            Rect::from_min_max(pos2(full.left(), full.bottom() - footer_height), full.max);
+        let body_rect = Rect::from_min_max(
+            pos2(full.left(), header_rect.bottom()),
+            pos2(full.right(), footer_rect.top()),
+        );
+        let left_width = 300.0;
+        let left_rect = Rect::from_min_size(body_rect.min, vec2(left_width, body_rect.height()));
+        let right_rect = Rect::from_min_max(
+            pos2(left_rect.right() + 1.0, body_rect.top()),
+            body_rect.max,
+        );
+
+        ui.painter()
+            .rect_filled(right_rect, Rounding::ZERO, Color32::BLACK);
+        ui.painter()
+            .rect_filled(left_rect, Rounding::ZERO, ASTRAL_BG);
+        ui.painter().hline(
+            header_rect.x_range(),
+            header_rect.bottom() - 0.5,
+            Stroke::new(1.0, ASTRAL_SURFACE_5),
+        );
+        ui.painter().vline(
+            left_rect.right() - 0.5,
+            body_rect.y_range(),
+            Stroke::new(1.0, ASTRAL_SURFACE_4),
+        );
+        ui.painter().hline(
+            footer_rect.x_range(),
+            footer_rect.top() + 0.5,
+            Stroke::new(1.0, ASTRAL_SURFACE_4),
+        );
+
+        let icon_rect = Rect::from_min_size(
+            pos2(header_rect.left() + 24.0, header_rect.center().y - 24.0),
+            vec2(48.0, 48.0),
+        );
+        let texture = picker
+            .icon_url
+            .as_deref()
+            .and_then(|url| app.icon_texture_for(ui.ctx(), url));
+        if let Some(texture) = texture {
+            egui::Image::new(egui::load::SizedTexture::new(texture, icon_rect.size()))
+                .rounding(Rounding::same(8.0))
+                .paint_at(ui, icon_rect);
+        } else {
+            ui.painter()
+                .rect_filled(icon_rect, Rounding::same(8.0), content_color(&picker.title));
+            ui.painter().text(
+                icon_rect.center(),
+                Align2::CENTER_CENTER,
+                picker
+                    .title
+                    .chars()
+                    .next()
+                    .unwrap_or('?')
+                    .to_uppercase()
+                    .to_string(),
+                theme::bold_font(20.0),
+                ASTRAL_WHITE,
+            );
+        }
+        ui.painter().rect_stroke(
+            icon_rect,
+            Rounding::same(8.0),
+            Stroke::new(1.0, ASTRAL_SURFACE_5),
+        );
+        ui.painter().text(
+            pos2(icon_rect.right() + 12.0, header_rect.center().y),
+            Align2::LEFT_CENTER,
+            tr("Switch version"),
+            theme::bold_font(18.0),
+            ASTRAL_WHITE,
+        );
+
+        let close_rect = Rect::from_center_size(
+            pos2(header_rect.right() - 40.0, header_rect.center().y),
+            vec2(32.0, 32.0),
+        );
+        let close = ui.interact(close_rect, Id::new("content_version_close"), Sense::click());
+        ui.painter().circle_filled(
+            close_rect.center(),
+            16.0,
+            if close.hovered() {
+                ASTRAL_SURFACE_5
+            } else {
+                ASTRAL_SURFACE_4
+            },
+        );
+        paint_icon(
+            ui.painter(),
+            close_rect.shrink(9.0),
+            Icon::Close,
+            ASTRAL_PRIMARY,
+            1.5,
+        );
+        if close.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if close.clicked() {
+            app.content_version_picker = None;
+            return;
+        }
+
+        let mut search = picker.version_search.clone();
+        let mut show_incompatible = picker.show_incompatible;
+        let mut selected_id = picker.selected_version_id.clone();
+
+        // Left column. This mirrors the Astral/Modrinth content updater:
+        // surface-3 background, 40px search field, 40px rows, 28px channel
+        // indicator, and the fade + "Show incompatible" control at the bottom.
+        {
+            let mut lui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("version_left")
+                    .max_rect(left_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            lui.set_clip_rect(left_rect);
+
+            let search_rect = Rect::from_min_size(
+                pos2(left_rect.left() + 16.0, left_rect.top() + 16.0),
+                vec2(left_rect.width() - 32.0, 40.0),
+            );
+            lui.painter()
+                .rect_filled(search_rect, Rounding::same(20.0), ASTRAL_SURFACE_4);
+            let placeholder_color = blend_color(ASTRAL_SECONDARY, 0.6, ASTRAL_SURFACE_4);
+            paint_icon(
+                lui.painter(),
+                Rect::from_center_size(
+                    pos2(search_rect.left() + 16.0, search_rect.center().y),
+                    vec2(20.0, 20.0),
+                ),
+                Icon::Search,
+                placeholder_color,
+                1.4,
+            );
+            if search.is_empty() {
+                lui.painter().text(
+                    pos2(search_rect.left() + 40.0, search_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    tr("Search version…"),
+                    theme::regular_font(16.0),
+                    placeholder_color,
+                );
+            }
+            let text_rect = Rect::from_min_max(
+                pos2(search_rect.left() + 40.0, search_rect.top() + 8.0),
+                pos2(search_rect.right() - 14.0, search_rect.bottom() - 8.0),
+            );
+            lui.put(
+                text_rect,
+                egui::TextEdit::singleline(&mut search)
+                    .id_source("content_version_search")
+                    .frame(false)
+                    .margin(Margin::ZERO)
+                    .vertical_align(Align::Center)
+                    .text_color(ASTRAL_PRIMARY)
+                    .font(theme::regular_font(16.0))
+                    .desired_width(text_rect.width()),
+            );
+
+            let list_rect = Rect::from_min_max(
+                pos2(left_rect.left() + 16.0, search_rect.bottom() + 8.0),
+                pos2(left_rect.right() - 16.0, left_rect.bottom()),
+            );
+            let mut list_ui = lui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("version_list")
+                    .max_rect(list_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            list_ui.set_clip_rect(list_rect);
+            ScrollArea::vertical()
+                .id_salt("content_version_list")
+                .max_height(list_rect.height())
+                .auto_shrink([false, false])
+                .show(&mut list_ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let query = search.trim().to_lowercase();
+                    for version in &picker.versions {
+                        if !show_incompatible && !picker.compatible(version) {
+                            continue;
+                        }
+                        if !query.is_empty()
+                            && !version.version_number.to_lowercase().contains(&query)
+                            && !version.name.to_lowercase().contains(&query)
+                        {
+                            continue;
+                        }
+                        let current = version.id == picker.current_version_id;
+                        let selected = version.id == selected_id;
+                        let (rect, response) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                        let hovered = response.hovered();
+                        if selected {
+                            ui.painter().rect_filled(
+                                rect,
+                                Rounding::same(12.0),
+                                blend_color(ASTRAL_GREEN, 0.25, ASTRAL_BG),
+                            );
+                        } else if hovered {
+                            ui.painter()
+                                .rect_filled(rect, Rounding::same(12.0), ASTRAL_SURFACE_4);
+                        }
+                        let badge = version_badge_colors(version);
+                        let circle = Rect::from_center_size(
+                            pos2(rect.left() + 30.0, rect.center().y),
+                            vec2(28.0, 28.0),
+                        );
+                        ui.painter().circle_filled(
+                            circle.center(),
+                            14.0,
+                            Color32::from_rgba_unmultiplied(
+                                badge.1.r(),
+                                badge.1.g(),
+                                badge.1.b(),
+                                51,
+                            ),
+                        );
+                        ui.painter().text(
+                            circle.center(),
+                            Align2::CENTER_CENTER,
+                            badge.0,
+                            theme::bold_font(12.0),
+                            badge.1,
+                        );
+                        let text_left = rect.left() + 52.0;
+                        let text_right = if current {
+                            rect.right() - 96.0
+                        } else {
+                            rect.right() - 12.0
+                        };
+                        ui.painter()
+                            .with_clip_rect(Rect::from_min_max(
+                                pos2(text_left, rect.top()),
+                                pos2(text_right, rect.bottom()),
+                            ))
+                            .text(
+                                pos2(text_left, rect.center().y),
+                                Align2::LEFT_CENTER,
+                                &version.version_number,
+                                theme::semi_font(16.0),
+                                if picker.compatible(version) {
+                                    ASTRAL_WHITE
+                                } else {
+                                    ASTRAL_SECONDARY
+                                },
+                            );
+                        if current {
+                            let pill_text = tr("Current");
+                            let pill_width = ui.fonts(|fonts| {
+                                fonts
+                                    .layout_no_wrap(
+                                        pill_text.to_owned(),
+                                        theme::regular_font(14.0),
+                                        ASTRAL_PRIMARY,
+                                    )
+                                    .size()
+                                    .x
+                            }) + 20.0;
+                            let pill = Rect::from_min_size(
+                                pos2(rect.right() - pill_width - 12.0, rect.center().y - 12.0),
+                                vec2(pill_width, 24.0),
+                            );
+                            ui.painter()
+                                .rect_filled(pill, Rounding::same(12.0), ASTRAL_SURFACE_4);
+                            ui.painter().rect_stroke(
+                                pill,
+                                Rounding::same(12.0),
+                                Stroke::new(1.0, ASTRAL_SURFACE_5),
+                            );
+                            ui.painter().text(
+                                pill.center(),
+                                Align2::CENTER_CENTER,
+                                pill_text,
+                                theme::regular_font(14.0),
+                                ASTRAL_PRIMARY,
+                            );
+                        }
+                        if hovered {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.clicked() {
+                            selected_id = version.id.clone();
+                        }
+                    }
+                    ui.add_space(64.0);
+                });
+
+            // Fade the list into the bottom control, like the web UI's
+            // gradient overlay.
+            let fade_rect = Rect::from_min_max(
+                pos2(left_rect.left(), left_rect.bottom() - 96.0),
+                left_rect.max,
+            );
+            paint_fade_to(lui.painter(), fade_rect, ASTRAL_BG, 0.7);
+
+            let toggle_text = if show_incompatible {
+                tr("Hide incompatible")
+            } else {
+                tr("Show incompatible")
+            };
+            let toggle_width = 24.0
+                + 8.0
+                + lui.fonts(|fonts| {
+                    fonts
+                        .layout_no_wrap(
+                            toggle_text.to_owned(),
+                            theme::regular_font(16.0),
+                            ASTRAL_SECONDARY,
+                        )
+                        .size()
+                        .x
+                });
+            let toggle_rect = Rect::from_min_size(
+                pos2(
+                    left_rect.center().x - toggle_width / 2.0,
+                    left_rect.bottom() - 44.0,
+                ),
+                vec2(toggle_width, 32.0),
+            );
+            let toggle = lui.interact(
+                toggle_rect,
+                Id::new("content_version_incompatible"),
+                Sense::click(),
+            );
+            paint_eye_icon(
+                lui.painter(),
+                Rect::from_center_size(
+                    pos2(toggle_rect.left() + 12.0, toggle_rect.center().y),
+                    vec2(24.0, 24.0),
+                ),
+                if show_incompatible {
+                    theme::accent()
+                } else {
+                    ASTRAL_PRIMARY
+                },
+            );
+            if show_incompatible {
+                lui.painter().line_segment(
+                    [
+                        pos2(toggle_rect.left() + 1.0, toggle_rect.center().y + 10.0),
+                        pos2(toggle_rect.left() + 23.0, toggle_rect.center().y - 10.0),
+                    ],
+                    Stroke::new(1.4, ASTRAL_PRIMARY),
+                );
+            }
+            lui.painter().text(
+                pos2(toggle_rect.left() + 32.0, toggle_rect.center().y),
+                Align2::LEFT_CENTER,
+                toggle_text,
+                theme::regular_font(16.0),
+                ASTRAL_PRIMARY,
+            );
+            if toggle.hovered() {
+                lui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if toggle.clicked() {
+                show_incompatible = !show_incompatible;
+            }
+        }
+
+        // Right column. The 90px header matches the web UI: title/date row,
+        // changelog/meta row, then a single divider above the body.
+        let detail = picker
+            .versions
+            .iter()
+            .find(|version| version.id == selected_id)
+            .or_else(|| {
+                picker
+                    .versions
+                    .iter()
+                    .find(|version| picker.compatible(version))
+            })
+            .or_else(|| picker.versions.first());
+        {
+            let mut rui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("version_right")
+                    .max_rect(right_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            rui.set_clip_rect(right_rect);
+
+            if picker.loading {
+                rui.add_space(28.0);
+                rui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.add(egui::Spinner::new().size(20.0));
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(tr("Loading…"))
+                            .font(theme::regular_font(16.0))
+                            .color(ASTRAL_SECONDARY),
+                    );
+                });
+            } else if let Some(error) = &picker.error {
+                rui.add_space(20.0);
+                rui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new(error)
+                            .font(theme::regular_font(16.0))
+                            .color(ASTRAL_RED),
+                    );
+                });
+            } else if let Some(version) = detail {
+                let title_center = right_rect.top() + 30.0;
+                let title_left = right_rect.left() + 16.0;
+                let title_galley = rui.fonts(|fonts| {
+                    fonts.layout_no_wrap(
+                        version.version_number.clone(),
+                        theme::semi_font(20.0),
+                        ASTRAL_WHITE,
+                    )
+                });
+                let title_width = title_galley.size().x;
+                rui.painter().galley(
+                    pos2(title_left, title_center - title_galley.size().y / 2.0),
+                    title_galley,
+                    ASTRAL_WHITE,
+                );
+                let badge = version_badge_colors(version);
+                let label = match version.version_type.as_str() {
+                    "beta" => tr("Beta"),
+                    "alpha" => tr("Alpha"),
+                    _ => tr("Release"),
+                };
+                version_badge_chip_at(
+                    &rui,
+                    title_left + title_width + 8.0,
+                    title_center,
+                    label,
+                    badge.1,
+                    version_badge_chip_fill(version),
+                );
+                rui.painter().text(
+                    pos2(right_rect.right() - 16.0, title_center),
+                    Align2::RIGHT_CENTER,
+                    format_version_date(&version.date_published),
+                    theme::regular_font(16.0),
+                    ASTRAL_PRIMARY,
+                );
+
+                let label_center = right_rect.top() + 62.0;
+                paint_icon(
+                    rui.painter(),
+                    Rect::from_center_size(
+                        pos2(right_rect.left() + 28.0, label_center),
+                        vec2(24.0, 24.0),
+                    ),
+                    Icon::File,
+                    ASTRAL_PRIMARY,
+                    1.4,
+                );
+                let label_left = right_rect.left() + 48.0;
+                rui.painter().text(
+                    pos2(label_left, label_center),
+                    Align2::LEFT_CENTER,
+                    tr("Changelog"),
+                    theme::regular_font(16.0),
+                    ASTRAL_PRIMARY,
+                );
+                let label_width = rui.fonts(|fonts| {
+                    fonts
+                        .layout_no_wrap(
+                            tr("Changelog").to_owned(),
+                            theme::regular_font(16.0),
+                            ASTRAL_PRIMARY,
+                        )
+                        .size()
+                        .x
+                });
+                let dot_x = label_left + label_width + 10.0;
+                rui.painter()
+                    .circle_filled(pos2(dot_x, label_center), 3.0, ASTRAL_SURFACE_5);
+                if let Some(loader) = version_loader_label(version) {
+                    rui.painter().text(
+                        pos2(dot_x + 10.0, label_center),
+                        Align2::LEFT_CENTER,
+                        loader,
+                        theme::regular_font(16.0),
+                        ASTRAL_PRIMARY,
+                    );
+                }
+
+                let divider_y = right_rect.top() + 90.0;
+                rui.painter().hline(
+                    (right_rect.left())..=(right_rect.right()),
+                    divider_y,
+                    Stroke::new(1.0, ASTRAL_SURFACE_4),
+                );
+
+                let changelog_rect = Rect::from_min_max(
+                    pos2(right_rect.left() + 16.0, right_rect.top() + 107.0),
+                    pos2(right_rect.right() - 12.0, right_rect.bottom()),
+                );
+                let mut changelog_ui = rui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("version_changelog")
+                        .max_rect(changelog_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                changelog_ui.set_clip_rect(changelog_rect);
+                ScrollArea::vertical()
+                    .id_salt("content_version_changelog")
+                    .max_height(changelog_rect.height())
+                    .auto_shrink([false, false])
+                    .show(&mut changelog_ui, |ui| {
+                        ui.set_width((changelog_rect.width() - 10.0).max(180.0));
+                        let text = version
+                            .changelog
+                            .as_deref()
+                            .unwrap_or("")
+                            .chars()
+                            .take(30_000)
+                            .collect::<String>();
+                        if text.trim().is_empty() {
+                            ui.label(
+                                RichText::new(tr("No changelog provided."))
+                                    .font(theme::regular_font(16.0))
+                                    .color(ASTRAL_SECONDARY),
+                            );
+                        } else {
+                            let text = text
+                                .lines()
+                                .map(|line| {
+                                    if let Some(rest) = line.strip_prefix("- ") {
+                                        format!("• {rest}")
+                                    } else {
+                                        line.to_owned()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            let mut job = egui::text::LayoutJob::default();
+                            job.wrap.max_width = ui.available_width();
+                            job.append(
+                                &text,
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: theme::regular_font(16.0),
+                                    color: ASTRAL_PRIMARY,
+                                    line_height: Some(28.0),
+                                    ..Default::default()
+                                },
+                            );
+                            ui.add(egui::Label::new(job).wrap());
+                        }
+                        ui.add_space(56.0);
+                    });
+
+                let fade_rect = Rect::from_min_max(
+                    pos2(right_rect.left(), right_rect.bottom() - 56.0),
+                    pos2(right_rect.right() - 12.0, right_rect.bottom()),
+                );
+                paint_fade_to(rui.painter(), fade_rect, Color32::BLACK, 1.0);
+            } else {
+                rui.add_space(24.0);
+                rui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new(tr("No compatible versions found."))
+                            .font(theme::regular_font(16.0))
+                            .color(ASTRAL_SECONDARY),
+                    );
+                });
+            }
+        }
+
+        // Footer across the whole modal.
+        let footer_version = picker
+            .versions
+            .iter()
+            .find(|version| version.id == selected_id)
+            .or_else(|| {
+                picker
+                    .versions
+                    .iter()
+                    .find(|version| picker.compatible(version))
+            })
+            .or_else(|| picker.versions.first())
+            .cloned();
+        {
+            let warn_width = (full.width() * 0.55).clamp(360.0, 495.0);
+            let warn_rect = Rect::from_min_size(
+                pos2(footer_rect.left() + 16.0, footer_rect.top() + 12.0),
+                vec2(warn_width, 48.0),
+            );
+            let mut wui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("version_footer_warning")
+                    .max_rect(warn_rect)
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            wui.set_clip_rect(footer_rect);
+            let (warn_icon, _) = wui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            paint_warn_icon(wui.painter(), warn_icon);
+            wui.add_space(8.0);
+            wui.add_sized(
+                [(warn_width - 32.0).max(200.0), 44.0],
+                egui::Label::new(
+                    RichText::new(tr(
+                        "Updating can break your instance. Review version changelogs and back up first.",
+                    ))
+                    .font(theme::regular_font(16.0))
+                    .color(ASTRAL_ORANGE),
+                )
+                .wrap(),
+            );
+
+            let buttons_rect = Rect::from_min_max(
+                pos2(footer_rect.right() - 340.0, footer_rect.top()),
+                footer_rect.max,
+            );
+            let mut fui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("version_footer_buttons")
+                    .max_rect(buttons_rect)
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            fui.set_clip_rect(footer_rect);
+            fui.add_space(16.0);
+            if let Some(version) = footer_version.as_ref() {
+                let label = format!("{} {}", tr("Switch to"), version.version_number);
+                if footer_action_button(&mut fui, &label, Some(Icon::Download), true).clicked() {
+                    if let Some(version) = footer_version.clone() {
+                        app.install_content_version(version);
+                    }
+                }
+            }
+            fui.add_space(8.0);
+            if footer_action_button(&mut fui, tr("Cancel"), Some(Icon::Close), false).clicked() {
+                app.content_version_picker = None;
+            }
+        }
+
+        if let Some(current) = app.content_version_picker.as_mut() {
+            current.version_search = search;
+            current.show_incompatible = show_incompatible;
+            current.selected_version_id = selected_id;
+        }
+    });
+}
+
+fn content_delete_item(app: &mut App, ui: &mut Ui, entry: &modrinth::ContentEntry, icon_size: f32) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(icon_size, icon_size), Sense::hover());
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, Rounding::same(8.0), content_color(&entry.title));
+        if let Some(texture) = content_icon_texture(app, ui.ctx(), entry) {
+            egui::Image::new(egui::load::SizedTexture::new(texture, rect.size()))
+                .rounding(Rounding::same(8.0))
+                .paint_at(ui, rect);
+        } else {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                entry
+                    .title
+                    .chars()
+                    .next()
+                    .unwrap_or('?')
+                    .to_uppercase()
+                    .to_string(),
+                theme::bold_font(icon_size * 0.42),
+                theme::text(),
+            );
+        }
+        painter.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0, ASTRAL_CONTROL));
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(&entry.title)
+                    .font(theme::semi_font(14.0))
+                    .color(theme::text()),
+            );
+            if !entry.author.trim().is_empty() {
+                ui.label(
+                    RichText::new(format!("{} {}", tr("by"), entry.author))
+                        .font(theme::regular_font(11.0))
+                        .color(theme::muted()),
+                );
+            }
+        });
+    });
+}
+
+fn content_delete_overlay(app: &mut App, ctx: &egui::Context) {
+    let Some(request) = app.content_delete.clone() else {
+        return;
+    };
+    let single = request.entries.len() == 1;
+    let mut confirm = false;
+    let mut cancel = false;
+    let height = if single { 300.0 } else { 380.0 };
+    modal_overlay(app, ctx, 480.0, height, |ui, app| {
+        if modal_header(
+            app,
+            ui,
+            tr("Delete content"),
+            Some(HeaderIcon::Vector(Icon::Trash)),
+        ) {
+            cancel = true;
+            return;
+        }
+        ui.add_space(14.0);
+        modal_hpadding(ui, |ui| {
+            if single {
+                ui.label(
+                    RichText::new(tr("Are you sure?"))
+                        .font(theme::semi_font(15.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(10.0);
+                content_delete_item(app, ui, &request.entries[0], 48.0);
+            } else {
+                ui.label(
+                    RichText::new(tr("Are you sure?"))
+                        .font(theme::semi_font(15.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("{}: {}", tr("Selected"), request.entries.len()))
+                        .font(theme::regular_font(12.0))
+                        .color(theme::muted()),
+                );
+                ui.add_space(10.0);
+                for entry in request.entries.iter().take(3) {
+                    content_delete_item(app, ui, entry, 32.0);
+                    ui.add_space(6.0);
+                }
+                if request.entries.len() > 3 {
+                    ui.label(
+                        RichText::new(format!("{} {}", tr("and more"), request.entries.len() - 3))
+                            .font(theme::regular_font(11.0))
+                            .color(theme::muted()),
+                    );
+                }
+            }
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(tr("This action cannot be undone."))
+                    .font(theme::regular_font(11.5))
+                    .color(theme::dim()),
+            );
+            ui.add_space(18.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(112.0, 34.0), Sense::hover());
+                if accent_button_at(
+                    ui,
+                    rect,
+                    tr("Delete"),
+                    true,
+                    theme::red(),
+                    Color32::WHITE,
+                    Some(("confirm_content_delete", "")),
+                )
+                .clicked()
+                {
+                    confirm = true;
+                }
+                ui.add_space(8.0);
+                if secondary_button(ui, tr("Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    });
+    if confirm {
+        app.confirm_content_delete();
+    } else if cancel {
+        app.cancel_content_delete();
+    }
+}
+
+fn paint_fade_to(painter: &egui::Painter, rect: Rect, color: Color32, solid_from: f32) {
+    let height = rect.height().max(1.0);
+    let steps = height.round().max(1.0) as usize;
+    let solid_from = solid_from.clamp(0.05, 1.0);
+    for index in 0..steps {
+        let t = index as f32 / steps as f32;
+        let alpha = (t / solid_from).min(1.0);
+        let step = Rect::from_min_size(
+            pos2(rect.left(), rect.top() + index as f32),
+            vec2(rect.width(), 1.0),
+        );
+        painter.rect_filled(
+            step,
+            Rounding::ZERO,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0) as u8),
+        );
+    }
+}
+
+fn version_badge_colors(version: &modrinth::Version) -> (String, Color32) {
+    match version.version_type.as_str() {
+        "beta" => ("B".to_owned(), ASTRAL_ORANGE),
+        "alpha" => ("A".to_owned(), ASTRAL_RED),
+        _ => ("R".to_owned(), ASTRAL_GREEN),
+    }
+}
+
+fn version_badge_chip_fill(version: &modrinth::Version) -> Color32 {
+    match version.version_type.as_str() {
+        "beta" => blend_color(ASTRAL_ORANGE, 0.25, Color32::BLACK),
+        "alpha" => blend_color(ASTRAL_RED, 0.25, Color32::BLACK),
+        _ => blend_color(ASTRAL_GREEN, 0.25, Color32::BLACK),
+    }
+}
+
+fn version_badge_chip_at(
+    ui: &Ui,
+    left: f32,
+    center_y: f32,
+    label: &str,
+    color: Color32,
+    fill: Color32,
+) {
+    let galley =
+        ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), theme::regular_font(14.0), color));
+    let rect = Rect::from_min_size(
+        pos2(left, center_y - 12.0),
+        vec2(galley.size().x + 20.0, 24.0),
+    );
+    ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0, color));
+    ui.painter().galley(
+        pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+}
+
+fn version_loader_label(version: &modrinth::Version) -> Option<String> {
+    if version.loaders.is_empty() {
+        return None;
+    }
+    let loaders = version
+        .loaders
+        .iter()
+        .map(|loader| {
+            let lower = loader.to_ascii_lowercase();
+            match lower.as_str() {
+                "iris" => "Iris".to_owned(),
+                "optifine" => "OptiFine".to_owned(),
+                "neoforge" => "NeoForge".to_owned(),
+                "forge" => "Forge".to_owned(),
+                "fabric" => "Fabric".to_owned(),
+                "quilt" => "Quilt".to_owned(),
+                _ => {
+                    let mut chars = lower.chars();
+                    match chars.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        None => lower,
+                    }
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    match version.game_versions.first() {
+        Some(mc) if !mc.is_empty() => Some(format!("{loaders} {mc}")),
+        _ => Some(loaders),
+    }
+}
+
+fn format_version_date(iso: &str) -> String {
+    if iso.len() < 10 {
+        return iso.to_owned();
+    }
+    let year = &iso[0..4];
+    let month = iso[5..7].parse::<usize>().unwrap_or(0);
+    let day = iso[8..10].trim_start_matches('0');
+    const MONTHS_EN: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    const MONTHS_RU: [&str; 12] = [
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    ];
+    if !(1..=12).contains(&month) {
+        return iso.to_owned();
+    }
+    match crate::i18n::lang() {
+        crate::i18n::Lang::Ru => format!("{day} {} {year}", MONTHS_RU[month - 1]),
+        crate::i18n::Lang::En => format!("{} {day}, {year}", MONTHS_EN[month - 1]),
+    }
+}
+
+fn paint_eye_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let center = rect.center();
+    let half_width = rect.width() * 0.46;
+    let half_height = rect.height() * 0.3;
+    let steps = 20;
+    let mut points = Vec::with_capacity(steps * 2);
+    for index in 0..=steps {
+        let t = -1.0 + 2.0 * index as f32 / steps as f32;
+        let lift = (1.0 - t * t).max(0.0).sqrt();
+        points.push(pos2(
+            center.x + t * half_width,
+            center.y - half_height * lift,
+        ));
+    }
+    for index in (0..=steps).rev() {
+        let t = -1.0 + 2.0 * index as f32 / steps as f32;
+        let lift = (1.0 - t * t).max(0.0).sqrt();
+        points.push(pos2(
+            center.x + t * half_width,
+            center.y + half_height * lift,
+        ));
+    }
+    painter.add(Shape::closed_line(points, Stroke::new(1.4, color)));
+    painter.circle_stroke(
+        center,
+        (rect.height() * 0.16).max(2.0),
+        Stroke::new(1.4, color),
+    );
+}
+
+fn paint_warn_icon(painter: &egui::Painter, rect: Rect) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.5;
+    painter.add(Shape::convex_polygon(
+        vec![
+            c + vec2(0.0, -r * 0.85),
+            c + vec2(r * 0.85, r * 0.7),
+            c + vec2(-r * 0.85, r * 0.7),
+        ],
+        Color32::TRANSPARENT,
+        Stroke::new(1.4, ASTRAL_ORANGE),
+    ));
+    painter.line_segment(
+        [c + vec2(0.0, -r * 0.25), c + vec2(0.0, r * 0.25)],
+        Stroke::new(1.4, ASTRAL_ORANGE),
+    );
+    painter.circle_filled(c + vec2(0.0, r * 0.45), 1.1, ASTRAL_ORANGE);
+}
+
+fn footer_action_button(ui: &mut Ui, label: &str, icon: Option<Icon>, primary: bool) -> Response {
+    let font = theme::regular_font(16.0);
+    let text_width = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(label.to_owned(), font.clone(), ASTRAL_PRIMARY)
+            .size()
+            .x
+    });
+    let width = text_width + 32.0 + if icon.is_some() { 28.0 } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(width.max(88.0), 40.0), Sense::click());
+    let fill = if primary {
+        if response.hovered() {
+            theme::accent_hover()
+        } else {
+            ASTRAL_GREEN
+        }
+    } else if response.hovered() {
+        ASTRAL_SURFACE_4
+    } else {
+        ASTRAL_BG
+    };
+    let fg = if primary {
+        theme::on_accent()
+    } else {
+        ASTRAL_PRIMARY
+    };
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    if !primary {
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(8.0),
+            Stroke::new(1.0, ASTRAL_SURFACE_5),
+        );
+    }
+    let mut text_x = rect.left() + 16.0;
+    if let Some(icon) = icon {
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(20.0, 20.0)),
+            icon,
+            fg,
+            1.5,
+        );
+        text_x += 28.0;
+    }
+    ui.painter().text(
+        pos2(text_x, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
 fn settings_modal_overlay(app: &mut App, ctx: &egui::Context) {
     modal_overlay(app, ctx, 960.0, 624.0, |ui, app| {
-        if modal_header(ui, tr("Settings"), Some(Icon::Settings)) {
+        if modal_header(
+            app,
+            ui,
+            tr("Settings"),
+            Some(HeaderIcon::Astral(AstralIcon::Settings)),
+        ) {
             app.close_modal();
             return;
         }
         let body_h = ui.available_height();
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(228.0, body_h),
-                Layout::top_down(Align::Min),
-                |ui| settings_nav(app, ui),
-            );
+            ui.allocate_ui_with_layout(vec2(228.0, body_h), Layout::top_down(Align::Min), |ui| {
+                settings_nav(app, ui)
+            });
             let x = ui.cursor().left();
             let top = ui.cursor().top();
             let painter = ui.painter().clone();
@@ -3997,10 +6933,20 @@ fn settings_modal_overlay(app: &mut App, ctx: &egui::Context) {
 fn settings_nav(app: &mut App, ui: &mut Ui) {
     ui.add_space(12.0);
     let items = [
-        (SettingsTab::Appearance, tr("Appearance"), Icon::Palette, false),
+        (
+            SettingsTab::Appearance,
+            tr("Appearance"),
+            Icon::Palette,
+            false,
+        ),
         (SettingsTab::Language, tr("Language"), Icon::Globe, true),
         (SettingsTab::Privacy, tr("Privacy"), Icon::Shield, false),
-        (SettingsTab::Java, tr("Java installations"), Icon::Cup, false),
+        (
+            SettingsTab::Java,
+            tr("Java installations"),
+            Icon::Cup,
+            false,
+        ),
         (
             SettingsTab::Defaults,
             tr("Default instance options"),
@@ -4033,10 +6979,7 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
             ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
             paint_icon(
                 ui.painter(),
-                Rect::from_center_size(
-                    pos2(rect.left() + 17.0, rect.center().y),
-                    vec2(16.0, 16.0),
-                ),
+                Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(16.0, 16.0)),
                 icon,
                 if selected {
                     theme::accent()
@@ -4065,11 +7008,8 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
                     pos2(rect.right() - 48.0, rect.center().y - 9.0),
                     vec2(38.0, 18.0),
                 );
-                ui.painter().rect_filled(
-                    badge,
-                    Rounding::same(9.0),
-                    Color32::from_rgb(20, 61, 38),
-                );
+                ui.painter()
+                    .rect_filled(badge, Rounding::same(9.0), Color32::from_rgb(20, 61, 38));
                 ui.painter().text(
                     badge.center(),
                     Align2::CENTER_CENTER,
@@ -4097,12 +7037,9 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "Ferrum Launcher {}",
-                        env!("CARGO_PKG_VERSION")
-                    ))
-                    .font(theme::semi_font(10.5))
-                    .color(theme::text()),
+                    RichText::new(format!("Ferrum Launcher {}", env!("CARGO_PKG_VERSION")))
+                        .font(theme::semi_font(10.5))
+                        .color(theme::text()),
                 );
                 ui.label(
                     RichText::new(&app.os_version)
@@ -4161,13 +7098,31 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        if theme_card(ui, ThemeChoice::Dark, tr("Dark"), card_w, current == ThemeChoice::Dark) {
+        if theme_card(
+            ui,
+            ThemeChoice::Dark,
+            tr("Dark"),
+            card_w,
+            current == ThemeChoice::Dark,
+        ) {
             app.set_theme(ThemeChoice::Dark, &ctx);
         }
-        if theme_card(ui, ThemeChoice::Light, tr("Light"), card_w, current == ThemeChoice::Light) {
+        if theme_card(
+            ui,
+            ThemeChoice::Light,
+            tr("Light"),
+            card_w,
+            current == ThemeChoice::Light,
+        ) {
             app.set_theme(ThemeChoice::Light, &ctx);
         }
-        if theme_card(ui, ThemeChoice::Oled, tr("OLED"), card_w, current == ThemeChoice::Oled) {
+        if theme_card(
+            ui,
+            ThemeChoice::Oled,
+            tr("OLED"),
+            card_w,
+            current == ThemeChoice::Oled,
+        ) {
             app.set_theme(ThemeChoice::Oled, &ctx);
         }
     });
@@ -4197,6 +7152,27 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         tr("Use the glow renderer for smoother scrolling and animations."),
         &mut app.advanced_rendering,
     );
+
+    ui.add_space(22.0);
+    ui.label(
+        RichText::new(tr("Window"))
+            .font(theme::semi_font(15.0))
+            .color(theme::text()),
+    );
+    ui.add_space(8.0);
+    let minimize_before = app.data.minimize_to_tray;
+    settings_toggle_row(
+        ui,
+        tr("Minimize to tray"),
+        tr("Hide the launcher to the system tray instead of the taskbar."),
+        &mut app.data.minimize_to_tray,
+    );
+    if minimize_before != app.data.minimize_to_tray {
+        if !app.data.minimize_to_tray {
+            app.hide_tray();
+        }
+        app.save();
+    }
 }
 
 fn theme_card(
@@ -4237,7 +7213,18 @@ fn theme_card(
     paint_theme_preview(painter, preview, choice);
 
     let radio = pos2(rect.left() + 20.0, rect.bottom() - 30.0);
-    painter.circle_stroke(radio, 7.0, Stroke::new(1.2, if is_selected { theme::accent() } else { theme::muted() }));
+    painter.circle_stroke(
+        radio,
+        7.0,
+        Stroke::new(
+            1.2,
+            if is_selected {
+                theme::accent()
+            } else {
+                theme::muted()
+            },
+        ),
+    );
     if is_selected {
         painter.circle_filled(radio, 4.0, theme::accent());
     }
@@ -4302,13 +7289,15 @@ fn paint_theme_preview(painter: &egui::Painter, rect: Rect, choice: ThemeChoice)
         );
     }
     if choice == ThemeChoice::System {
-        let half = Rect::from_min_max(
-            rect.center_top(),
-            pos2(rect.right(), rect.bottom()),
-        );
+        let half = Rect::from_min_max(rect.center_top(), pos2(rect.right(), rect.bottom()));
         painter.rect_filled(
             half,
-            Rounding { nw: 0.0, ne: 7.0, sw: 0.0, se: 7.0 },
+            Rounding {
+                nw: 0.0,
+                ne: 7.0,
+                sw: 0.0,
+                se: 7.0,
+            },
             Color32::from_rgb(238, 238, 242),
         );
         painter.text(
@@ -4330,10 +7319,8 @@ fn settings_toggle_row(ui: &mut Ui, title: &str, _subtitle: &str, value: &mut bo
         theme::regular_font(12.5),
         theme::text(),
     );
-    let switch = Rect::from_center_size(
-        pos2(rect.right() - 20.0, rect.center().y),
-        vec2(38.0, 22.0),
-    );
+    let switch =
+        Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(38.0, 22.0));
     if switch_at(ui, switch, *value, ("settings_switch", title)).clicked() {
         *value = !*value;
     }
@@ -4347,11 +7334,8 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
                 .color(theme::text()),
         );
         let (badge, _) = ui.allocate_exact_size(vec2(38.0, 18.0), Sense::hover());
-        ui.painter().rect_filled(
-            badge,
-            Rounding::same(9.0),
-            Color32::from_rgb(20, 61, 38),
-        );
+        ui.painter()
+            .rect_filled(badge, Rounding::same(9.0), Color32::from_rgb(20, 61, 38));
         ui.painter().text(
             badge.center(),
             Align2::CENTER_CENTER,
@@ -4373,8 +7357,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         (i18n::Lang::Ru, "Русский"),
     ] {
         let selected = i18n::lang() == lang;
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
         ui.painter().rect_filled(
             rect,
             Rounding::same(9.0),
@@ -4468,9 +7451,11 @@ fn settings_java(app: &mut App, ui: &mut Ui) {
     let list = app.java_list.clone();
     if list.is_empty() {
         ui.label(
-            RichText::new(tr("No Java installations were found. Install a JDK/JRE and rescan."))
-                .font(theme::regular_font(12.0))
-                .color(theme::red()),
+            RichText::new(tr(
+                "No Java installations were found. Install a JDK/JRE and rescan.",
+            ))
+            .font(theme::regular_font(12.0))
+            .color(theme::red()),
         );
     }
     for java in &list {
@@ -4484,8 +7469,7 @@ fn settings_java(app: &mut App, ui: &mut Ui) {
                     .as_ref()
                     .map(|j| j.path == java.path)
                     .unwrap_or(false));
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
         ui.painter().rect_filled(
             rect,
             Rounding::same(9.0),
@@ -4509,10 +7493,7 @@ fn settings_java(app: &mut App, ui: &mut Ui) {
         );
         paint_icon(
             ui.painter(),
-            Rect::from_center_size(
-                pos2(rect.left() + 24.0, rect.center().y),
-                vec2(18.0, 18.0),
-            ),
+            Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(18.0, 18.0)),
             Icon::Cup,
             if is_selected {
                 theme::accent()
@@ -4578,8 +7559,12 @@ fn settings_defaults(app: &mut App, ui: &mut Ui) {
                 .vertical_align(Align::Center)
                 .margin(Margin::symmetric(10.0, 8.0)),
         );
-        if accent_button(ui, tr("Save nickname"), is_valid_username(app.account_buf.trim()))
-            .clicked()
+        if accent_button(
+            ui,
+            tr("Save nickname"),
+            is_valid_username(app.account_buf.trim()),
+        )
+        .clicked()
         {
             app.save_account();
         }
@@ -4618,7 +7603,8 @@ fn settings_resources(app: &mut App, ui: &mut Ui) {
     );
 
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
-    ui.painter().rect_filled(rect, Rounding::same(9.0), theme::card());
+    ui.painter()
+        .rect_filled(rect, Rounding::same(9.0), theme::card());
     ui.painter().rect_stroke(
         rect,
         Rounding::same(9.0),
@@ -4732,7 +7718,12 @@ fn instance_settings_overlay(app: &mut App, ctx: &egui::Context) {
         return;
     }
     modal_overlay(app, ctx, 800.0, 640.0, |ui, app| {
-        if modal_header(ui, tr("Instance settings"), Some(Icon::Settings)) {
+        if modal_header(
+            app,
+            ui,
+            tr("Instance settings"),
+            Some(HeaderIcon::Astral(AstralIcon::Settings)),
+        ) {
             app.instance_draft = None;
             return;
         }
@@ -4740,11 +7731,9 @@ fn instance_settings_overlay(app: &mut App, ctx: &egui::Context) {
         let body_h = (ui.available_height() - footer_h).max(220.0);
         let mut action = InstanceSettingsAction::None;
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(190.0, body_h),
-                Layout::top_down(Align::Min),
-                |ui| instance_settings_nav(app, ui),
-            );
+            ui.allocate_ui_with_layout(vec2(190.0, body_h), Layout::top_down(Align::Min), |ui| {
+                instance_settings_nav(app, ui)
+            });
             let x = ui.cursor().left();
             let top = ui.cursor().top();
             let painter = ui.painter().clone();
@@ -4828,16 +7817,23 @@ fn instance_settings_overlay(app: &mut App, ctx: &egui::Context) {
 }
 
 fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
-    let Some(draft) = app.instance_draft.as_ref() else {
+    let Some(current) = app.instance_draft.as_ref().map(|draft| draft.tab) else {
         return;
     };
-    let current = draft.tab;
     let items = [
-        (InstanceSettingsTab::General, tr("General"), Icon::Settings),
-        (InstanceSettingsTab::JavaMemory, tr("Java & memory"), Icon::Cup),
-        (InstanceSettingsTab::Launch, tr("Launch"), Icon::Sliders),
-        (InstanceSettingsTab::Hooks, tr("Hooks"), Icon::Share),
-        (InstanceSettingsTab::Danger, tr("Danger"), Icon::Close),
+        (InstanceSettingsTab::General, tr("General"), None),
+        (
+            InstanceSettingsTab::JavaMemory,
+            tr("Java & memory"),
+            Some(Icon::Cup),
+        ),
+        (
+            InstanceSettingsTab::Launch,
+            tr("Launch"),
+            Some(Icon::Sliders),
+        ),
+        (InstanceSettingsTab::Hooks, tr("Hooks"), Some(Icon::Share)),
+        (InstanceSettingsTab::Danger, tr("Danger"), Some(Icon::Close)),
     ];
     ui.add_space(12.0);
     for (tab, label, icon) in items {
@@ -4856,22 +7852,23 @@ fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
                 Color32::TRANSPARENT
             };
             ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
-            paint_icon(
-                ui.painter(),
-                Rect::from_center_size(
-                    pos2(rect.left() + 17.0, rect.center().y),
-                    vec2(16.0, 16.0),
-                ),
-                icon,
-                if selected {
-                    theme::accent()
-                } else if tab == InstanceSettingsTab::Danger {
-                    theme::red()
-                } else {
-                    theme::muted()
-                },
-                1.5,
-            );
+            let icon_color = if selected {
+                theme::accent()
+            } else if tab == InstanceSettingsTab::Danger {
+                theme::red()
+            } else {
+                theme::muted()
+            };
+            let icon_rect =
+                Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(16.0, 16.0));
+            match icon {
+                Some(icon) => {
+                    paint_icon(ui.painter(), icon_rect, icon, icon_color, 1.5);
+                }
+                None => {
+                    paint_astral_icon(app, ui, icon_rect, AstralIcon::Settings, icon_color);
+                }
+            }
             ui.painter().text(
                 pos2(rect.left() + 34.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -4915,7 +7912,10 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
     let icon_texture = icon_path
         .as_deref()
         .and_then(|path| app.texture_for(&ctx, path));
-    let icon_seed = app.instance_draft.as_ref().and_then(|draft| draft.icon_seed);
+    let icon_seed = app
+        .instance_draft
+        .as_ref()
+        .and_then(|draft| draft.icon_seed);
     let global_memory = app.data.memory_mb;
     let global_java = app.java.clone();
     let Some(draft) = app.instance_draft.as_mut() else {
@@ -4980,8 +7980,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for index in 0..8u64 {
-                    let (rect, resp) =
-                        ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
                     paint_thumb(ui.painter(), rect, index);
                     if draft.icon_seed == Some(index) && draft.icon_path.is_none() {
                         ui.painter().rect_stroke(
@@ -5187,9 +8186,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new(tr("Duplicate the instance, or delete it together with its folder."))
-                    .font(theme::regular_font(11.5))
-                    .color(theme::muted()),
+                RichText::new(tr(
+                    "Duplicate the instance, or delete it together with its folder.",
+                ))
+                .font(theme::regular_font(11.5))
+                .color(theme::muted()),
             );
             ui.add_space(18.0);
             if secondary_button(ui, tr("Duplicate instance")).clicked() {
@@ -5215,9 +8216,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                 ui.allocate_space(vec2(150.0, 36.0));
             } else {
                 ui.label(
-                    RichText::new(tr("Delete this instance and its saves/mods? This cannot be undone."))
-                        .font(theme::regular_font(12.0))
-                        .color(theme::red()),
+                    RichText::new(tr(
+                        "Delete this instance and its saves/mods? This cannot be undone.",
+                    ))
+                    .font(theme::regular_font(12.0))
+                    .color(theme::red()),
                 );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -5261,9 +8264,11 @@ fn _legacy_create_page(app: &mut App, ui: &mut Ui) {
                             .color(theme::text()),
                     );
                     ui.label(
-                        RichText::new(tr("Pick a version and loader. Minecraft is installed on first launch."))
-                            .font(theme::regular_font(13.0))
-                            .color(theme::muted()),
+                        RichText::new(tr(
+                            "Pick a version and loader. Minecraft is installed on first launch.",
+                        ))
+                        .font(theme::regular_font(13.0))
+                        .color(theme::muted()),
                     );
                     ui.add_space(18.0);
 
@@ -5279,8 +8284,8 @@ fn _legacy_create_page(app: &mut App, ui: &mut Ui) {
                                 [ui.available_width(), 36.0],
                                 egui::TextEdit::singleline(&mut app.create.name)
                                     .hint_text(tr("My Minecraft instance"))
-                                .vertical_align(Align::Center)
-                                .margin(Margin::symmetric(10.0, 8.0)),
+                                    .vertical_align(Align::Center)
+                                    .margin(Margin::symmetric(10.0, 8.0)),
                             );
                             ui.add_space(16.0);
 
@@ -5340,12 +8345,13 @@ fn _legacy_create_page(app: &mut App, ui: &mut Ui) {
                                     );
                                     if resp.clicked() {
                                         app.create.loader = loader;
-                                        app.create.loader_version =
-                                            if loader == Loader::Forge && app.create.mc == "1.20.1" {
-                                                "47.4.29".to_owned()
-                                            } else {
-                                                String::new()
-                                            };
+                                        app.create.loader_version = if loader == Loader::Forge
+                                            && app.create.mc == "1.20.1"
+                                        {
+                                            "47.4.29".to_owned()
+                                        } else {
+                                            String::new()
+                                        };
                                     }
                                 }
                             });
@@ -5563,15 +8569,9 @@ fn settings_page(app: &mut App, ui: &mut Ui) {
                 });
             });
         });
-
 }
 
-fn settings_section(
-    ui: &mut Ui,
-    title: &str,
-    app: &mut App,
-    add: impl FnOnce(&mut Ui, &mut App),
-) {
+fn settings_section(ui: &mut Ui, title: &str, app: &mut App, add: impl FnOnce(&mut Ui, &mut App)) {
     egui::Frame::none()
         .fill(theme::panel())
         .rounding(Rounding::same(12.0))
@@ -5604,7 +8604,12 @@ fn catalog_overlay(app: &mut App, ctx: &egui::Context) {
     let mut new_type: Option<String> = None;
 
     modal_overlay(app, ctx, 860.0, 660.0, |ui, app| {
-        if modal_header(ui, tr("Browse content"), Some(Icon::Search)) {
+        if modal_header(
+            app,
+            ui,
+            tr("Browse content"),
+            Some(HeaderIcon::Vector(Icon::Search)),
+        ) {
             close = true;
             return;
         }
@@ -5648,7 +8653,12 @@ fn catalog_overlay(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 ui.add_space(24.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                paint_spinner(ui.painter(), rect, ui.input(|i| i.time) as f32, theme::accent());
+                paint_spinner(
+                    ui.painter(),
+                    rect,
+                    ui.input(|i| i.time) as f32,
+                    theme::accent(),
+                );
                 ui.label(
                     RichText::new(tr("Searching Modrinth…"))
                         .font(theme::regular_font(12.0))
@@ -5685,11 +8695,9 @@ fn catalog_overlay(app: &mut App, ctx: &egui::Context) {
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
                         ui.label(
-                            RichText::new(
-                                tr("No results. Try a different query or content type."),
-                            )
-                            .font(theme::regular_font(12.0))
-                            .color(theme::muted()),
+                            RichText::new(tr("No results. Try a different query or content type."))
+                                .font(theme::regular_font(12.0))
+                                .color(theme::muted()),
                         );
                     });
                 }
@@ -5769,7 +8777,12 @@ fn catalog_result_card(
     painter.text(
         icon.center(),
         Align2::CENTER_CENTER,
-        hit.title.chars().next().unwrap_or('?').to_uppercase().to_string(),
+        hit.title
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string(),
         theme::bold_font(22.0),
         theme::text(),
     );
@@ -5784,9 +8797,10 @@ fn catalog_result_card(
         pos2(icon.right() + 14.0, rect.top() + 47.0),
         Align2::LEFT_CENTER,
         format!(
-            "{}  •  {} downloads",
+            "{}  •  {} {}",
             hit.author,
-            format_downloads(hit.downloads)
+            format_downloads(hit.downloads),
+            tr("downloads")
         ),
         theme::regular_font(10.5),
         theme::muted(),
@@ -5807,7 +8821,11 @@ fn catalog_result_card(
         pos2(rect.right() - 78.0, rect.center().y),
         vec2(112.0, 34.0),
     );
-    let label = if installed { tr("Installed") } else { tr("Install") };
+    let label = if installed {
+        tr("Installed")
+    } else {
+        tr("Install")
+    };
     let response = accent_button_at(
         ui,
         button,
@@ -5898,11 +8916,7 @@ fn install_toast(app: &mut App, ctx: &egui::Context) {
         .installs
         .iter()
         .find(|install| !install.done && install.error.is_none())
-        .or_else(|| {
-            app.installs
-                .iter()
-                .find(|install| install.error.is_some())
-        })
+        .or_else(|| app.installs.iter().find(|install| install.error.is_some()))
         .or_else(|| app.installs.first())
     else {
         return;
@@ -5938,19 +8952,21 @@ fn install_toast(app: &mut App, ctx: &egui::Context) {
                             } else if install.done {
                                 tr("Installed").to_owned()
                             } else {
-                                format!("{} • {:.0}s", install.phase, install.started.elapsed().as_secs_f32())
+                                format!(
+                                    "{} • {:.0}s",
+                                    install.phase,
+                                    install.started.elapsed().as_secs_f32()
+                                )
                             };
-                            ui.label(
-                                RichText::new(status)
-                                    .font(theme::regular_font(11.0))
-                                    .color(if install.error.is_some() {
-                                        theme::red()
-                                    } else if install.done {
-                                        theme::accent()
-                                    } else {
-                                        theme::muted()
-                                    }),
-                            );
+                            ui.label(RichText::new(status).font(theme::regular_font(11.0)).color(
+                                if install.error.is_some() {
+                                    theme::red()
+                                } else if install.done {
+                                    theme::accent()
+                                } else {
+                                    theme::muted()
+                                },
+                            ));
                         });
                         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                             if install.error.is_some() || install.done {
@@ -5998,7 +9014,15 @@ fn install_toast(app: &mut App, ctx: &egui::Context) {
                         } else {
                             install.progress_fraction()
                         };
-                        progress_bar(ui, frac, if install.done { theme::accent() } else { theme::accent() });
+                        progress_bar(
+                            ui,
+                            frac,
+                            if install.done {
+                                theme::accent()
+                            } else {
+                                theme::accent()
+                            },
+                        );
                         if install.total > 0 {
                             ui.add_space(5.0);
                             ui.horizontal(|ui| {
@@ -6052,7 +9076,11 @@ fn notice_toast(app: &mut App, ctx: &egui::Context) {
                 .fill(theme::panel())
                 .stroke(Stroke::new(
                     1.0,
-                    if notice.error { theme::red() } else { theme::border() },
+                    if notice.error {
+                        theme::red()
+                    } else {
+                        theme::border()
+                    },
                 ))
                 .rounding(Rounding::same(10.0))
                 .inner_margin(Margin::symmetric(14.0, 9.0))
@@ -6076,13 +9104,7 @@ fn notice_toast(app: &mut App, ctx: &egui::Context) {
 
 fn accent_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     let width = ui
-        .fonts(|f| {
-            f.layout_no_wrap(
-                label.to_owned(),
-                theme::semi_font(12.5),
-                theme::on_accent(),
-            )
-        })
+        .fonts(|f| f.layout_no_wrap(label.to_owned(), theme::semi_font(12.5), theme::on_accent()))
         .size()
         .x
         + 34.0;
@@ -6090,7 +9112,11 @@ fn accent_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     let resp = ui.interact(
         rect,
         Id::new(("accent_btn", label, rect.min.x as i32, rect.min.y as i32)),
-        if enabled { Sense::click() } else { Sense::hover() },
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
     let fill = if !enabled {
         theme::card_active()
@@ -6131,7 +9157,15 @@ fn accent_button_at(
     } else {
         Id::new(("accent_at", label, rect.min.x as i32, rect.min.y as i32))
     };
-    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    let resp = ui.interact(
+        rect,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let actual_fill = if !enabled {
         theme::card_active()
     } else if resp.hovered() {
@@ -6145,7 +9179,8 @@ fn accent_button_at(
     } else {
         fill
     };
-    ui.painter().rect_filled(rect, Rounding::same(9.0), actual_fill);
+    ui.painter()
+        .rect_filled(rect, Rounding::same(9.0), actual_fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -6160,24 +9195,55 @@ fn accent_button_at(
 }
 
 fn switch_at(ui: &mut Ui, rect: Rect, on: bool, salt: (&str, &str)) -> Response {
-    let resp = ui.interact(
-        rect,
-        Id::new(("switch", salt.0, salt.1)),
-        Sense::click(),
-    );
+    let resp = ui.interact(rect, Id::new(("switch", salt.0, salt.1)), Sense::click());
     let bg = if on {
         theme::accent()
     } else {
         Color32::from_rgb(58, 58, 66)
     };
-    ui.painter().rect_filled(rect, Rounding::same(rect.height() / 2.0), bg);
+    ui.painter()
+        .rect_filled(rect, Rounding::same(rect.height() / 2.0), bg);
     let cx = if on {
         rect.right() - rect.height() / 2.0
     } else {
         rect.left() + rect.height() / 2.0
     };
+    ui.painter().circle_filled(
+        pos2(cx, rect.center().y),
+        rect.height() / 2.0 - 2.0,
+        Color32::WHITE,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn content_switch_at(ui: &mut Ui, rect: Rect, on: bool, salt: (&str, &str)) -> Response {
+    let resp = ui.interact(
+        rect,
+        Id::new(("content_switch", salt.0, salt.1)),
+        Sense::click(),
+    );
+    let bg = if on { theme::accent() } else { ASTRAL_CONTROL };
     ui.painter()
-        .circle_filled(pos2(cx, rect.center().y), rect.height() / 2.0 - 2.0, Color32::WHITE);
+        .rect_filled(rect, Rounding::same(rect.height() / 2.0), bg);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(rect.height() / 2.0),
+        Stroke::new(1.0, ASTRAL_SURFACE_5),
+    );
+    let knob = rect.height() / 2.0 - 3.0;
+    let cx = if on {
+        rect.right() - rect.height() / 2.0
+    } else {
+        rect.left() + rect.height() / 2.0
+    };
+    ui.painter().circle_filled(
+        pos2(cx, rect.center().y),
+        knob,
+        if on { theme::on_accent() } else { ASTRAL_ICON },
+    );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -6193,8 +9259,7 @@ fn progress_bar(ui: &mut Ui, fraction: f32, color: Color32) {
             rect.min,
             vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()),
         );
-        ui.painter()
-            .rect_filled(filled, Rounding::same(3.0), color);
+        ui.painter().rect_filled(filled, Rounding::same(3.0), color);
     }
 }
 
@@ -6223,13 +9288,17 @@ enum Icon {
     Compass,
     Layers,
     Grid,
-    Settings,
+    Library,
     Plus,
     Search,
     Back,
     Forward,
     Close,
     ChevronDown,
+    ChevronRight,
+    Minimize,
+    Maximize,
+    Restore,
     Folder,
     File,
     Share,
@@ -6245,15 +9314,17 @@ enum Icon {
     Globe,
     Palette,
     Download,
+    Heart,
+    Clock,
+    Monitor,
+    Refresh,
+    Trash,
+    Leaf,
+    Terminal,
+    Server,
 }
 
-fn paint_icon(
-    painter: &egui::Painter,
-    rect: Rect,
-    icon: Icon,
-    color: Color32,
-    thickness: f32,
-) {
+fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, thickness: f32) {
     let c = rect.center();
     let s = rect.width().min(rect.height());
     let r = s * 0.5;
@@ -6268,7 +9339,10 @@ fn paint_icon(
             ];
             painter.add(Shape::line(pts, stroke));
             painter.line_segment(
-                [c + vec2(-r * 0.72, -r * 0.05), c + vec2(-r * 0.72, r * 0.86)],
+                [
+                    c + vec2(-r * 0.72, -r * 0.05),
+                    c + vec2(-r * 0.72, r * 0.86),
+                ],
                 stroke,
             );
             painter.line_segment(
@@ -6287,9 +9361,17 @@ fn paint_icon(
         }
         Icon::Compass => {
             painter.circle_stroke(c, r * 0.9, stroke);
-            let dir = vec2(0.55, -0.75);
-            painter.line_segment([c - dir * r * 0.55, c + dir * r * 0.55], stroke);
-            painter.circle_filled(c, r * 0.12, color);
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(0.0, -r * 0.45),
+                    c + vec2(r * 0.28, 0.0),
+                    c + vec2(0.0, r * 0.45),
+                    c + vec2(-r * 0.28, 0.0),
+                    c + vec2(0.0, -r * 0.45),
+                ],
+                stroke,
+            ));
+            painter.circle_filled(c, r * 0.1, color);
         }
         Icon::Layers => {
             for i in 0..3 {
@@ -6319,13 +9401,49 @@ fn paint_icon(
                 }
             }
         }
-        Icon::Settings => {
-            painter.circle_stroke(c, r * 0.38, stroke);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                let dir = vec2(a.cos(), a.sin());
-                painter.line_segment([c + dir * r * 0.52, c + dir * r * 0.78], stroke);
+        Icon::Library => {
+            let heights = [0.7, 1.0, 0.55, 0.85];
+            let bar_width = s * 0.12;
+            for (index, height) in heights.iter().enumerate() {
+                let x = c.x + (index as f32 - 1.5) * s * 0.22;
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(x, c.y), vec2(bar_width, s * 0.5 * height)),
+                    Rounding::same(bar_width * 0.5),
+                    color,
+                );
             }
+        }
+        Icon::ChevronRight => {
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-r * 0.35, -r * 0.6),
+                    c + vec2(r * 0.35, 0.0),
+                    c + vec2(-r * 0.35, r * 0.6),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Minimize => {
+            painter.line_segment([c + vec2(-r * 0.6, 0.0), c + vec2(r * 0.6, 0.0)], stroke);
+        }
+        Icon::Maximize => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, vec2(s * 0.55, s * 0.55)),
+                Rounding::ZERO,
+                stroke,
+            );
+        }
+        Icon::Restore => {
+            painter.rect_stroke(
+                Rect::from_min_size(c + vec2(-r * 0.55, -r * 0.35), vec2(s * 0.42, s * 0.42)),
+                Rounding::ZERO,
+                stroke,
+            );
+            painter.rect_stroke(
+                Rect::from_min_size(c + vec2(-r * 0.15, -r * 0.55), vec2(s * 0.42, s * 0.42)),
+                Rounding::ZERO,
+                stroke,
+            );
         }
         Icon::Plus => {
             painter.line_segment([c + vec2(-r, 0.0), c + vec2(r, 0.0)], stroke);
@@ -6379,15 +9497,22 @@ fn paint_icon(
             ));
         }
         Icon::Folder => {
-            let rect = Rect::from_center_size(c, vec2(r * 1.7, r * 1.2));
-            painter.rect_stroke(rect, Rounding::same(2.0), stroke);
-            painter.line_segment(
-                [
-                    rect.left_top() + vec2(0.0, r * 0.15),
-                    rect.left_top() + vec2(r * 0.7, r * 0.15),
+            let rect = Rect::from_center_size(c, vec2(r * 1.7, r * 1.35));
+            let tab_h = rect.height() * 0.22;
+            let tab_w = rect.width() * 0.42;
+            painter.add(Shape::line(
+                vec![
+                    pos2(rect.left(), rect.top() + tab_h * 0.9),
+                    pos2(rect.left(), rect.top() + tab_h * 0.3),
+                    pos2(rect.left() + tab_w, rect.top() + tab_h * 0.3),
+                    pos2(rect.left() + tab_w + tab_h * 0.45, rect.top() + tab_h * 0.9),
+                    pos2(rect.right(), rect.top() + tab_h * 0.9),
+                    pos2(rect.right(), rect.bottom()),
+                    pos2(rect.left(), rect.bottom()),
+                    pos2(rect.left(), rect.top() + tab_h * 0.9),
                 ],
                 stroke,
-            );
+            ));
         }
         Icon::File => {
             let rect = Rect::from_center_size(c, vec2(r * 1.2, r * 1.7));
@@ -6452,8 +9577,14 @@ fn paint_icon(
         }
         Icon::Import => {
             let base = c + vec2(0.0, r * 0.75);
-            painter.line_segment([c + vec2(-r * 0.75, r * 0.4), c + vec2(-r * 0.75, r * 0.75)], stroke);
-            painter.line_segment([c + vec2(r * 0.75, r * 0.4), c + vec2(r * 0.75, r * 0.75)], stroke);
+            painter.line_segment(
+                [c + vec2(-r * 0.75, r * 0.4), c + vec2(-r * 0.75, r * 0.75)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(r * 0.75, r * 0.4), c + vec2(r * 0.75, r * 0.75)],
+                stroke,
+            );
             painter.line_segment([c + vec2(-r * 0.75, r * 0.75), base], stroke);
             painter.line_segment([c + vec2(0.0, -r * 0.8), c + vec2(0.0, r * 0.25)], stroke);
             painter.add(Shape::line(
@@ -6476,9 +9607,18 @@ fn paint_icon(
             ));
         }
         Icon::Upload => {
-            painter.line_segment([c + vec2(-r * 0.75, r * 0.4), c + vec2(-r * 0.75, r * 0.75)], stroke);
-            painter.line_segment([c + vec2(r * 0.75, r * 0.4), c + vec2(r * 0.75, r * 0.75)], stroke);
-            painter.line_segment([c + vec2(-r * 0.75, r * 0.75), c + vec2(r * 0.75, r * 0.75)], stroke);
+            painter.line_segment(
+                [c + vec2(-r * 0.75, r * 0.4), c + vec2(-r * 0.75, r * 0.75)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(r * 0.75, r * 0.4), c + vec2(r * 0.75, r * 0.75)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-r * 0.75, r * 0.75), c + vec2(r * 0.75, r * 0.75)],
+                stroke,
+            );
             painter.line_segment([c + vec2(0.0, r * 0.32), c + vec2(0.0, -r * 0.7)], stroke);
             painter.add(Shape::line(
                 vec![
@@ -6501,13 +9641,14 @@ fn paint_icon(
             painter.add(Shape::line(pts, stroke));
         }
         Icon::Cup => {
-            let cup = Rect::from_min_max(
-                c + vec2(-r * 0.55, -r * 0.55),
-                c + vec2(r * 0.35, r * 0.75),
-            );
+            let cup =
+                Rect::from_min_max(c + vec2(-r * 0.55, -r * 0.55), c + vec2(r * 0.35, r * 0.75));
             painter.rect_stroke(cup, Rounding::same(3.0), stroke);
             painter.circle_stroke(c + vec2(r * 0.5, r * 0.05), r * 0.3, stroke);
-            painter.line_segment([c + vec2(-r * 0.7, r * 0.85), c + vec2(r * 0.5, r * 0.85)], stroke);
+            painter.line_segment(
+                [c + vec2(-r * 0.7, r * 0.85), c + vec2(r * 0.5, r * 0.85)],
+                stroke,
+            );
         }
         Icon::Sliders => {
             for (i, offset) in [-0.55f32, 0.0, 0.55].iter().enumerate() {
@@ -6539,8 +9680,13 @@ fn paint_icon(
         Icon::Globe => {
             painter.circle_stroke(c, r * 0.9, stroke);
             painter.line_segment([c + vec2(-r * 0.9, 0.0), c + vec2(r * 0.9, 0.0)], stroke);
-            painter.line_segment([c + vec2(0.0, -r * 0.9), c + vec2(0.0, r * 0.9)], stroke);
-            painter.circle_stroke(c, r * 0.45, stroke);
+            let meridian: Vec<egui::Pos2> = (0..=24)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 24.0;
+                    c + vec2(a.sin() * r * 0.42, -a.cos() * r * 0.88)
+                })
+                .collect();
+            painter.add(Shape::line(meridian, stroke));
         }
         Icon::Palette => {
             painter.circle_stroke(c, r * 0.9, stroke);
@@ -6550,9 +9696,18 @@ fn paint_icon(
             painter.circle_filled(c + vec2(0.0, r * 0.35), r * 0.13, color);
         }
         Icon::Download => {
-            painter.line_segment([c + vec2(-r * 0.75, r * 0.4), c + vec2(-r * 0.75, r * 0.75)], stroke);
-            painter.line_segment([c + vec2(r * 0.75, r * 0.4), c + vec2(r * 0.75, r * 0.75)], stroke);
-            painter.line_segment([c + vec2(-r * 0.75, r * 0.75), c + vec2(r * 0.75, r * 0.75)], stroke);
+            painter.line_segment(
+                [c + vec2(-r * 0.75, r * 0.4), c + vec2(-r * 0.75, r * 0.75)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(r * 0.75, r * 0.4), c + vec2(r * 0.75, r * 0.75)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-r * 0.75, r * 0.75), c + vec2(r * 0.75, r * 0.75)],
+                stroke,
+            );
             painter.line_segment([c + vec2(0.0, -r * 0.8), c + vec2(0.0, r * 0.25)], stroke);
             painter.add(Shape::line(
                 vec![
@@ -6563,7 +9718,172 @@ fn paint_icon(
                 stroke,
             ));
         }
+        Icon::Heart => {
+            let mut points = Vec::with_capacity(41);
+            for step in 0..=40 {
+                let t = step as f32 / 40.0 * std::f32::consts::TAU;
+                let x = 16.0 * t.sin().powi(3);
+                let y = 13.0 * t.cos()
+                    - 5.0 * (2.0 * t).cos()
+                    - 2.0 * (3.0 * t).cos()
+                    - (4.0 * t).cos();
+                points.push(pos2(c.x + x / 16.0 * r * 0.85, c.y - y / 17.0 * r * 0.8));
+            }
+            painter.add(Shape::line(points, stroke));
+        }
+        Icon::Clock => {
+            painter.circle_stroke(c, r * 0.82, stroke);
+            painter.line_segment([c, c + vec2(0.0, -r * 0.5)], stroke);
+            painter.line_segment([c, c + vec2(r * 0.36, r * 0.16)], stroke);
+        }
+        Icon::Monitor => {
+            let screen = Rect::from_center_size(c + vec2(0.0, -r * 0.16), vec2(r * 1.5, r * 1.02));
+            painter.rect_stroke(screen, Rounding::same(2.0), stroke);
+            painter.line_segment(
+                [pos2(c.x, screen.bottom()), c + vec2(0.0, r * 0.56)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-r * 0.36, r * 0.62), c + vec2(r * 0.36, r * 0.62)],
+                stroke,
+            );
+        }
+        Icon::Refresh => {
+            painter.line_segment(
+                [c + vec2(-r * 0.75, -r * 0.32), c + vec2(r * 0.6, -r * 0.32)],
+                stroke,
+            );
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(r * 0.25, -r * 0.62),
+                    c + vec2(r * 0.62, -r * 0.32),
+                    c + vec2(r * 0.25, -r * 0.02),
+                ],
+                stroke,
+            ));
+            painter.line_segment(
+                [c + vec2(r * 0.75, r * 0.32), c + vec2(-r * 0.6, r * 0.32)],
+                stroke,
+            );
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-r * 0.25, r * 0.62),
+                    c + vec2(-r * 0.62, r * 0.32),
+                    c + vec2(-r * 0.25, r * 0.02),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Trash => {
+            painter.line_segment(
+                [
+                    c + vec2(-r * 0.72, -r * 0.55),
+                    c + vec2(r * 0.72, -r * 0.55),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    c + vec2(-r * 0.28, -r * 0.78),
+                    c + vec2(r * 0.28, -r * 0.78),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-r * 0.5, -r * 0.55), c + vec2(-r * 0.38, r * 0.78)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(r * 0.5, -r * 0.55), c + vec2(r * 0.38, r * 0.78)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-r * 0.38, r * 0.78), c + vec2(r * 0.38, r * 0.78)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-r * 0.12, -r * 0.3), c + vec2(-r * 0.08, r * 0.5)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(r * 0.12, -r * 0.3), c + vec2(r * 0.08, r * 0.5)],
+                stroke,
+            );
+        }
+        Icon::Leaf => {
+            let a = c + vec2(-r * 0.62, r * 0.62);
+            let b = c + vec2(r * 0.62, -r * 0.62);
+            let upper = bezier_points(
+                a,
+                c + vec2(-r * 0.5, -r * 0.12),
+                c + vec2(r * 0.12, -r * 0.5),
+                b,
+            );
+            let lower = bezier_points(
+                b,
+                c + vec2(r * 0.5, r * 0.12),
+                c + vec2(-r * 0.12, r * 0.5),
+                a,
+            );
+            let mut outline = upper;
+            outline.extend(lower.into_iter().skip(1));
+            painter.add(Shape::line(outline, stroke));
+            painter.line_segment([a + (b - a) * 0.12, b - (b - a) * 0.12], stroke);
+        }
+        Icon::Terminal => {
+            let rect = Rect::from_center_size(c, vec2(r * 1.7, r * 1.5));
+            painter.rect_stroke(rect, Rounding::same(2.5), stroke);
+            let x = rect.left() + r * 0.32;
+            let y = c.y - r * 0.22;
+            painter.add(Shape::line(
+                vec![pos2(x, y), pos2(x + r * 0.3, c.y), pos2(x, y + r * 0.44)],
+                stroke,
+            ));
+            painter.line_segment(
+                [
+                    pos2(rect.left() + r * 0.82, rect.bottom() - r * 0.3),
+                    pos2(rect.right() - r * 0.3, rect.bottom() - r * 0.3),
+                ],
+                stroke,
+            );
+        }
+        Icon::Server => {
+            for i in 0..2 {
+                let rect = Rect::from_center_size(
+                    c + vec2(0.0, (i as f32 - 0.5) * r * 0.85),
+                    vec2(r * 1.6, r * 0.58),
+                );
+                painter.rect_stroke(rect, Rounding::same(2.0), stroke);
+                painter.circle_filled(
+                    pos2(rect.left() + r * 0.28, rect.center().y),
+                    r * 0.07,
+                    color,
+                );
+            }
+        }
     }
+}
+
+fn bezier_points(
+    p0: egui::Pos2,
+    p1: egui::Pos2,
+    p2: egui::Pos2,
+    p3: egui::Pos2,
+) -> Vec<egui::Pos2> {
+    (0..=14)
+        .map(|i| {
+            let t = i as f32 / 14.0;
+            let it = 1.0 - t;
+            let a = it * it * it;
+            let b = 3.0 * it * it * t;
+            let c = 3.0 * it * t * t;
+            let d = t * t * t;
+            pos2(
+                p0.x * a + p1.x * b + p2.x * c + p3.x * d,
+                p0.y * a + p1.y * b + p2.y * c + p3.y * d,
+            )
+        })
+        .collect()
 }
 
 fn paint_logo(painter: &egui::Painter, rect: Rect) {
@@ -6575,8 +9895,8 @@ fn paint_logo(painter: &egui::Painter, rect: Rect) {
         center,
         Align2::CENTER_CENTER,
         "F",
-        theme::bold_font(19.0),
-        theme::text(),
+        theme::bold_font(rect.width() * 0.5),
+        ASTRAL_WHITE,
     );
 }
 
@@ -6626,27 +9946,51 @@ fn paint_avatar(painter: &egui::Painter, rect: Rect, name: &str) {
         Rounding::ZERO,
         Color32::from_rgb(30, 34, 44),
     );
-    painter.rect_stroke(
-        rect,
-        Rounding::same(8.0),
-        Stroke::new(1.0, theme::border()),
-    );
+    painter.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0, theme::border()));
 }
 
 fn paint_thumb(painter: &egui::Painter, rect: Rect, seed: u64) {
+    paint_thumb_rounded(painter, rect, seed, 9.0);
+}
+
+fn paint_thumb_rounded(painter: &egui::Painter, rect: Rect, seed: u64, rounding: f32) {
     const PALETTES: [(Color32, Color32); 8] = [
-        (Color32::from_rgb(44, 128, 82), Color32::from_rgb(24, 74, 50)),
-        (Color32::from_rgb(63, 112, 176), Color32::from_rgb(30, 56, 104)),
-        (Color32::from_rgb(132, 89, 186), Color32::from_rgb(70, 43, 112)),
-        (Color32::from_rgb(198, 118, 55), Color32::from_rgb(112, 60, 26)),
-        (Color32::from_rgb(174, 72, 79), Color32::from_rgb(98, 36, 45)),
-        (Color32::from_rgb(48, 139, 142), Color32::from_rgb(22, 78, 84)),
-        (Color32::from_rgb(96, 105, 124), Color32::from_rgb(48, 54, 68)),
-        (Color32::from_rgb(176, 148, 58), Color32::from_rgb(99, 78, 24)),
+        (
+            Color32::from_rgb(44, 128, 82),
+            Color32::from_rgb(24, 74, 50),
+        ),
+        (
+            Color32::from_rgb(63, 112, 176),
+            Color32::from_rgb(30, 56, 104),
+        ),
+        (
+            Color32::from_rgb(132, 89, 186),
+            Color32::from_rgb(70, 43, 112),
+        ),
+        (
+            Color32::from_rgb(198, 118, 55),
+            Color32::from_rgb(112, 60, 26),
+        ),
+        (
+            Color32::from_rgb(174, 72, 79),
+            Color32::from_rgb(98, 36, 45),
+        ),
+        (
+            Color32::from_rgb(48, 139, 142),
+            Color32::from_rgb(22, 78, 84),
+        ),
+        (
+            Color32::from_rgb(96, 105, 124),
+            Color32::from_rgb(48, 54, 68),
+        ),
+        (
+            Color32::from_rgb(176, 148, 58),
+            Color32::from_rgb(99, 78, 24),
+        ),
     ];
     let index = (seed % PALETTES.len() as u64) as usize;
-    let (top, bottom) = PALETTES[index];
-    painter.rect_filled(rect, Rounding::same(9.0), bottom);
+    let (_, bottom) = PALETTES[index];
+    painter.rect_filled(rect, Rounding::same(rounding), bottom);
 
     let art = rect.shrink(rect.width() * 0.16);
     let fg = Color32::from_rgb(245, 247, 250);
@@ -6816,11 +10160,7 @@ fn paint_thumb(painter: &egui::Painter, rect: Rect, seed: u64) {
         }
         _ => {
             // Portal ring.
-            painter.circle_stroke(
-                art.center(),
-                art.width() * 0.36,
-                Stroke::new(3.0, fg),
-            );
+            painter.circle_stroke(art.center(), art.width() * 0.36, Stroke::new(3.0, fg));
             painter.circle_filled(
                 art.center(),
                 art.width() * 0.2,
@@ -6828,11 +10168,7 @@ fn paint_thumb(painter: &egui::Painter, rect: Rect, seed: u64) {
             );
         }
     }
-    painter.rect_stroke(
-        rect,
-        Rounding::same(9.0),
-        Stroke::new(1.0, theme::border()),
-    );
+    painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
 }
 
 fn short_path(path: &std::path::Path) -> String {
@@ -6857,24 +10193,43 @@ fn paint_instance_icon(
     rect: Rect,
     inst: &Instance,
 ) {
+    paint_instance_icon_styled(
+        app,
+        ui,
+        painter,
+        rect,
+        inst,
+        9.0,
+        Some(theme::border()),
+        2.0,
+    );
+}
+
+fn paint_instance_icon_styled(
+    app: &mut App,
+    ui: &Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    inst: &Instance,
+    rounding: f32,
+    border: Option<Color32>,
+    inset: f32,
+) {
     if let Some(path) = inst.icon_path.as_ref() {
         if let Some(texture) = app.texture_for(ui.ctx(), path) {
-            painter.rect_filled(rect, Rounding::same(8.0), theme::card());
-            painter.image(
-                texture,
-                rect.shrink(2.0),
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-            painter.rect_stroke(
-                rect,
-                Rounding::same(8.0),
-                Stroke::new(1.0, theme::border()),
-            );
+            painter.rect_filled(rect, Rounding::same(rounding), theme::card());
+            let image_rect = rect.shrink(inset);
+            let image_rounding = (rounding - inset * 0.5).max(0.0);
+            egui::Image::new(egui::load::SizedTexture::new(texture, image_rect.size()))
+                .rounding(Rounding::same(image_rounding))
+                .paint_at(ui, image_rect);
+            if let Some(border) = border {
+                painter.rect_stroke(rect, Rounding::same(rounding), Stroke::new(1.0, border));
+            }
             return;
         }
     }
-    paint_thumb(painter, rect, instance_seed(inst));
+    paint_thumb_rounded(painter, rect, instance_seed(inst), rounding);
 }
 
 fn seed(text: &str) -> u64 {
@@ -6884,4 +10239,34 @@ fn seed(text: &str) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn svg_icons_render() {
+        for icon in [
+            SvgIcon::Fabric,
+            SvgIcon::Forge,
+            SvgIcon::NeoForge,
+            SvgIcon::Quilt,
+            SvgIcon::Gamepad,
+        ] {
+            let source = icon.source().replace("currentColor", "#ffffff");
+            let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default())
+                .unwrap_or_else(|error| panic!("{icon:?}: {error}"));
+            let mut pixmap = resvg::tiny_skia::Pixmap::new(24, 24).unwrap();
+            resvg::render(
+                &tree,
+                resvg::tiny_skia::Transform::identity(),
+                &mut pixmap.as_mut(),
+            );
+            assert!(
+                pixmap.data().chunks(4).any(|pixel| pixel[3] > 0),
+                "{icon:?} rendered empty"
+            );
+        }
+    }
 }

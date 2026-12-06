@@ -12,7 +12,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const FORGE_PROMOS_URL: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+const FORGE_PROMOS_URL: &str =
+    "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
 const FABRIC_META: &str = "https://meta.fabricmc.net";
 const MAX_PARALLEL: usize = 8;
@@ -495,7 +496,9 @@ fn library_tasks(version: &VersionJson, paths: &Paths) -> Vec<DlTask> {
             let Some(url) = artifact_url(art, lib, &relative) else {
                 return;
             };
-            let dest = paths.libraries.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let dest = paths
+                .libraries
+                .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
             if !seen.insert(dest.clone()) {
                 return;
             }
@@ -539,11 +542,7 @@ fn asset_tasks(paths: &Paths, index: &AssetIndexFile) -> Vec<DlTask> {
             continue;
         }
         let prefix = &object.hash[..2];
-        let dest = paths
-            .assets
-            .join("objects")
-            .join(prefix)
-            .join(&object.hash);
+        let dest = paths.assets.join("objects").join(prefix).join(&object.hash);
         tasks.push(DlTask {
             url: format!(
                 "https://resources.download.minecraft.net/{prefix}/{}",
@@ -561,12 +560,7 @@ fn asset_tasks(paths: &Paths, index: &AssetIndexFile) -> Vec<DlTask> {
 // Downloads
 // ---------------------------------------------------------------------------
 
-fn download_tasks<F>(
-    http: &Http,
-    tasks: Vec<DlTask>,
-    label: &str,
-    emit: &F,
-) -> Result<(), String>
+fn download_tasks<F>(http: &Http, tasks: Vec<DlTask>, label: &str, emit: &F) -> Result<(), String>
 where
     F: Fn(InstallMsg) + Sync,
 {
@@ -581,10 +575,7 @@ where
     }
 
     let total: u64 = missing.iter().map(|t| t.size).sum();
-    emit(InstallMsg::Progress {
-        current: 0,
-        total,
-    });
+    emit(InstallMsg::Progress { current: 0, total });
 
     let done = AtomicU64::new(0);
     let next = AtomicUsize::new(0);
@@ -657,11 +648,7 @@ fn find_manifest_entry(http: &Http, mc: &str) -> Result<ManifestEntry, String> {
         .ok_or_else(|| format!("Minecraft {mc} not found in Mojang version manifest"))
 }
 
-fn load_or_fetch_version(
-    http: &Http,
-    paths: &Paths,
-    mc: &str,
-) -> Result<VersionJson, String> {
+fn load_or_fetch_version(http: &Http, paths: &Paths, mc: &str) -> Result<VersionJson, String> {
     let path = paths.version_json(mc);
     if path.exists() {
         if let Ok(version) = read_version_json(paths, mc) {
@@ -678,12 +665,7 @@ fn load_or_fetch_version(
     Ok(version)
 }
 
-fn ensure_vanilla<F>(
-    http: &Http,
-    paths: &Paths,
-    mc: &str,
-    emit: &F,
-) -> Result<VersionJson, String>
+fn ensure_vanilla<F>(http: &Http, paths: &Paths, mc: &str, emit: &F) -> Result<VersionJson, String>
 where
     F: Fn(InstallMsg) + Sync,
 {
@@ -750,7 +732,10 @@ where
         .asset_index
         .clone()
         .ok_or_else(|| "Minecraft version has no asset index".to_owned())?;
-    let index_path = paths.assets.join("indexes").join(format!("{}.json", index_meta.id));
+    let index_path = paths
+        .assets
+        .join("indexes")
+        .join(format!("{}.json", index_meta.id));
     if !file_ok(&index_path, index_meta.size.unwrap_or(0)) {
         let url = index_meta
             .url
@@ -768,10 +753,10 @@ where
             emit,
         )?;
     }
-    let index_text = std::fs::read_to_string(&index_path)
-        .map_err(|e| format!("read asset index: {e}"))?;
-    let index: AssetIndexFile = serde_json::from_str(&index_text)
-        .map_err(|e| format!("asset index JSON: {e}"))?;
+    let index_text =
+        std::fs::read_to_string(&index_path).map_err(|e| format!("read asset index: {e}"))?;
+    let index: AssetIndexFile =
+        serde_json::from_str(&index_text).map_err(|e| format!("asset index JSON: {e}"))?;
     let assets = asset_tasks(paths, &index);
     download_tasks(http, assets, "Downloading assets", emit)?;
 
@@ -804,7 +789,9 @@ fn resolve_fabric_loader(http: &Http, mc: &str, requested: &str) -> Result<Strin
     let chosen = if requested == "latest" {
         list.first()
     } else {
-        list.iter().find(|e| e.loader.stable).or_else(|| list.first())
+        list.iter()
+            .find(|e| e.loader.stable)
+            .or_else(|| list.first())
     };
     chosen
         .map(|e| e.loader.version.clone())
@@ -925,9 +912,8 @@ where
     emit(InstallMsg::Phase(format!(
         "Downloading Forge {loader} installer"
     )));
-    let installer_url = format!(
-        "{FORGE_MAVEN}/net/minecraftforge/forge/{full}/forge-{full}-installer.jar"
-    );
+    let installer_url =
+        format!("{FORGE_MAVEN}/net/minecraftforge/forge/{full}/forge-{full}-installer.jar");
     let installer_dir = paths.meta.join("installers");
     std::fs::create_dir_all(&installer_dir).map_err(|e| format!("create installers dir: {e}"))?;
     let installer = installer_dir.join(format!("forge-{full}-installer.jar"));
@@ -952,10 +938,7 @@ where
     // launcher profile. A minimal file is enough.
     let profiles = paths.meta.join("launcher_profiles.json");
     if !profiles.exists() {
-        let _ = std::fs::write(
-            &profiles,
-            r#"{"profiles":{},"settings":{},"version":3}"#,
-        );
+        let _ = std::fs::write(&profiles, r#"{"profiles":{},"settings":{},"version":3}"#);
     }
     let mut cmd = Command::new(&java.path);
     for arg in proxy_jvm_args(http.proxy.as_deref()) {
@@ -1061,11 +1044,7 @@ fn neoforge_installer_url(mc: &str, loader: &str) -> String {
     }
 }
 
-fn resolve_neoforge_loader(
-    http: &Http,
-    mc: &str,
-    requested: &str,
-) -> Result<String, String> {
+fn resolve_neoforge_loader(http: &Http, mc: &str, requested: &str) -> Result<String, String> {
     let mut requested = requested.trim().to_owned();
     if !requested.is_empty() && requested != "stable" && requested != "latest" {
         if mc == "1.20.1" {
@@ -1126,7 +1105,9 @@ where
         format!("neoforge-{loader}")
     };
     if paths.version_json(&expected_id).exists() {
-        emit(InstallMsg::Phase("NeoForge is already installed".to_owned()));
+        emit(InstallMsg::Phase(
+            "NeoForge is already installed".to_owned(),
+        ));
         return Ok(expected_id);
     }
     if let Ok(entries) = std::fs::read_dir(&paths.versions) {
@@ -1138,7 +1119,9 @@ where
                 name.contains(&format!("neoforge-{loader}"))
             };
             if matches && paths.version_json(&name).exists() {
-                emit(InstallMsg::Phase("NeoForge is already installed".to_owned()));
+                emit(InstallMsg::Phase(
+                    "NeoForge is already installed".to_owned(),
+                ));
                 return Ok(name);
             }
         }
@@ -1170,8 +1153,7 @@ where
 
     let profiles = paths.meta.join("launcher_profiles.json");
     if !profiles.exists() {
-        let _ =
-            std::fs::write(&profiles, r#"{"profiles":{},"settings":{},"version":3}"#);
+        let _ = std::fs::write(&profiles, r#"{"profiles":{},"settings":{},"version":3}"#);
     }
 
     emit(InstallMsg::Phase(
@@ -1204,7 +1186,10 @@ where
         );
         let tail: Vec<&str> = text.lines().rev().take(25).collect();
         let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-        return Err(format!("NeoForge installer failed ({}):\n{tail}", output.status));
+        return Err(format!(
+            "NeoForge installer failed ({}):\n{tail}",
+            output.status
+        ));
     }
 
     let mut found = None;
@@ -1262,12 +1247,7 @@ fn resolve_quilt_loader(http: &Http, mc: &str, requested: &str) -> Result<String
         .ok_or_else(|| format!("No Quilt loader found for Minecraft {mc}"))
 }
 
-fn install_quilt<F>(
-    http: &Http,
-    paths: &Paths,
-    inst: &Instance,
-    emit: &F,
-) -> Result<String, String>
+fn install_quilt<F>(http: &Http, paths: &Paths, inst: &Instance, emit: &F) -> Result<String, String>
 where
     F: Fn(InstallMsg) + Sync,
 {
@@ -1337,18 +1317,12 @@ pub fn loader_versions(http: &Http, loader: Loader, mc: &str) -> Result<Vec<Stri
         Loader::Fabric => {
             let list: Vec<FabricLoaderListEntry> =
                 http.get_json(&format!("{FABRIC_META}/v2/versions/loader/{mc}"))?;
-            Ok(list
-                .into_iter()
-                .map(|entry| entry.loader.version)
-                .collect())
+            Ok(list.into_iter().map(|entry| entry.loader.version).collect())
         }
         Loader::Quilt => {
             let list: Vec<QuiltLoaderListEntry> =
                 http.get_json(&format!("https://meta.quiltmc.org/v3/versions/loader/{mc}"))?;
-            Ok(list
-                .into_iter()
-                .map(|entry| entry.loader.version)
-                .collect())
+            Ok(list.into_iter().map(|entry| entry.loader.version).collect())
         }
         Loader::Forge => {
             let xml = http.get_text(
@@ -1512,7 +1486,9 @@ fn java_candidates() -> Vec<PathBuf> {
         }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             push_children(
-                PathBuf::from(&local).join("Programs").join("Eclipse Adoptium"),
+                PathBuf::from(&local)
+                    .join("Programs")
+                    .join("Eclipse Adoptium"),
                 &mut candidates,
             );
         }
@@ -1524,10 +1500,7 @@ fn java_candidates() -> Vec<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let data_dir = crate::model::default_data_dir();
-        push_children(
-            data_dir.join("meta").join("java_versions"),
-            &mut candidates,
-        );
+        push_children(data_dir.join("meta").join("java_versions"), &mut candidates);
         if let Ok(home) = std::env::var("HOME") {
             push_children(
                 PathBuf::from(&home)
@@ -1539,7 +1512,10 @@ fn java_candidates() -> Vec<PathBuf> {
             );
             push_children(PathBuf::from(&home).join(".jdks"), &mut candidates);
             push_children(
-                PathBuf::from(&home).join(".sdkman").join("candidates").join("java"),
+                PathBuf::from(&home)
+                    .join(".sdkman")
+                    .join("candidates")
+                    .join("java"),
                 &mut candidates,
             );
         }
@@ -1575,7 +1551,10 @@ pub fn detect_all_java() -> Vec<JavaInfo> {
     let mut infos: Vec<JavaInfo> = Vec::new();
     for candidate in java_candidates() {
         if let Some(info) = probe_java(&candidate) {
-            if !infos.iter().any(|i| i.path == info.path && i.version == info.version) {
+            if !infos
+                .iter()
+                .any(|i| i.path == info.path && i.version == info.version)
+            {
                 infos.push(info);
             }
         }
@@ -1647,7 +1626,10 @@ fn extract_tar_gz(archive_path: &Path, destination: &Path) -> Result<(), String>
         .map_err(|e| format!("read {}: {e}", archive_path.display()))?;
     for entry in entries {
         let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
-        let path = entry.path().map_err(|e| format!("tar path: {e}"))?.to_path_buf();
+        let path = entry
+            .path()
+            .map_err(|e| format!("tar path: {e}"))?
+            .to_path_buf();
         if path.is_absolute()
             || path
                 .components()
@@ -1671,10 +1653,10 @@ fn extract_tar_gz(archive_path: &Path, destination: &Path) -> Result<(), String>
 }
 
 fn extract_zip(zip_path: &Path, destination: &Path) -> Result<(), String> {
-    let file = std::fs::File::open(zip_path)
-        .map_err(|e| format!("open {}: {e}", zip_path.display()))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| format!("read {}: {e}", zip_path.display()))?;
+    let file =
+        std::fs::File::open(zip_path).map_err(|e| format!("open {}: {e}", zip_path.display()))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("read {}: {e}", zip_path.display()))?;
     std::fs::create_dir_all(destination).map_err(|e| format!("create Java dir: {e}"))?;
     for index in 0..archive.len() {
         let mut entry = archive
@@ -1691,8 +1673,8 @@ fn extract_zip(zip_path: &Path, destination: &Path) -> Result<(), String> {
         if let Some(parent) = out.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let mut file = std::fs::File::create(&out)
-            .map_err(|e| format!("create {}: {e}", out.display()))?;
+        let mut file =
+            std::fs::File::create(&out).map_err(|e| format!("create {}: {e}", out.display()))?;
         std::io::copy(&mut entry, &mut file)
             .map_err(|e| format!("extract {}: {e}", out.display()))?;
     }
@@ -1754,10 +1736,7 @@ where
     if find_java_exe(&extract_dir).is_none() {
         if !file_ok(&archive_path, package.size) {
             let total = package.size;
-            emit(InstallMsg::Progress {
-                current: 0,
-                total,
-            });
+            emit(InstallMsg::Progress { current: 0, total });
             http.download(
                 &package.link,
                 &archive_path,
@@ -1777,8 +1756,9 @@ where
         }
     }
 
-    let exe = find_java_exe(&extract_dir)
-        .ok_or_else(|| "Java archive extracted, but the java executable was not found".to_owned())?;
+    let exe = find_java_exe(&extract_dir).ok_or_else(|| {
+        "Java archive extracted, but the java executable was not found".to_owned()
+    })?;
     probe_java(&exe).ok_or_else(|| "Downloaded Java runtime could not be started".to_owned())
 }
 
@@ -1848,11 +1828,7 @@ pub fn is_installed(inst: &Instance, paths: &Paths) -> bool {
 // Launch
 // ---------------------------------------------------------------------------
 
-fn ensure_version_client_jar(
-    paths: &Paths,
-    version_id: &str,
-    mc: &str,
-) -> Result<(), String> {
+fn ensure_version_client_jar(paths: &Paths, version_id: &str, mc: &str) -> Result<(), String> {
     let dest = paths
         .version_dir(version_id)
         .join(format!("{version_id}.jar"));
@@ -1947,11 +1923,7 @@ fn extract_natives(merged: &MergedVersion, paths: &Paths) -> Result<PathBuf, Str
         let Some(key) = native_key(lib) else {
             continue;
         };
-        let Some(artifact) = downloads
-            .classifiers
-            .as_ref()
-            .and_then(|c| c.get(&key))
-        else {
+        let Some(artifact) = downloads.classifiers.as_ref().and_then(|c| c.get(&key)) else {
             continue;
         };
         let Some(relative) = artifact_path(artifact, lib) else {
@@ -2017,10 +1989,7 @@ fn replace_placeholders(text: &str, ctx: &LaunchContext) -> String {
     for (key, value) in [
         ("${auth_player_name}", ctx.account.as_str()),
         ("${version_name}", ctx.version_name.as_str()),
-        (
-            "${game_directory}",
-            ctx.game_dir.to_string_lossy().as_ref(),
-        ),
+        ("${game_directory}", ctx.game_dir.to_string_lossy().as_ref()),
         ("${assets_root}", ctx.assets_dir.to_string_lossy().as_ref()),
         ("${assets_index_name}", ctx.assets_index.as_str()),
         ("${auth_uuid}", ctx.uuid.as_str()),
@@ -2078,8 +2047,8 @@ pub fn build_launch_command(
     java: &JavaInfo,
     extra_game_args: &[String],
 ) -> Result<Command, String> {
-    let version_id = installed_version(inst, paths)
-        .ok_or_else(|| "Instance is not installed yet".to_owned())?;
+    let version_id =
+        installed_version(inst, paths).ok_or_else(|| "Instance is not installed yet".to_owned())?;
     ensure_version_client_jar(paths, &version_id, &inst.mc)?;
     let merged = merge_version(paths, &version_id)?;
     let cp = classpath(&merged, paths)?;
@@ -2094,14 +2063,18 @@ pub fn build_launch_command(
     std::fs::create_dir_all(&game_dir).map_err(|e| format!("create game dir: {e}"))?;
     std::fs::create_dir_all(game_dir.join("logs")).ok();
 
-    let log_config = merged.logging.as_ref().and_then(|l| l.client.as_ref()).and_then(|c| {
-        let p = paths.log_config(&c.file.id);
-        if p.exists() {
-            Some(p)
-        } else {
-            None
-        }
-    });
+    let log_config = merged
+        .logging
+        .as_ref()
+        .and_then(|l| l.client.as_ref())
+        .and_then(|c| {
+            let p = paths.log_config(&c.file.id);
+            if p.exists() {
+                Some(p)
+            } else {
+                None
+            }
+        });
 
     let ctx = LaunchContext {
         account: account.to_owned(),
@@ -2138,10 +2111,7 @@ pub fn build_launch_command(
             }
         }
     }
-    jvm.push(format!(
-        "-Dminecraft.launcher.brand={}",
-        ctx.launcher_name
-    ));
+    jvm.push(format!("-Dminecraft.launcher.brand={}", ctx.launcher_name));
     jvm.push(format!(
         "-Dminecraft.launcher.version={}",
         ctx.launcher_version
@@ -2220,14 +2190,7 @@ pub fn launch_with_args(
         }
     }
 
-    let mut cmd = build_launch_command(
-        inst,
-        paths,
-        account,
-        memory_mb,
-        &java,
-        extra_game_args,
-    )?;
+    let mut cmd = build_launch_command(inst, paths, account, memory_mb, &java, extra_game_args)?;
 
     if let Some(wrapper) = inst
         .hook_wrapper
@@ -2358,7 +2321,11 @@ pub fn scan_mods(inst: &Instance, paths: &Paths) -> Vec<(String, bool)> {
             if !path.is_file() {
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if name.ends_with(".jar.disabled") {
                 out.push((name.trim_end_matches(".disabled").to_owned(), false));
             } else if name.ends_with(".jar") {
@@ -2373,9 +2340,15 @@ pub fn scan_mods(inst: &Instance, paths: &Paths) -> Vec<(String, bool)> {
 pub fn toggle_mod(inst: &Instance, paths: &Paths, file_name: &str, enable: bool) {
     let dir = paths.instance_dir(inst).join("mods");
     let (from, to) = if enable {
-        (dir.join(format!("{file_name}.disabled")), dir.join(file_name))
+        (
+            dir.join(format!("{file_name}.disabled")),
+            dir.join(file_name),
+        )
     } else {
-        (dir.join(file_name), dir.join(format!("{file_name}.disabled")))
+        (
+            dir.join(file_name),
+            dir.join(format!("{file_name}.disabled")),
+        )
     };
     if from.exists() {
         let _ = std::fs::rename(from, to);

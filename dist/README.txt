@@ -7,11 +7,15 @@ Ferrum Launcher 0.3
 УСТАНОВКА
 ---------
 1. Запустите FerrumSetup.exe (двойной клик).
-2. Установщик скопирует FerrumLauncher.exe в:
-   %LOCALAPPDATA%\Programs\Ferrum
-3. Создаст ярлыки на рабочем столе и в меню «Пуск», а также запись
-   в «Установка и удаление программ».
-4. Запустит лаунчер.
+2. Выберите папку установки (по умолчанию %LOCALAPPDATA%\Programs\Ferrum).
+3. На шаге «Перенос» установщик сам найдёт другие лаунчеры:
+   Prism, MultiMC, PolyMC, CurseForge, Modrinth, AstralRinth, ATLauncher,
+   GDLauncher, TLauncher, SKLauncher, HMCL и официальный лаунчер.
+   Новые Modrinth/AstralRinth читаются из app.db (SQLite). Можно выбрать
+   источник и отметить галочками настройки/аккаунты и нужные инстансы.
+   Шаг можно пропустить.
+4. Установщик создаст ярлыки на рабочем столе и в меню «Пуск», запись
+   в «Установка и удаление программ», и запустит лаунчер.
 
 Можно пользоваться и портативно: просто запустить FerrumLauncher.exe.
 Данные всё равно хранятся в %APPDATA%\FerrumLauncher.
@@ -35,6 +39,8 @@ Ferrum Launcher 0.3
 - Модпаки Modrinth (.mrpack): создание инстанса, распаковка overrides,
   скачивание файлов, затем установка лоадера.
 - Импорт инстансов Prism/MultiMC (mmc-pack.json + копирование файлов).
+- Мастер установки с автопоиском других лаунчеров и переносом настроек,
+  аккаунтов и выбранных инстансов (можно пропустить).
 - Русский и English интерфейс: Settings → Language (переключается сразу).
 - Per-instance настройки: память, Java, JVM/game args, env,
   разрешение, fullscreen, pre-launch / wrapper / post-exit hooks.
@@ -72,11 +78,13 @@ Ferrum Launcher 0.3
 СБОРКА ИЗ ИСХОДНИКОВ
 --------------------
 cargo build --release
-Готовый exe: target\release\FerrumLauncher.exe
+powershell -ExecutionPolicy Bypass -File build-installer.ps1
 
-Иконка/версия exe накладываются через tools\rcedit.exe (см. dist\FerrumSetup.sed
-и историю сборки). Установщик собирается через IExpress:
-  iexpress /N /Q dist\FerrumSetup.sed
+Готовый exe: target\release\FerrumLauncher.exe.
+Скрипт накладывает иконку/версию через tools\rcedit.exe и кладёт
+dist\FerrumLauncher.exe и dist\FerrumSetup.exe. Установщик — тот же бинарник,
+что и лаунчер: он включает мастер установки по имени файла (setup) или
+аргументу --setup, а при установке копирует себя как FerrumLauncher.exe.
 
 ОГРАНИЧЕНИЯ 0.3
 ---------------

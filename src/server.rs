@@ -106,12 +106,7 @@ impl RunningServer {
         let Some(logs) = logs else {
             return Vec::new();
         };
-        logs.iter()
-            .rev()
-            .take(limit)
-            .rev()
-            .cloned()
-            .collect()
+        logs.iter().rev().take(limit).rev().cloned().collect()
     }
 
     pub fn request_stop(&mut self) {
@@ -158,25 +153,40 @@ pub fn detect_jar(folder: &Path) -> Option<PathBuf> {
         })
         .collect();
     jars.sort_by(|a, b| {
-        let a_name = a.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        let b_name = b.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        let a_name = a
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        let b_name = b
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
         let score = |name: &str| {
             if name.contains("server") {
                 0
             } else if name.contains("paper") || name.contains("purpur") || name.contains("spigot") {
                 1
-            } else if name.contains("forge") || name.contains("neoforge") || name.contains("fabric") {
+            } else if name.contains("forge") || name.contains("neoforge") || name.contains("fabric")
+            {
                 2
             } else {
                 3
             }
         };
-        score(&a_name).cmp(&score(&b_name)).then(a_name.cmp(&b_name))
+        score(&a_name)
+            .cmp(&score(&b_name))
+            .then(a_name.cmp(&b_name))
     });
     jars.into_iter().next()
 }
 
-pub fn start(inst: &Instance, paths: &Paths, config: &ServerConfig) -> Result<RunningServer, String> {
+pub fn start(
+    inst: &Instance,
+    paths: &Paths,
+    config: &ServerConfig,
+) -> Result<RunningServer, String> {
     let folder = config.folder_path(paths, inst);
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("create server folder {}: {e}", folder.display()))?;
@@ -189,8 +199,11 @@ pub fn start(inst: &Instance, paths: &Paths, config: &ServerConfig) -> Result<Ru
         })
         .unwrap_or(false);
     if config.eula && !eula_ok {
-        std::fs::write(&eula_path, "# Minecraft EULA: https://aka.ms/MinecraftEULA\neula=true\n")
-            .map_err(|e| format!("write eula.txt: {e}"))?;
+        std::fs::write(
+            &eula_path,
+            "# Minecraft EULA: https://aka.ms/MinecraftEULA\neula=true\n",
+        )
+        .map_err(|e| format!("write eula.txt: {e}"))?;
     } else if !config.eula && !eula_ok {
         return Err(
             "Accept the Minecraft EULA in Local server → Settings before starting.".to_owned(),
@@ -262,9 +275,7 @@ pub fn start(inst: &Instance, paths: &Paths, config: &ServerConfig) -> Result<Ru
         .stderr(Stdio::piped());
     crate::win::hide_console(&mut command);
 
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("start server: {e}"))?;
+    let mut child = command.spawn().map_err(|e| format!("start server: {e}"))?;
     let stdin = child.stdin.take();
     let logs = Arc::new(Mutex::new(VecDeque::with_capacity(2000)));
     if let Some(stdout) = child.stdout.take() {
@@ -329,10 +340,7 @@ pub fn content(folder: &Path) -> Vec<ServerContentFile> {
                 continue;
             }
             let enabled = !raw.ends_with(".disabled");
-            let name = raw
-                .strip_suffix(".disabled")
-                .unwrap_or(&raw)
-                .to_owned();
+            let name = raw.strip_suffix(".disabled").unwrap_or(&raw).to_owned();
             let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
             files.push(ServerContentFile {
                 name,

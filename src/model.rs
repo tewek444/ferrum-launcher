@@ -83,7 +83,12 @@ fn default_mc() -> String {
 }
 
 impl Instance {
-    pub fn new(name: impl Into<String>, mc: impl Into<String>, loader: Loader, loader_version: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        mc: impl Into<String>,
+        loader: Loader,
+        loader_version: impl Into<String>,
+    ) -> Self {
         Self {
             id: new_id(),
             name: name.into(),
@@ -142,6 +147,8 @@ pub struct Data {
     pub lang: String,
     #[serde(default)]
     pub curseforge_api_key: String,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
 }
 
 fn default_lang() -> String {
@@ -190,6 +197,7 @@ impl Default for Data {
             theme: default_theme(),
             lang: default_lang(),
             curseforge_api_key: String::new(),
+            minimize_to_tray: false,
         }
     }
 }
@@ -197,8 +205,12 @@ impl Default for Data {
 impl Data {
     pub fn ensure_default_instance(&mut self) {
         if self.instances.is_empty() {
-            self.instances
-                .push(Instance::new("Forge 1.20.1", "1.20.1", Loader::Forge, "47.4.29"));
+            self.instances.push(Instance::new(
+                "Forge 1.20.1",
+                "1.20.1",
+                Loader::Forge,
+                "47.4.29",
+            ));
         }
     }
 
@@ -365,7 +377,13 @@ pub fn set_data_dir(path: &Path) -> Result<(), String> {
 
 pub fn sanitize(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -382,6 +400,31 @@ pub fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Parses an RFC 3339 timestamp (`2024-01-31T12:34:56Z`) into unix seconds.
+pub fn parse_rfc3339_secs(value: &str) -> Option<u64> {
+    let year: i64 = value.get(0..4)?.parse().ok()?;
+    let month: u32 = value.get(5..7)?.parse().ok()?;
+    let day: u32 = value.get(8..10)?.parse().ok()?;
+    let hour: i64 = value.get(11..13)?.parse().ok()?;
+    let minute: i64 = value.get(14..16)?.parse().ok()?;
+    let second: i64 = value.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let secs = days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second;
+    u64::try_from(secs).ok()
 }
 
 pub fn format_relative(ts: u64) -> String {
@@ -418,7 +461,7 @@ pub fn format_playtime(secs: u64) -> String {
     if hours < 10.0 {
         format!("{hours:.1} {}", tr("hours"))
     } else {
-        format!("{} {}", hours.round() as u64, tr("hours"))
+        format!("{} {}", hours.floor() as u64, tr("hours"))
     }
 }
 
@@ -446,9 +489,7 @@ pub fn offline_uuid(name: &str) -> String {
 
 pub fn is_valid_username(name: &str) -> bool {
     (3..=16).contains(&name.chars().count())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub fn open_folder(path: &Path) {
@@ -459,5 +500,24 @@ pub fn open_folder(path: &Path) {
     #[cfg(not(windows))]
     {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_rfc3339_timestamps() {
+        assert_eq!(parse_rfc3339_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339_secs("2024-01-01T00:00:00Z"),
+            Some(1_704_067_200)
+        );
+        assert_eq!(
+            parse_rfc3339_secs("2024-06-15T12:34:56Z"),
+            Some(1_718_454_896)
+        );
+        assert_eq!(parse_rfc3339_secs("garbage"), None);
     }
 }

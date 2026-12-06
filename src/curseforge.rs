@@ -3,13 +3,14 @@
 use crate::model::{Instance, Loader, Paths};
 use crate::modrinth::{self, ContentEntry, SearchHit, SearchResponse};
 use crate::net::Http;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use std::collections::HashSet;
 use std::path::Path;
 
 const API: &str = "https://api.curseforge.com/v1";
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfPagination {
     #[serde(default)]
     index: u32,
@@ -22,6 +23,7 @@ struct CfPagination {
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfSearch {
     #[serde(default)]
     data: Vec<CfMod>,
@@ -30,14 +32,15 @@ struct CfSearch {
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfMod {
     #[serde(default)]
     id: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     slug: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     summary: String,
     #[serde(default)]
     download_count: u64,
@@ -49,65 +52,82 @@ struct CfMod {
     categories: Vec<CfCategory>,
     #[serde(default)]
     authors: Vec<CfAuthor>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     date_created: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     date_modified: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     description: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfLogo {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     thumbnail_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     url: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfLinks {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     website_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     source_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     issues_url: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfCategory {
     #[serde(default)]
+    id: u64,
+    #[serde(default, deserialize_with = "null_string")]
     name: String,
+    #[serde(default, deserialize_with = "null_string")]
+    slug: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
-struct CfAuthor {
+struct CfCategoriesResponse {
     #[serde(default)]
+    data: Vec<CfCategory>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct CfAuthor {
+    #[serde(default, deserialize_with = "null_string")]
     name: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfModResponse {
     #[serde(default)]
     data: CfMod,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfFilesResponse {
     #[serde(default)]
     data: Vec<CfFile>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfFile {
     #[serde(default)]
     id: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     display_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     file_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     file_date: String,
     #[serde(default)]
     file_length: u64,
@@ -115,18 +135,33 @@ struct CfFile {
     download_count: u64,
     #[serde(default)]
     download_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string_list")]
     game_versions: Vec<String>,
     #[serde(default)]
     dependencies: Vec<CfDependency>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 struct CfDependency {
     #[serde(default)]
     mod_id: u64,
     #[serde(default)]
     relation_type: u32,
+}
+
+fn null_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn null_string_list<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<Vec<String>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 fn headers(key: &str) -> Vec<(&'static str, String)> {
@@ -138,17 +173,14 @@ fn headers(key: &str) -> Vec<(&'static str, String)> {
 
 fn friendly(error: String) -> String {
     if error.contains("403") || error.to_lowercase().contains("api key") {
-        "CurseForge API key is missing or invalid. Add a valid key in Settings → Resources.".to_owned()
+        "CurseForge API key is missing or invalid. Add a valid key in Settings → Resources."
+            .to_owned()
     } else {
         error
     }
 }
 
-fn get_json<T: for<'de> Deserialize<'de>>(
-    http: &Http,
-    url: &str,
-    key: &str,
-) -> Result<T, String> {
+fn get_json<T: for<'de> Deserialize<'de>>(http: &Http, url: &str, key: &str) -> Result<T, String> {
     let owned = headers(key);
     let refs: Vec<(&str, &str)> = owned
         .iter()
@@ -159,7 +191,8 @@ fn get_json<T: for<'de> Deserialize<'de>>(
 
 fn class_id(project_type: &str) -> Option<u32> {
     match project_type {
-        "mod" | "datapack" => Some(6),
+        "mod" => Some(6),
+        "datapack" => Some(6945),
         "resourcepack" => Some(12),
         "shader" => Some(6552),
         "modpack" => Some(4471),
@@ -181,6 +214,7 @@ pub fn supported(project_type: &str) -> bool {
     matches!(project_type, "mod" | "resourcepack" | "shader")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn search(
     http: &Http,
     key: &str,
@@ -191,11 +225,10 @@ pub fn search(
     sort: u32,
     offset: u32,
     limit: u32,
+    category_id: Option<&str>,
 ) -> Result<SearchResponse, String> {
     if key.trim().is_empty() {
-        return Err(
-            "CurseForge API key is missing. Add it in Settings → Resources.".to_owned(),
-        );
+        return Err("CurseForge API key is missing. Add it in Settings → Resources.".to_owned());
     }
     let Some(class_id) = class_id(project_type) else {
         return Err("This content type is not available on CurseForge.".to_owned());
@@ -205,6 +238,11 @@ pub fn search(
     );
     if !query.trim().is_empty() {
         url.push_str(&format!("&searchFilter={}", urlencoding::encode(query)));
+    }
+    if let Some(category_id) = category_id {
+        if let Ok(category_id) = category_id.parse::<u32>() {
+            url.push_str(&format!("&categoryId={category_id}"));
+        }
     }
     if supported(project_type) {
         url.push_str(&format!("&gameVersion={}", urlencoding::encode(mc)));
@@ -234,8 +272,17 @@ pub fn search(
                     .map(|author| author.name.clone())
                     .unwrap_or_default(),
                 downloads: item.download_count,
+                follows: 0,
+                categories: item
+                    .categories
+                    .into_iter()
+                    .map(|category| category.name)
+                    .collect(),
                 icon_url: icon,
                 versions: Vec::new(),
+                date_modified: item.date_modified,
+                client_side: String::new(),
+                server_side: String::new(),
             }
         })
         .collect();
@@ -243,6 +290,29 @@ pub fn search(
         hits,
         total_hits: response.pagination.total_count,
     })
+}
+
+pub fn categories(
+    http: &Http,
+    key: &str,
+    project_type: &str,
+) -> Result<Vec<(String, String)>, String> {
+    if key.trim().is_empty() {
+        return Err("CurseForge API key is missing.".to_owned());
+    }
+    let Some(class_id) = class_id(project_type) else {
+        return Ok(Vec::new());
+    };
+    let url = format!("{API}/categories?gameId=432&classId={class_id}");
+    let response: CfCategoriesResponse = get_json(http, &url, key)?;
+    let mut categories: Vec<(String, String)> = response
+        .data
+        .into_iter()
+        .filter(|category| !category.name.trim().is_empty())
+        .map(|category| (category.id.to_string(), category.name))
+        .collect();
+    categories.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    Ok(categories)
 }
 
 fn parse_id(project_id: &str) -> u64 {
@@ -253,7 +323,12 @@ fn parse_id(project_id: &str) -> u64 {
         .unwrap_or(0)
 }
 
-pub fn project(http: &Http, key: &str, project_id: &str, project_type: &str) -> Result<modrinth::Project, String> {
+pub fn project(
+    http: &Http,
+    key: &str,
+    project_id: &str,
+    project_type: &str,
+) -> Result<modrinth::Project, String> {
     let id = parse_id(project_id);
     let url = format!("{API}/mods/{id}");
     let response: CfModResponse = get_json(http, &url, key)?;
@@ -309,8 +384,10 @@ pub fn versions(
             modrinth::Version {
                 id: format!("cf:{}", file.id),
                 project_id: project_id.to_owned(),
+                author_id: String::new(),
                 name: file.display_name.clone(),
                 version_number: file.display_name,
+                version_type: "release".to_owned(),
                 game_versions: file.game_versions,
                 loaders: Vec::new(),
                 files: vec![modrinth::VersionFile {
@@ -437,10 +514,14 @@ fn install_one(
         version_id: version.id.clone(),
         project_type: project_type.to_owned(),
         title: title.to_owned(),
+        author: String::new(),
         icon_url: icon_url.map(str::to_owned),
+        icon_local: None,
         version_number: version.version_number.clone(),
         file_name,
         enabled: true,
+        meta_checked: false,
+        meta_version: 0,
     });
 
     for dependency in &version.dependencies {
