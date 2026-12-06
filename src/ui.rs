@@ -4076,9 +4076,9 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         .map(|cache| cache.entries.len())
         .unwrap_or(0);
     toolbar(app, ui, inst, content_count);
-    ui.add_space(8.0);
+    ui.add_space(5.0);
     content_filters(app, ui);
-    ui.add_space(8.0);
+    ui.add_space(5.0);
 
     let Some(cache) = app.content_cache.clone() else {
         return;
