@@ -3663,9 +3663,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 InstanceTab::Server => server_tab(app, ui, &inst),
                 InstanceTab::Logs => logs_tab(app, ui, &inst),
             }
-            if app.tab == InstanceTab::Server {
-                ui.add_space(8.0);
-            } else {
+            if app.tab != InstanceTab::Server {
                 ui.add_space(24.0);
             }
         });
@@ -4973,7 +4971,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
 
     ui.add_space(8.0);
     let row_h = 220.0;
-    let charts_h = (ui.available_height() - 8.0 - row_h - 8.0).clamp(100.0, 240.0);
+    let charts_h = (ui.available_height() - row_h - 8.0 - 24.0).max(100.0);
     let metrics_w = 248.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
