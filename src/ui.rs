@@ -5581,11 +5581,7 @@ fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, addr
         pos2((rect.min.x + width).round(), (rect.min.y + height).round()),
     );
     let painter = ui.painter().with_clip_rect(rect);
-    let fill = if resp.hovered() {
-        theme::card_hover()
-    } else {
-        theme::card()
-    };
+    let fill = theme::card();
     painter.rect_filled(rect, Rounding::same(9.0), fill);
     let center_y = ((rect.top() + rect.bottom()) * 0.5).round();
     let tile = Rect::from_center_size(
