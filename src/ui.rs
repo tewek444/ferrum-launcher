@@ -5019,7 +5019,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
 
     const CHARTS_H: f32 = 160.0;
     let row_top = ui.cursor().top();
-    let row_h = ((page_bottom - 24.0 - CHARTS_H - 8.0 - row_top).floor()).max(140.0);
+    let row_h = ((page_bottom - 24.0 - CHARTS_H - 12.0 - row_top).floor()).max(140.0);
     let total = ui.available_width();
     let usable = (total - 24.0).max(360.0);
     let base = (usable / 3.0).floor();
@@ -5033,7 +5033,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         server_metrics_column(app, ui, metrics_w, row_h, &inst, &view, &config);
     });
 
-    ui.add_space(8.0);
+    ui.add_space(5.0);
     server_charts(ui, &view, &config, CHARTS_H, chart_widths);
 
     if view.running {
