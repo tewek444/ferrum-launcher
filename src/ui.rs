@@ -5620,8 +5620,7 @@ fn server_charts(
             app,
             ui,
             vec2(widths[0], height),
-            tr("CPU load"),
-            &format!("{:.2}%", view.cpu),
+            &format!("CPU • {:.2}%", view.cpu),
             &[(&view.cpu_hist, theme::accent())],
             100.0,
             "100.00%",
@@ -5632,8 +5631,12 @@ fn server_charts(
             app,
             ui,
             vec2(widths[1], height),
-            tr("Memory"),
-            &format!("{:.2} / {:.1} GiB", view.mem_mb / 1024.0, memory_max),
+            &format!(
+                "{} • {:.2} / {:.1} GiB",
+                tr("Memory"),
+                view.mem_mb / 1024.0,
+                memory_max
+            ),
             &[(&view.mem_hist, theme::accent())],
             memory_max.max(0.1),
             &format!("{memory_max:.1} GiB"),
@@ -5651,9 +5654,9 @@ fn server_charts(
             app,
             ui,
             vec2(widths[2], height),
-            tr("Network"),
             &format!(
-                "{:.2} / {:.2} MiB/s",
+                "{} • {:.2} / {:.2} MiB/s",
+                tr("Network"),
                 view.net_in / 1_048_576.0,
                 view.net_out / 1_048_576.0
             ),
@@ -5676,7 +5679,6 @@ fn server_chart(
     ui: &mut Ui,
     size: egui::Vec2,
     title: &str,
-    value: &str,
     series: &[(&[f32], Color32)],
     max: f32,
     top_label: &str,
@@ -5698,29 +5700,19 @@ fn server_chart(
     let compact = size.y < 120.0;
     painter.text(
         pos2(
-            (rect.left() + 14.0).round(),
-            (rect.top() + if compact { 11.0 } else { 13.0 }).round(),
+            (rect.left() + 12.0).round(),
+            (rect.top() + if compact { 10.0 } else { 12.0 }).round(),
         ),
         Align2::LEFT_CENTER,
         title,
-        theme::semi_font(if compact { 11.0 } else { 11.5 }),
+        theme::semi_font(if compact { 10.0 } else { 10.5 }),
         theme::text(),
     );
-    painter.text(
-        pos2(
-            (rect.left() + 14.0).round(),
-            (rect.top() + if compact { 26.0 } else { 34.0 }).round(),
-        ),
-        Align2::LEFT_CENTER,
-        value,
-        theme::regular_font(if compact { 10.0 } else { 11.0 }),
-        theme::muted(),
-    );
     if let Some((left_icon, left_color, right_icon, right_color)) = legend {
-        let y = (rect.top() + if compact { 12.0 } else { 15.0 }).round();
-        let size = 14.0;
-        let x_right = (rect.right() - 14.0 - size * 0.5).round();
-        let x_left = x_right - size - 8.0;
+        let y = (rect.top() + if compact { 11.0 } else { 13.0 }).round();
+        let size = 12.0;
+        let x_right = (rect.right() - 12.0 - size * 0.5).round();
+        let x_left = x_right - size - 6.0;
         paint_svg_in_painter(
             app,
             &painter,
@@ -5740,7 +5732,7 @@ fn server_chart(
     let graph = Rect::from_min_max(
         pos2(
             (rect.left() + 58.0).round(),
-            (rect.top() + if compact { 40.0 } else { 58.0 }).round(),
+            (rect.top() + if compact { 26.0 } else { 34.0 }).round(),
         ),
         pos2(
             (rect.right() - 14.0).round(),
