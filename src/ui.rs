@@ -4959,7 +4959,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     server_header(app, ui, inst, &view);
 
     ui.add_space(8.0);
-    let row_h = 222.0;
+    let row_h = 210.0;
     let metrics_w = 248.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
@@ -5455,7 +5455,7 @@ fn server_metric_card(
 fn server_charts(ui: &mut Ui, view: &ServerView, config: &crate::server::ServerConfig) {
     let gap = 12.0;
     let width = ((ui.available_width() - gap * 2.0) / 3.0).max(120.0);
-    let height = 156.0;
+    let height = 146.0;
     let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
     let net_max = view
         .net_in_hist
