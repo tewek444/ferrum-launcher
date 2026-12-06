@@ -5256,8 +5256,9 @@ fn server_metrics_column(
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 15.0) / 4.0).floor().clamp(26.0, 140.0);
+        let card_h = ((height - 20.0) / 5.0).floor().clamp(26.0, 140.0);
         server_controls(app, ui, inst, width, card_h, view);
+        server_settings_row(app, ui, inst, width, card_h);
         server_metric_card(
             app,
             ui,
@@ -5308,7 +5309,7 @@ fn server_controls(
     let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
     let top = (area.center().y - btn_h / 2.0).round();
     let icon_w = 32.0_f32;
-    let primary_w = (width - icon_w * 2.0 - gap * 2.0).max(60.0);
+    let primary_w = (width - icon_w - gap).max(60.0);
     let mut x = area.left().round();
     let mut next = |w: f32| {
         let rect = Rect::from_min_size(pos2(x, top), vec2(w, btn_h));
@@ -5368,16 +5369,51 @@ fn server_controls(
     {
         app.restart_server(&inst.id);
     }
-    if server_astral_icon_button(
+}
+
+fn server_settings_row(app: &mut App, ui: &mut Ui, inst: &Instance, width: f32, height: f32) {
+    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
+    let rect = Rect::from_min_size(
+        pos2(area.left().round(), (area.center().y - btn_h / 2.0).round()),
+        vec2(width.round(), btn_h),
+    );
+    let resp = ui.interact(
+        rect,
+        Id::new(("server_settings_row", rect.min.x as i32, rect.min.y as i32)),
+        Sense::click(),
+    );
+    let fill = if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    paint_astral_icon(
         app,
         ui,
-        next(icon_w),
+        Rect::from_center_size(
+            pos2((rect.left() + 17.0).round(), (rect.center().y).round()),
+            vec2(17.0, 17.0),
+        ),
         AstralIcon::Settings,
-        true,
-        "server_settings",
-    )
-    .clicked()
-    {
+        if resp.hovered() {
+            ASTRAL_WHITE
+        } else {
+            ASTRAL_PRIMARY
+        },
+    );
+    ui.painter().text(
+        pos2((rect.left() + 34.0).round(), (rect.center().y).round()),
+        Align2::LEFT_CENTER,
+        tr("Settings"),
+        theme::semi_font(11.5),
+        theme::text(),
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
         app.open_instance_settings(&inst.id);
     }
 }
@@ -5477,54 +5513,6 @@ fn server_icon_button(
             theme::text()
         } else {
             theme::muted()
-        },
-    );
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp
-}
-
-fn server_astral_icon_button(
-    app: &mut App,
-    ui: &mut Ui,
-    rect: Rect,
-    icon: AstralIcon,
-    enabled: bool,
-    salt: &str,
-) -> Response {
-    let rect = Rect::from_min_size(
-        pos2(rect.min.x.round(), rect.min.y.round()),
-        vec2(rect.width().round(), rect.height().round()),
-    );
-    let resp = ui.interact(
-        rect,
-        Id::new((salt, rect.min.x as i32, rect.min.y as i32)),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let fill = if !enabled {
-        theme::card_active()
-    } else if resp.hovered() {
-        theme::card_hover()
-    } else {
-        theme::card()
-    };
-    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
-    paint_astral_icon(
-        app,
-        ui,
-        rect.shrink(7.0),
-        icon,
-        if !enabled {
-            theme::muted()
-        } else if resp.hovered() {
-            ASTRAL_WHITE
-        } else {
-            ASTRAL_PRIMARY
         },
     );
     if enabled && resp.hovered() {
