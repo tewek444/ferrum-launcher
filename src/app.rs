@@ -429,6 +429,7 @@ pub struct App {
     pub server_restart: Option<String>,
     pub server_command: String,
     pub server_disk: Option<(String, u64, u64, Instant)>,
+    pub server_logs_cache: Option<(String, Vec<String>)>,
     pub java: Option<JavaInfo>,
     pub notice: Option<Notice>,
     pub mod_search: String,
@@ -573,6 +574,7 @@ impl App {
             server_restart: None,
             server_command: String::new(),
             server_disk: None,
+            server_logs_cache: None,
             java,
             notice: None,
             mod_search: String::new(),
@@ -2549,9 +2551,11 @@ impl App {
 
         // Check the local server process.
         let mut server_exited = None;
+        let mut last_server_logs = Vec::new();
         if let Some(server) = &mut self.server {
             match server.child.try_wait() {
                 Ok(Some(status)) => {
+                    last_server_logs = server.output(600);
                     server_exited = Some((
                         server.instance_id.clone(),
                         server.started.elapsed().as_secs(),
@@ -2564,6 +2568,7 @@ impl App {
         }
         if let Some((id, elapsed, code)) = server_exited {
             self.server = None;
+            self.server_logs_cache = Some((id.clone(), last_server_logs));
             if let Some(restart_id) = self.server_restart.take() {
                 if restart_id == id {
                     self.start_server(&id);

@@ -4920,6 +4920,11 @@ fn server_view(app: &mut App, inst: &Instance, folder: &std::path::Path) -> Serv
     let (address, gamemode) = crate::server::server_summary(folder);
     view.address = address;
     view.gamemode = gamemode;
+    if let Some((id, logs)) = app.server_logs_cache.as_ref() {
+        if id == &inst.id {
+            view.logs = logs.clone();
+        }
+    }
     let fresh = app
         .server_disk
         .as_ref()
