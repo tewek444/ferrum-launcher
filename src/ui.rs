@@ -3697,7 +3697,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
             ui.add_space(10.0);
             if app.catalog.is_none() {
                 tabs(app, ui);
-                ui.add_space(10.0);
+                ui.add_space(5.0);
             }
 
             match app.tab {
@@ -5260,8 +5260,7 @@ fn server_metrics_column(
         let card_h = ((height - controls_h * 2.0 - 20.0) / 3.0)
             .floor()
             .clamp(26.0, 140.0);
-        let last_card_h =
-            (height - controls_h * 2.0 - 20.0 - card_h * 2.0).max(26.0);
+        let last_card_h = (height - controls_h * 2.0 - 20.0 - card_h * 2.0).max(26.0);
         server_controls(app, ui, inst, width, controls_h, view);
         server_settings_row(app, ui, inst, width, controls_h);
         server_metric_card(
