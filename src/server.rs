@@ -360,7 +360,7 @@ pub fn start(
 
     let jar = if config.jar.trim().is_empty() {
         detect_jar(&folder).ok_or_else(|| {
-            "No server jar found. Put server.jar in the server folder or choose it in settings."
+            "No server jar found. Put server.jar, run.bat or run.sh in the server folder."
                 .to_owned()
         })?
     } else {
