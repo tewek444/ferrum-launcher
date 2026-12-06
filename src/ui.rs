@@ -5017,7 +5017,6 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     let folder = config.folder_path(&app.paths, inst);
     let view = server_view(app, inst, &folder);
 
-    ui.add_space(8.0);
     const CHARTS_H: f32 = 160.0;
     let row_top = ui.cursor().top();
     let row_h = ((page_bottom - 24.0 - CHARTS_H - 8.0 - row_top).floor()).max(140.0);
