@@ -5285,29 +5285,27 @@ fn server_metrics_column(
         server_controls(app, ui, inst, width, controls_h, view);
         server_settings_row(app, ui, inst, width, controls_h);
         server_address_card(app, ui, width, card_h, &view.address);
-        server_metric_card(
+        server_info_card(
             app,
             ui,
             width,
             card_h,
+            SvgIcon::Clock,
             tr("Uptime"),
             &format_uptime(view.uptime),
-            SvgIcon::Clock,
-            None,
         );
-        server_metric_card(
+        server_info_card(
             app,
             ui,
             width,
             last_card_h,
+            SvgIcon::HardDrive,
             tr("Disk"),
             &format!(
                 "{} / {}",
                 format_bytes(view.disk_used.max(1)),
                 format_bytes(view.disk_total.max(1))
             ),
-            SvgIcon::HardDrive,
-            None,
         );
     });
 }
@@ -5536,15 +5534,14 @@ fn server_icon_button(
     resp
 }
 
-fn server_metric_card(
+fn server_info_card(
     app: &mut App,
     ui: &mut Ui,
     width: f32,
     height: f32,
+    icon: SvgIcon,
     label: &str,
     value: &str,
-    icon: SvgIcon,
-    spark: Option<&[f32]>,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let rect = Rect::from_min_max(
@@ -5554,47 +5551,27 @@ fn server_metric_card(
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(9.0), theme::card());
     let center_y = ((rect.top() + rect.bottom()) * 0.5).round();
-    let icon_size = (height * 0.45).clamp(12.0, 17.0).round();
-    paint_svg_in_painter(
-        app,
-        &painter,
-        Rect::from_center_size(
-            pos2((rect.left() + 19.0).round(), center_y),
-            vec2(icon_size, icon_size),
-        ),
-        icon,
-        ASTRAL_ICON,
+    let tile = Rect::from_center_size(
+        pos2((rect.left() + 27.0).round(), center_y),
+        vec2(30.0, 30.0),
     );
-    let big = height >= 56.0;
-    let offset = if big { 11.0 } else { 7.0 };
-    let label_font = if big { 10.5 } else { 10.0 };
-    let value_font = if big { 13.0 } else { 11.5 };
-    let text_x = (rect.left() + 36.0).round();
+    painter.rect_filled(tile, Rounding::same(8.0), ASTRAL_BG);
+    paint_svg_in_painter(app, &painter, tile.shrink(7.5), icon, ASTRAL_PRIMARY);
+    let text_x = (rect.left() + 50.0).round();
     painter.text(
-        pos2(text_x, (center_y - offset).round()),
+        pos2(text_x, (center_y - 8.0).round()),
         Align2::LEFT_CENTER,
         label,
-        theme::regular_font(label_font),
+        theme::regular_font(9.5),
         theme::muted(),
     );
     painter.text(
-        pos2(text_x, (center_y + offset).round()),
+        pos2(text_x, (center_y + 8.0).round()),
         Align2::LEFT_CENTER,
         value,
-        theme::semi_font(value_font),
+        theme::semi_font(12.5),
         theme::text(),
     );
-    if let Some(data) = spark {
-        if data.len() >= 2 {
-            let graph = Rect::from_min_max(
-                pos2((rect.right() - 72.0).round(), (rect.top() + 8.0).round()),
-                pos2((rect.right() - 12.0).round(), (rect.bottom() - 8.0).round()),
-            );
-            let max = data.iter().fold(0.01f32, |acc, value| acc.max(*value));
-            let points = chart_points(data, graph, max);
-            painter.add(Shape::line(points, Stroke::new(1.3, theme::accent())));
-        }
-    }
 }
 
 fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, address: &str) {
@@ -5610,13 +5587,6 @@ fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, addr
         theme::card()
     };
     painter.rect_filled(rect, Rounding::same(9.0), fill);
-    if resp.hovered() {
-        painter.rect_stroke(
-            rect.shrink(0.5),
-            Rounding::same(8.5),
-            Stroke::new(1.0, theme::border()),
-        );
-    }
     let center_y = ((rect.top() + rect.bottom()) * 0.5).round();
     let tile = Rect::from_center_size(
         pos2((rect.left() + 27.0).round(), center_y),
