@@ -5017,7 +5017,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     const CHARTS_H: f32 = 160.0;
     let row_top = ui.cursor().top();
     let row_h = ((page_bottom - 24.0 - CHARTS_H - 8.0 - row_top).floor()).max(140.0);
-    let metrics_w = 248.0;
+    let metrics_w = (((ui.available_width() - 24.0) / 3.0).floor()).max(120.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         let console_w = (ui.available_width() - metrics_w - 12.0).max(220.0);
