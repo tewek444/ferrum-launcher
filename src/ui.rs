@@ -5285,6 +5285,8 @@ fn server_console(app: &mut App, ui: &mut Ui, width: f32, height: f32, view: &Se
             [ui.available_width().max(60.0), 24.0],
             egui::TextEdit::singleline(&mut app.server_command)
                 .frame(false)
+                .vertical_align(Align::Center)
+                .margin(Margin::ZERO)
                 .hint_text(tr("Type a command…"))
                 .font(theme::mono_font(12.0)),
         );
