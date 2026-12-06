@@ -5020,16 +5020,21 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     const CHARTS_H: f32 = 160.0;
     let row_top = ui.cursor().top();
     let row_h = ((page_bottom - 24.0 - CHARTS_H - 8.0 - row_top).floor()).max(140.0);
-    let metrics_w = (((ui.available_width() - 24.0) / 3.0).floor()).max(120.0);
+    let total = ui.available_width();
+    let usable = (total - 24.0).max(360.0);
+    let base = (usable / 3.0).floor();
+    let rem = (usable - base * 3.0).round();
+    let chart_widths = [base, base, base + rem];
+    let metrics_w = chart_widths[2];
+    let console_w = chart_widths[0] + 12.0 + chart_widths[1];
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let console_w = (ui.available_width() - metrics_w - 12.0).max(220.0);
         server_console(app, ui, console_w, row_h, &view);
         server_metrics_column(app, ui, metrics_w, row_h, &inst, &view, &config);
     });
 
     ui.add_space(8.0);
-    server_charts(ui, &view, &config, CHARTS_H);
+    server_charts(ui, &view, &config, CHARTS_H, chart_widths);
 
     if view.running {
         ui.ctx()
@@ -5590,9 +5595,9 @@ fn server_charts(
     view: &ServerView,
     config: &crate::server::ServerConfig,
     height: f32,
+    widths: [f32; 3],
 ) {
     let gap = 12.0;
-    let width = (((ui.available_width() - gap * 2.0) / 3.0).floor()).max(120.0);
     let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
     let net_max = view
         .net_in_hist
@@ -5604,7 +5609,7 @@ fn server_charts(
         ui.spacing_mut().item_spacing.x = gap;
         server_chart(
             ui,
-            vec2(width, height),
+            vec2(widths[0], height),
             tr("CPU load"),
             &format!("{:.2}%", view.cpu),
             &[(&view.cpu_hist, theme::accent())],
@@ -5615,7 +5620,7 @@ fn server_charts(
         );
         server_chart(
             ui,
-            vec2(width, height),
+            vec2(widths[1], height),
             tr("Memory"),
             &format!("{:.2} / {:.1} GiB", view.mem_mb / 1024.0, memory_max),
             &[(&view.mem_hist, theme::accent())],
@@ -5633,7 +5638,7 @@ fn server_charts(
         };
         server_chart(
             ui,
-            vec2(width, height),
+            vec2(widths[2], height),
             tr("Network"),
             &format!(
                 "{:.2} / {:.2} MiB/s",
