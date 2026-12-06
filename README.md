@@ -19,9 +19,14 @@ Pure-Rust Minecraft launcher with an AstralRinth-like interface. No Electron, no
   and AstralRinth profiles are read from their SQLite `app.db`. Migration can be skipped.
 - Per-instance memory, Java, JVM/game arguments, env vars, resolution, fullscreen and hooks.
 - Multiple simultaneous installations (up to 3) with resumable `jobs.json`.
-- **Local server** tab: start / stop / kill, console with coloured logs, server folder,
-  server jar or `run.bat` / `run.sh`, Java, memory, JVM/server arguments, EULA,
-  and server-side mods / resource packs / shaders / datapacks toggles.
+- **Local server** tab: start / restart / stop, console with coloured logs and
+  command input, address/uptime/CPU/memory/disk/network cards and live
+  CPU / memory / network charts, server folder, server jar or `run.bat` /
+  `run.sh`, Java, memory, JVM/server arguments, EULA, and server-side mods /
+  resource packs / shaders / datapacks toggles.
+- Single-instance window: launching the launcher again focuses the running one.
+- Optional minimize to the system tray with a single-click restore and an
+  Open / Close context menu.
 - Worlds list with quick play, folder open and deletion.
 - Coloured live logs and log copying.
 - Offline accounts: add, switch, rename, remove.

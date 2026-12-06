@@ -4849,8 +4849,925 @@ fn worlds_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
 }
 
-fn server_tab(_app: &mut App, _ui: &mut Ui, _inst: &Instance) {
-    // Local server UI is intentionally empty.
+struct ServerView {
+    instance_id: String,
+    running: bool,
+    blocked: bool,
+    address: String,
+    gamemode: String,
+    uptime: u64,
+    cpu: f32,
+    mem_mb: f64,
+    net_in: f64,
+    net_out: f64,
+    disk_used: u64,
+    disk_total: u64,
+    cpu_hist: Vec<f32>,
+    mem_hist: Vec<f32>,
+    net_in_hist: Vec<f32>,
+    net_out_hist: Vec<f32>,
+    logs: Vec<String>,
+}
+
+fn server_view(app: &mut App, inst: &Instance, folder: &std::path::Path) -> ServerView {
+    let mut view = ServerView {
+        instance_id: inst.id.clone(),
+        running: false,
+        blocked: false,
+        address: String::new(),
+        gamemode: String::new(),
+        uptime: 0,
+        cpu: 0.0,
+        mem_mb: 0.0,
+        net_in: 0.0,
+        net_out: 0.0,
+        disk_used: 0,
+        disk_total: 0,
+        cpu_hist: Vec::new(),
+        mem_hist: Vec::new(),
+        net_in_hist: Vec::new(),
+        net_out_hist: Vec::new(),
+        logs: Vec::new(),
+    };
+
+    if let Some(server) = app
+        .server
+        .as_mut()
+        .filter(|server| server.instance_id == inst.id)
+    {
+        server.sample();
+        view.running = true;
+        view.uptime = server.started.elapsed().as_secs();
+        view.address = server.metrics.address.clone();
+        view.gamemode = server.metrics.gamemode.clone();
+        view.cpu = server.metrics.cpu;
+        view.mem_mb = server.metrics.mem_mb;
+        view.net_in = server.metrics.net_in;
+        view.net_out = server.metrics.net_out;
+        view.disk_used = server.metrics.disk_used;
+        view.disk_total = server.metrics.disk_total;
+        for point in &server.metrics.history {
+            view.cpu_hist.push(point.cpu);
+            view.mem_hist.push(point.mem_mb);
+            view.net_in_hist.push(point.net_in);
+            view.net_out_hist.push(point.net_out);
+        }
+        view.logs = server.output(600);
+        return view;
+    }
+
+    view.blocked = app.server.is_some();
+    let (address, gamemode) = crate::server::server_summary(folder);
+    view.address = address;
+    view.gamemode = gamemode;
+    let fresh = app
+        .server_disk
+        .as_ref()
+        .map(|(id, _, _, at)| id == &inst.id && at.elapsed().as_secs() < 5)
+        .unwrap_or(false);
+    if fresh {
+        if let Some((_, used, total, _)) = app.server_disk.as_ref() {
+            view.disk_used = *used;
+            view.disk_total = *total;
+        }
+    } else {
+        let used = crate::server::folder_size(folder);
+        let total = crate::win::disk_space(folder)
+            .map(|(total, _free)| total)
+            .unwrap_or(0);
+        app.server_disk = Some((inst.id.clone(), used, total, std::time::Instant::now()));
+        view.disk_used = used;
+        view.disk_total = total;
+    }
+    view
+}
+
+fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    let config = crate::server::ServerConfig::load(&app.paths, inst);
+    let folder = config.folder_path(&app.paths, inst);
+    let view = server_view(app, inst, &folder);
+
+    server_header(app, ui, inst, &view);
+    if app.server_settings_open
+        && app
+            .server_config_draft
+            .as_ref()
+            .map(|(id, _)| id == &inst.id)
+            .unwrap_or(false)
+    {
+        ui.add_space(10.0);
+        server_settings_panel(app, ui, inst, &config);
+    }
+
+    ui.add_space(12.0);
+    let metrics_w = 248.0;
+    let gap = 12.0;
+    let row_h = 344.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        let console_w = (ui.available_width() - metrics_w - gap).max(220.0);
+        server_console(app, ui, console_w, row_h, &view);
+        server_metrics_column(ui, metrics_w, &view, &config);
+    });
+
+    ui.add_space(12.0);
+    server_charts(ui, &view, &config);
+
+    if view.running {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(700));
+    }
+}
+
+fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView) {
+    egui::Frame::none()
+        .fill(theme::panel())
+        .stroke(Stroke::new(1.0, theme::border_soft()))
+        .rounding(Rounding::same(11.0))
+        .inner_margin(Margin::symmetric(16.0, 14.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(icon_rect, Rounding::same(12.0), ASTRAL_CHIP_ACTIVE);
+                paint_icon(
+                    ui.painter(),
+                    icon_rect.shrink(15.0),
+                    Icon::Server,
+                    theme::accent(),
+                    1.8,
+                );
+                ui.add_space(14.0);
+                let buttons_w = 96.0 + 106.0 + 96.0 + 34.0 + 8.0 * 4.0;
+                let text_w = (ui.available_width() - buttons_w).max(56.0);
+                ui.allocate_ui_with_layout(
+                    vec2(text_w, 56.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("{} — {}", inst.name, tr("Local server")))
+                                    .font(theme::bold_font(19.0))
+                                    .color(theme::text()),
+                            )
+                            .truncate(),
+                        );
+                        ui.add_space(2.0);
+                        let loader = if inst.loader == Loader::Vanilla {
+                            String::new()
+                        } else if inst.loader_version.is_empty() {
+                            inst.loader.name().to_owned()
+                        } else {
+                            format!("{} {}", inst.loader.name(), inst.loader_version)
+                        };
+                        let gamemode = translate_gamemode(&view.gamemode);
+                        let meta = if loader.is_empty() {
+                            format!("Minecraft {}  •  {}", inst.mc, gamemode)
+                        } else {
+                            format!("Minecraft {}  •  {}  •  {}", inst.mc, loader, gamemode)
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(meta)
+                                    .font(theme::regular_font(12.0))
+                                    .color(theme::muted()),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if server_action_button(
+                        ui,
+                        &format!("■  {}", tr("Stop")),
+                        96.0,
+                        theme::red(),
+                        Color32::WHITE,
+                        false,
+                        view.running,
+                        "server_stop",
+                    )
+                    .clicked()
+                    {
+                        app.stop_server();
+                    }
+                    if server_action_button(
+                        ui,
+                        &format!("↻  {}", tr("Restart")),
+                        106.0,
+                        theme::card(),
+                        theme::text(),
+                        true,
+                        view.running,
+                        "server_restart",
+                    )
+                    .clicked()
+                    {
+                        app.restart_server(&inst.id);
+                    }
+                    if server_action_button(
+                        ui,
+                        &format!("▶  {}", tr("Start")),
+                        96.0,
+                        theme::accent(),
+                        theme::on_accent(),
+                        false,
+                        !view.running && !view.blocked,
+                        "server_start",
+                    )
+                    .clicked()
+                    {
+                        app.start_server(&inst.id);
+                    }
+                    let (gear_rect, gear) =
+                        ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                    let gear_fill = if gear.hovered() {
+                        theme::card_hover()
+                    } else {
+                        theme::card()
+                    };
+                    ui.painter()
+                        .rect_filled(gear_rect, Rounding::same(8.0), gear_fill);
+                    paint_astral_icon(
+                        app,
+                        ui,
+                        gear_rect.shrink(8.0),
+                        AstralIcon::Settings,
+                        if gear.hovered() {
+                            ASTRAL_WHITE
+                        } else {
+                            ASTRAL_PRIMARY
+                        },
+                    );
+                    if gear.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if gear.clicked() {
+                        app.open_server_settings(&inst.id);
+                    }
+                });
+            });
+        });
+}
+
+fn server_action_button(
+    ui: &mut Ui,
+    label: &str,
+    width: f32,
+    fill: Color32,
+    fg: Color32,
+    border: bool,
+    enabled: bool,
+    salt: &str,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(width, 36.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if !enabled {
+        theme::card_active()
+    } else if resp.hovered() {
+        fill.gamma_multiply(1.12)
+    } else {
+        fill
+    };
+    let fg = if enabled { fg } else { theme::muted() };
+    if border {
+        rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    } else {
+        ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::semi_font(12.5),
+        fg,
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let _ = salt;
+    resp
+}
+
+fn server_console(app: &mut App, ui: &mut Ui, width: f32, height: f32, view: &ServerView) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, Rounding::same(10.0), server_console_bg());
+    painter.rect_stroke(
+        rect,
+        Rounding::same(10.0),
+        Stroke::new(1.0, theme::border_soft()),
+    );
+
+    let log_rect = Rect::from_min_max(
+        rect.min + vec2(12.0, 10.0),
+        pos2(rect.right() - 12.0, rect.bottom() - 44.0),
+    );
+    let mut log_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(log_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    log_ui.set_clip_rect(log_rect);
+    ScrollArea::vertical()
+        .id_salt(("server_console", &view.instance_id))
+        .auto_shrink([false, false])
+        .stick_to_bottom(true)
+        .show(&mut log_ui, |ui| {
+            ui.set_width(log_rect.width());
+            if view.logs.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(tr(
+                        "Server console is empty. Start the server to see logs here.",
+                    ))
+                    .font(theme::regular_font(12.0))
+                    .color(theme::muted()),
+                );
+            } else {
+                ui.add(
+                    egui::Label::new(server_log_job(&view.logs))
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            }
+        });
+
+    let divider_y = rect.bottom() - 42.0;
+    painter.hline(
+        rect.x_range().shrink(12.0),
+        divider_y,
+        Stroke::new(1.0, theme::border_soft()),
+    );
+    let input_rect = Rect::from_min_max(
+        pos2(rect.left() + 14.0, divider_y + 6.0),
+        pos2(rect.right() - 14.0, rect.bottom() - 7.0),
+    );
+    let mut input_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(input_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    input_ui.set_clip_rect(input_rect);
+    input_ui.horizontal_centered(|ui| {
+        ui.label(
+            RichText::new("›")
+                .font(theme::mono_font(15.0))
+                .color(theme::accent()),
+        );
+        let edit = ui.add_sized(
+            [ui.available_width().max(60.0), 24.0],
+            egui::TextEdit::singleline(&mut app.server_command)
+                .frame(false)
+                .hint_text(tr("Type a command…"))
+                .font(theme::mono_font(12.0)),
+        );
+        if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let command = app.server_command.trim().to_owned();
+            if !command.is_empty() {
+                if view.running {
+                    app.send_server_command(&command);
+                    app.server_command.clear();
+                }
+                edit.request_focus();
+            }
+        }
+    });
+}
+
+fn server_log_job(lines: &[String]) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let font = theme::mono_font(11.5);
+    for line in lines {
+        let level = ["ERROR", "FATAL", "WARN", "INFO"]
+            .iter()
+            .find_map(|level| line.find(level).map(|pos| (pos, *level)));
+        if let Some((pos, level)) = level {
+            let color = match level {
+                "ERROR" | "FATAL" => theme::red(),
+                "WARN" => theme::yellow(),
+                _ => Color32::from_rgb(96, 165, 250),
+            };
+            job.append(
+                &line[..pos],
+                0.0,
+                egui::TextFormat {
+                    font_id: font.clone(),
+                    color: theme::dim(),
+                    ..Default::default()
+                },
+            );
+            job.append(
+                level,
+                0.0,
+                egui::TextFormat {
+                    font_id: font.clone(),
+                    color,
+                    ..Default::default()
+                },
+            );
+            job.append(
+                &line[pos + level.len()..],
+                0.0,
+                egui::TextFormat {
+                    font_id: font.clone(),
+                    color: theme::text(),
+                    ..Default::default()
+                },
+            );
+        } else {
+            job.append(
+                line,
+                0.0,
+                egui::TextFormat {
+                    font_id: font.clone(),
+                    color: theme::text(),
+                    ..Default::default()
+                },
+            );
+        }
+        job.append(
+            "\n",
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color: theme::text(),
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
+
+fn server_metrics_column(
+    ui: &mut Ui,
+    width: f32,
+    view: &ServerView,
+    config: &crate::server::ServerConfig,
+) {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let card_h = 44.0;
+        let memory_total = (config.memory_mb.max(1024) as f64) / 1024.0;
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("Address"),
+            &view.address,
+            ServerMetricIcon::Wifi,
+            None,
+        );
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("Uptime"),
+            &format_uptime(view.uptime),
+            ServerMetricIcon::Clock,
+            None,
+        );
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("CPU load"),
+            &format!("{:.2}%", view.cpu),
+            ServerMetricIcon::Cpu,
+            Some(&view.cpu_hist),
+        );
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("Memory"),
+            &format!("{:.2} GiB / {:.1} GiB", view.mem_mb / 1024.0, memory_total),
+            ServerMetricIcon::Memory,
+            None,
+        );
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("Disk"),
+            &format!(
+                "{} / {}",
+                format_bytes(view.disk_used.max(1)),
+                format_bytes(view.disk_total.max(1))
+            ),
+            ServerMetricIcon::Disk,
+            None,
+        );
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("Network (inbound)"),
+            &format_rate(view.net_in),
+            ServerMetricIcon::Download,
+            Some(&view.net_in_hist),
+        );
+        server_metric_card(
+            ui,
+            width,
+            card_h,
+            tr("Network (outbound)"),
+            &format_rate(view.net_out),
+            ServerMetricIcon::Upload,
+            Some(&view.net_out_hist),
+        );
+    });
+}
+
+fn server_metric_card(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    label: &str,
+    value: &str,
+    icon: ServerMetricIcon,
+    spark: Option<&[f32]>,
+) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, Rounding::same(9.0), theme::card());
+    paint_server_metric_icon(
+        &painter,
+        Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(18.0, 18.0)),
+        icon,
+        ASTRAL_ICON,
+    );
+    painter.text(
+        pos2(rect.left() + 40.0, rect.top() + 11.0),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular_font(10.5),
+        theme::muted(),
+    );
+    painter.text(
+        pos2(rect.left() + 40.0, rect.top() + 29.0),
+        Align2::LEFT_CENTER,
+        value,
+        theme::semi_font(12.5),
+        theme::text(),
+    );
+    if let Some(data) = spark {
+        if data.len() >= 2 {
+            let graph = Rect::from_min_max(
+                pos2(rect.right() - 72.0, rect.top() + 12.0),
+                pos2(rect.right() - 12.0, rect.bottom() - 12.0),
+            );
+            let max = data.iter().fold(0.01f32, |acc, value| acc.max(*value));
+            let points = chart_points(data, graph, max);
+            painter.add(Shape::line(points, Stroke::new(1.3, theme::accent())));
+        }
+    }
+}
+
+fn server_charts(ui: &mut Ui, view: &ServerView, config: &crate::server::ServerConfig) {
+    let gap = 12.0;
+    let width = ((ui.available_width() - gap * 2.0) / 3.0).max(120.0);
+    let height = 158.0;
+    let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
+    let net_max = view
+        .net_in_hist
+        .iter()
+        .chain(view.net_out_hist.iter())
+        .fold(0.05f32, |acc, value| acc.max(*value))
+        * 1.25;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        server_chart(
+            ui,
+            vec2(width, height),
+            tr("CPU load"),
+            &format!("{:.2}%", view.cpu),
+            &[(&view.cpu_hist, theme::accent())],
+            100.0,
+            "100.00%",
+            "0.00%",
+            None,
+        );
+        server_chart(
+            ui,
+            vec2(width, height),
+            tr("Memory"),
+            &format!("{:.2} / {:.1} GiB", view.mem_mb / 1024.0, memory_max),
+            &[(&view.mem_hist, theme::accent())],
+            memory_max.max(0.1),
+            &format!("{memory_max:.1} GiB"),
+            "0 MiB",
+            None,
+        );
+        let net_in = Color32::from_rgb(34, 211, 238);
+        let net_out = Color32::from_rgb(250, 204, 21);
+        let net_top = if net_max < 10.0 {
+            format!("{net_max:.2} MiB/s")
+        } else {
+            format!("{net_max:.0} MiB/s")
+        };
+        server_chart(
+            ui,
+            vec2(width, height),
+            tr("Network"),
+            &format!(
+                "{:.2} / {:.2} MiB/s",
+                view.net_in / 1_048_576.0,
+                view.net_out / 1_048_576.0
+            ),
+            &[(&view.net_in_hist, net_in), (&view.net_out_hist, net_out)],
+            net_max,
+            &net_top,
+            "0 MiB/s",
+            Some((tr("In"), net_in, tr("Out"), net_out)),
+        );
+    });
+}
+
+fn server_chart(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    title: &str,
+    value: &str,
+    series: &[(&[f32], Color32)],
+    max: f32,
+    top_label: &str,
+    bottom_label: &str,
+    legend: Option<(&str, Color32, &str, Color32)>,
+) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, Rounding::same(10.0), theme::card());
+    painter.rect_stroke(
+        rect,
+        Rounding::same(10.0),
+        Stroke::new(1.0, theme::border_soft()),
+    );
+    painter.text(
+        pos2(rect.left() + 14.0, rect.top() + 13.0),
+        Align2::LEFT_CENTER,
+        title,
+        theme::semi_font(13.0),
+        theme::text(),
+    );
+    painter.text(
+        pos2(rect.left() + 14.0, rect.top() + 34.0),
+        Align2::LEFT_CENTER,
+        value,
+        theme::regular_font(11.0),
+        theme::muted(),
+    );
+    if let Some((left, left_color, right, right_color)) = legend {
+        let y = rect.top() + 15.0;
+        let right_text = painter.text(
+            pos2(rect.right() - 14.0, y),
+            Align2::RIGHT_CENTER,
+            right,
+            theme::regular_font(10.5),
+            theme::muted(),
+        );
+        painter.circle_filled(pos2(right_text.left() - 8.0, y), 3.0, right_color);
+        let left_text = painter.text(
+            pos2(right_text.left() - 20.0, y),
+            Align2::RIGHT_CENTER,
+            left,
+            theme::regular_font(10.5),
+            theme::muted(),
+        );
+        painter.circle_filled(pos2(left_text.left() - 8.0, y), 3.0, left_color);
+    }
+
+    let graph = Rect::from_min_max(
+        pos2(rect.left() + 62.0, rect.top() + 58.0),
+        pos2(rect.right() - 14.0, rect.bottom() - 18.0),
+    );
+    for i in 0..=2 {
+        let t = i as f32 / 2.0;
+        painter.hline(
+            graph.x_range(),
+            graph.bottom() - graph.height() * t,
+            Stroke::new(1.0, theme::border_soft()),
+        );
+    }
+    painter.text(
+        pos2(rect.left() + 14.0, graph.top()),
+        Align2::LEFT_CENTER,
+        top_label,
+        theme::regular_font(10.0),
+        theme::dim(),
+    );
+    painter.text(
+        pos2(rect.left() + 14.0, graph.bottom()),
+        Align2::LEFT_CENTER,
+        bottom_label,
+        theme::regular_font(10.0),
+        theme::dim(),
+    );
+    for (data, color) in series {
+        if data.len() >= 2 {
+            let points = chart_points(data, graph, max);
+            let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 26);
+            let mut mesh = Mesh::default();
+            for point in &points {
+                mesh.colored_vertex(*point, fill);
+            }
+            for point in &points {
+                mesh.colored_vertex(pos2(point.x, graph.bottom()), fill);
+            }
+            let count = points.len() as u32;
+            for index in 0..count.saturating_sub(1) {
+                mesh.add_triangle(index, index + 1, count + index);
+                mesh.add_triangle(index + 1, count + index + 1, count + index);
+            }
+            painter.add(Shape::mesh(mesh));
+            painter.add(Shape::line(points, Stroke::new(1.6, *color)));
+        } else if let Some(last) = data.last() {
+            let y = graph.bottom() - graph.height() * (last / max.max(0.001)).clamp(0.0, 1.0);
+            painter.circle_filled(pos2(graph.right(), y), 2.0, *color);
+        }
+    }
+}
+
+fn chart_points(data: &[f32], rect: Rect, max: f32) -> Vec<egui::Pos2> {
+    let max = max.max(0.001);
+    let count = data.len();
+    data.iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let t = if count <= 1 {
+                1.0
+            } else {
+                index as f32 / (count - 1) as f32
+            };
+            pos2(
+                rect.left() + rect.width() * t,
+                rect.bottom() - rect.height() * (*value / max).clamp(0.0, 1.0),
+            )
+        })
+        .collect()
+}
+
+fn format_uptime(secs: u64) -> String {
+    format!(
+        "{:02}h {:02}m {:02}s",
+        secs / 3600,
+        (secs / 60) % 60,
+        secs % 60
+    )
+}
+
+fn format_rate(bytes_per_second: f64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    if bytes_per_second >= MIB {
+        format!("{:.2} MiB/s", bytes_per_second / MIB)
+    } else if bytes_per_second >= KIB {
+        format!("{:.1} KiB/s", bytes_per_second / KIB)
+    } else {
+        "0.0 KiB/s".to_owned()
+    }
+}
+
+fn translate_gamemode(value: &str) -> String {
+    match value.to_ascii_lowercase().as_str() {
+        "survival" => tr("Survival").to_owned(),
+        "creative" => tr("Creative").to_owned(),
+        "adventure" => tr("Adventure").to_owned(),
+        "spectator" => tr("Spectator").to_owned(),
+        _ => value.to_owned(),
+    }
+}
+
+fn server_console_bg() -> Color32 {
+    if theme::is_light() {
+        Color32::from_rgb(248, 249, 252)
+    } else {
+        Color32::from_rgb(10, 10, 12)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ServerMetricIcon {
+    Wifi,
+    Clock,
+    Cpu,
+    Memory,
+    Disk,
+    Download,
+    Upload,
+}
+
+fn paint_server_metric_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    icon: ServerMetricIcon,
+    color: Color32,
+) {
+    let stroke = Stroke::new(1.5, color);
+    match icon {
+        ServerMetricIcon::Clock => paint_icon(painter, rect, Icon::Clock, color, 1.5),
+        ServerMetricIcon::Download => paint_icon(painter, rect, Icon::Download, color, 1.5),
+        ServerMetricIcon::Upload => paint_icon(painter, rect, Icon::Upload, color, 1.5),
+        ServerMetricIcon::Wifi => {
+            let c = rect.center();
+            let r = rect.width() / 2.0;
+            painter.circle_filled(c + vec2(0.0, r * 0.55), r * 0.13, color);
+            for i in 0..2 {
+                let radius = r * (0.55 + 0.38 * i as f32);
+                let points: Vec<egui::Pos2> = (0..=10)
+                    .map(|step| {
+                        let angle = -std::f32::consts::FRAC_PI_2 - 0.9 + 1.8 * step as f32 / 10.0;
+                        c + vec2(angle.cos() * radius, angle.sin() * radius + r * 0.12)
+                    })
+                    .collect();
+                painter.add(Shape::line(points, Stroke::new(1.4, color)));
+            }
+        }
+        ServerMetricIcon::Cpu => {
+            let body = Rect::from_center_size(rect.center(), rect.size() * 0.62);
+            painter.rect_stroke(body, Rounding::same(2.0), stroke);
+            painter.rect_stroke(body.shrink(3.0), Rounding::same(1.0), stroke);
+            let c = rect.center();
+            let half = rect.width() * 0.31;
+            for offset in [-0.5f32, 0.0, 0.5] {
+                let delta = rect.width() * 0.2 * offset;
+                painter.line_segment(
+                    [
+                        pos2(c.x + delta, c.y - half - 2.0),
+                        pos2(c.x + delta, c.y - half),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        pos2(c.x + delta, c.y + half),
+                        pos2(c.x + delta, c.y + half + 2.0),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        pos2(c.x - half - 2.0, c.y + delta),
+                        pos2(c.x - half, c.y + delta),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        pos2(c.x + half, c.y + delta),
+                        pos2(c.x + half + 2.0, c.y + delta),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        ServerMetricIcon::Memory => {
+            let body = Rect::from_center_size(rect.center() + vec2(0.0, -1.0), rect.size() * 0.72);
+            painter.rect_stroke(body, Rounding::same(2.0), stroke);
+            let inner = body.shrink(3.0);
+            for i in 0..3 {
+                let x = inner.left() + inner.width() * (i as f32 + 0.5) / 3.0;
+                painter.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], stroke);
+            }
+            let c = rect.center();
+            for offset in [-0.5f32, 0.0, 0.5] {
+                let x = c.x + rect.width() * 0.22 * offset;
+                painter.line_segment(
+                    [pos2(x, body.bottom()), pos2(x, body.bottom() + 2.5)],
+                    stroke,
+                );
+            }
+        }
+        ServerMetricIcon::Disk => {
+            let body = Rect::from_center_size(
+                rect.center(),
+                vec2(rect.width() * 0.82, rect.height() * 0.62),
+            );
+            painter.rect_stroke(body, Rounding::same(3.0), stroke);
+            painter.circle_stroke(
+                pos2(body.center().x, body.center().y - rect.height() * 0.08),
+                rect.width() * 0.12,
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    pos2(body.left() + 3.0, body.bottom() - 3.0),
+                    pos2(body.right() - 3.0, body.bottom() - 3.0),
+                ],
+                stroke,
+            );
+        }
+    }
 }
 
 fn server_settings_panel(

@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ServerConfig {
@@ -91,6 +91,157 @@ impl ServerConfig {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct MetricPoint {
+    pub cpu: f32,
+    pub mem_mb: f32,
+    pub net_in: f32,
+    pub net_out: f32,
+}
+
+pub struct ServerMetrics {
+    pub address: String,
+    pub gamemode: String,
+    pub cpu: f32,
+    pub mem_mb: f64,
+    pub net_in: f64,
+    pub net_out: f64,
+    pub disk_used: u64,
+    pub disk_total: u64,
+    pub history: VecDeque<MetricPoint>,
+    previous: Option<(u64, u64, u64)>,
+    sampled_at: Instant,
+    disk_at: Instant,
+}
+
+pub fn server_summary(folder: &Path) -> (String, String) {
+    let props = read_properties(folder);
+    let port = props
+        .get("server-port")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("25565");
+    let ip = props
+        .get("server-ip")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty() && *value != "0.0.0.0")
+        .unwrap_or("localhost");
+    let gamemode = props
+        .get("gamemode")
+        .map(|value| capitalize(value.trim()))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "Survival".to_owned());
+    (format!("{ip}:{port}"), gamemode)
+}
+
+impl ServerMetrics {
+    pub fn new(folder: &Path) -> Self {
+        let (address, gamemode) = server_summary(folder);
+        let disk_total = crate::win::disk_space(folder)
+            .map(|(total, _free)| total)
+            .unwrap_or(0);
+        Self {
+            address,
+            gamemode,
+            cpu: 0.0,
+            mem_mb: 0.0,
+            net_in: 0.0,
+            net_out: 0.0,
+            disk_used: 0,
+            disk_total,
+            history: VecDeque::with_capacity(120),
+            previous: None,
+            sampled_at: Instant::now() - Duration::from_secs(5),
+            disk_at: Instant::now() - Duration::from_secs(5),
+        }
+    }
+
+    pub fn sample(&mut self, root_pid: u32, folder: &Path) {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.sampled_at).as_secs_f64();
+        if elapsed < 0.9 {
+            return;
+        }
+        self.sampled_at = now;
+        if let Some(stats) = crate::win::process_tree_stats(root_pid) {
+            if let Some((prev_cpu, prev_read, prev_write)) = self.previous {
+                let cores = std::thread::available_parallelism()
+                    .map(|value| value.get() as f64)
+                    .unwrap_or(1.0);
+                let cpu_seconds = stats
+                    .cpu_ticks
+                    .saturating_sub(prev_cpu)
+                    .min(10_000_000 * 60) as f64
+                    / 10_000_000.0;
+                self.cpu = (cpu_seconds / elapsed / cores * 100.0).clamp(0.0, 100.0) as f32;
+                self.net_in = stats.io_read.saturating_sub(prev_read) as f64 / elapsed;
+                self.net_out = stats.io_write.saturating_sub(prev_write) as f64 / elapsed;
+            }
+            self.mem_mb = stats.mem_bytes as f64 / 1_048_576.0;
+            self.previous = Some((stats.cpu_ticks, stats.io_read, stats.io_write));
+        }
+        if now.duration_since(self.disk_at).as_secs() >= 5 {
+            self.disk_at = now;
+            self.disk_used = folder_size(folder);
+            if let Some((total, _free)) = crate::win::disk_space(folder) {
+                self.disk_total = total;
+            }
+        }
+        if self.history.len() >= 120 {
+            self.history.pop_front();
+        }
+        self.history.push_back(MetricPoint {
+            cpu: self.cpu,
+            mem_mb: self.mem_mb as f32,
+            net_in: (self.net_in / 1_048_576.0) as f32,
+            net_out: (self.net_out / 1_048_576.0) as f32,
+        });
+    }
+}
+
+fn capitalize(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn read_properties(folder: &Path) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(text) = std::fs::read_to_string(folder.join("server.properties")) else {
+        return map;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            map.insert(key.trim().to_owned(), value.trim().to_owned());
+        }
+    }
+    map
+}
+
+pub fn folder_size(path: &Path) -> u64 {
+    let Ok(read) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in read.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            total = total.saturating_add(folder_size(&entry.path()));
+        } else if file_type.is_file() {
+            total = total.saturating_add(entry.metadata().map(|meta| meta.len()).unwrap_or(0));
+        }
+    }
+    total
+}
+
 pub struct RunningServer {
     pub instance_id: String,
     pub child: Child,
@@ -98,6 +249,8 @@ pub struct RunningServer {
     pub logs: Arc<Mutex<VecDeque<String>>>,
     pub started: Instant,
     pub folder: PathBuf,
+    pub pid: u32,
+    pub metrics: ServerMetrics,
 }
 
 impl RunningServer {
@@ -107,6 +260,17 @@ impl RunningServer {
             return Vec::new();
         };
         logs.iter().rev().take(limit).rev().cloned().collect()
+    }
+
+    pub fn send_command(&mut self, command: &str) {
+        if let Some(stdin) = self.stdin.as_mut() {
+            let _ = writeln!(stdin, "{command}");
+            let _ = stdin.flush();
+        }
+    }
+
+    pub fn sample(&mut self) {
+        self.metrics.sample(self.pid, &self.folder);
     }
 
     pub fn request_stop(&mut self) {
@@ -276,6 +440,7 @@ pub fn start(
     crate::win::hide_console(&mut command);
 
     let mut child = command.spawn().map_err(|e| format!("start server: {e}"))?;
+    let pid = child.id();
     let stdin = child.stdin.take();
     let logs = Arc::new(Mutex::new(VecDeque::with_capacity(2000)));
     if let Some(stdout) = child.stdout.take() {
@@ -292,7 +457,9 @@ pub fn start(
         stdin,
         logs,
         started: Instant::now(),
+        metrics: ServerMetrics::new(&folder),
         folder,
+        pid,
     })
 }
 

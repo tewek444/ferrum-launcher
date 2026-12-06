@@ -10,6 +10,286 @@ pub fn hide_console(cmd: &mut std::process::Command) {
 pub fn hide_console(_cmd: &mut std::process::Command) {}
 
 #[cfg(windows)]
+mod process_stats {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    impl FileTime {
+        fn value(self) -> u64 {
+            ((self.high as u64) << 32) | self.low as u64
+        }
+    }
+
+    #[repr(C)]
+    struct MemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operations: u64,
+        write_operations: u64,
+        other_operations: u64,
+        read_bytes: u64,
+        write_bytes: u64,
+        other_bytes: u64,
+    }
+
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        default_heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        exe: [u16; 260],
+    }
+
+    const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
+    const PROCESS_VM_READ: u32 = 0x0010;
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn CloseHandle(handle: Handle) -> i32;
+        fn GetProcessTimes(
+            handle: Handle,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+        fn GetProcessIoCounters(handle: Handle, counters: *mut IoCounters) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_available: *mut u64,
+            total: *mut u64,
+            total_free: *mut u64,
+        ) -> i32;
+    }
+
+    #[link(name = "psapi")]
+    extern "system" {
+        fn GetProcessMemoryInfo(handle: Handle, counters: *mut MemoryCounters, bytes: u32) -> i32;
+    }
+
+    pub struct ProcStats {
+        pub cpu_ticks: u64,
+        pub mem_bytes: u64,
+        pub io_read: u64,
+        pub io_write: u64,
+    }
+
+    fn process_table() -> Vec<(u32, u32)> {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            return Vec::new();
+        }
+        let mut entries = Vec::new();
+        let mut entry = ProcessEntry {
+            size: std::mem::size_of::<ProcessEntry>() as u32,
+            usage: 0,
+            pid: 0,
+            default_heap: 0,
+            module: 0,
+            threads: 0,
+            parent: 0,
+            priority: 0,
+            flags: 0,
+            exe: [0; 260],
+        };
+        let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+        while ok {
+            entries.push((entry.pid, entry.parent));
+            entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+            ok = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+        }
+        unsafe {
+            CloseHandle(snapshot);
+        }
+        entries
+    }
+
+    fn process_stats(pid: u32) -> Option<ProcStats> {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation = FileTime::default();
+        let mut exit = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        let times_ok =
+            unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) }
+                != 0;
+        let mut memory = MemoryCounters {
+            cb: std::mem::size_of::<MemoryCounters>() as u32,
+            page_fault_count: 0,
+            peak_working_set_size: 0,
+            working_set_size: 0,
+            quota_peak_paged_pool_usage: 0,
+            quota_paged_pool_usage: 0,
+            quota_peak_non_paged_pool_usage: 0,
+            quota_non_paged_pool_usage: 0,
+            pagefile_usage: 0,
+            peak_pagefile_usage: 0,
+        };
+        let mem_ok = unsafe {
+            GetProcessMemoryInfo(
+                handle,
+                &mut memory,
+                std::mem::size_of::<MemoryCounters>() as u32,
+            )
+        } != 0;
+        let mut io = IoCounters::default();
+        let io_ok = unsafe { GetProcessIoCounters(handle, &mut io) } != 0;
+        unsafe {
+            CloseHandle(handle);
+        }
+        if !times_ok && !mem_ok && !io_ok {
+            return None;
+        }
+        Some(ProcStats {
+            cpu_ticks: if times_ok {
+                kernel.value().saturating_add(user.value())
+            } else {
+                0
+            },
+            mem_bytes: if mem_ok {
+                memory.working_set_size as u64
+            } else {
+                0
+            },
+            io_read: if io_ok { io.read_bytes } else { 0 },
+            io_write: if io_ok { io.write_bytes } else { 0 },
+        })
+    }
+
+    pub fn tree_stats(root: u32) -> Option<ProcStats> {
+        let table = process_table();
+        let mut pids = vec![root];
+        let mut index = 0;
+        while index < pids.len() {
+            let parent = pids[index];
+            for (pid, process_parent) in &table {
+                if *process_parent == parent && !pids.contains(pid) {
+                    pids.push(*pid);
+                }
+            }
+            index += 1;
+            if index > 64 {
+                break;
+            }
+        }
+        let mut total = ProcStats {
+            cpu_ticks: 0,
+            mem_bytes: 0,
+            io_read: 0,
+            io_write: 0,
+        };
+        let mut found = false;
+        for pid in pids {
+            let Some(stats) = process_stats(pid) else {
+                continue;
+            };
+            found = true;
+            total.cpu_ticks = total.cpu_ticks.saturating_add(stats.cpu_ticks);
+            total.mem_bytes = total.mem_bytes.saturating_add(stats.mem_bytes);
+            total.io_read = total.io_read.saturating_add(stats.io_read);
+            total.io_write = total.io_write.saturating_add(stats.io_write);
+        }
+        found.then_some(total)
+    }
+
+    pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut free_available = 0u64;
+        let mut total = 0u64;
+        let mut total_free = 0u64;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_available,
+                &mut total,
+                &mut total_free,
+            )
+        } != 0;
+        ok.then_some((total, total_free))
+    }
+
+    use std::os::windows::ffi::OsStrExt;
+}
+
+#[cfg(windows)]
+pub use process_stats::{disk_space, tree_stats as process_tree_stats};
+
+#[cfg(not(windows))]
+pub struct ProcStats {
+    pub cpu_ticks: u64,
+    pub mem_bytes: u64,
+    pub io_read: u64,
+    pub io_write: u64,
+}
+
+#[cfg(not(windows))]
+pub fn process_tree_stats(_root: u32) -> Option<ProcStats> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn disk_space(_path: &std::path::Path) -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn process_tree_stats_reads_self() {
+        let stats = crate::win::process_tree_stats(std::process::id()).expect("process stats");
+        assert!(stats.mem_bytes > 0);
+        assert!(stats.cpu_ticks > 0);
+    }
+
+    #[test]
+    fn disk_space_reads_system_drive() {
+        let (total, _free) =
+            crate::win::disk_space(std::path::Path::new("C:\\")).expect("disk space");
+        assert!(total > 0);
+    }
+}
+
+#[cfg(windows)]
 mod single_instance {
     use std::ffi::c_void;
 

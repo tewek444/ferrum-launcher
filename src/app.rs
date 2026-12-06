@@ -426,6 +426,9 @@ pub struct App {
     pub server: Option<crate::server::RunningServer>,
     pub server_config_draft: Option<(String, crate::server::ServerConfig)>,
     pub server_settings_open: bool,
+    pub server_restart: Option<String>,
+    pub server_command: String,
+    pub server_disk: Option<(String, u64, u64, Instant)>,
     pub java: Option<JavaInfo>,
     pub notice: Option<Notice>,
     pub mod_search: String,
@@ -567,6 +570,9 @@ impl App {
             server: None,
             server_config_draft: None,
             server_settings_open: false,
+            server_restart: None,
+            server_command: String::new(),
+            server_disk: None,
             java,
             notice: None,
             mod_search: String::new(),
@@ -2084,6 +2090,22 @@ impl App {
         }
     }
 
+    pub fn restart_server(&mut self, id: &str) {
+        if let Some(server) = &mut self.server {
+            server.request_stop();
+            self.server_restart = Some(id.to_owned());
+            self.notify(tr("Restarting local server…"));
+        } else {
+            self.start_server(id);
+        }
+    }
+
+    pub fn send_server_command(&mut self, command: &str) {
+        if let Some(server) = &mut self.server {
+            server.send_command(command);
+        }
+    }
+
     pub fn kill_server(&mut self) {
         if let Some(server) = &mut self.server {
             server.kill();
@@ -2542,6 +2564,12 @@ impl App {
         }
         if let Some((id, elapsed, code)) = server_exited {
             self.server = None;
+            if let Some(restart_id) = self.server_restart.take() {
+                if restart_id == id {
+                    self.start_server(&id);
+                    return;
+                }
+            }
             let name = self
                 .data
                 .instance(&id)
@@ -2780,7 +2808,11 @@ impl eframe::App for App {
         if theme_changed {
             ctx.request_repaint();
         }
-        if !self.installs.is_empty() || self.running.is_some() || self.notice.is_some() {
+        if !self.installs.is_empty()
+            || self.running.is_some()
+            || self.server.is_some()
+            || self.notice.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
     }
