@@ -3497,166 +3497,179 @@ fn category_title(slug: &str) -> String {
 }
 
 fn instance_page(app: &mut App, ui: &mut Ui) {
-    let Some(inst) = app.selected_instance() else {
+    if app.selected_instance().is_none() {
         app.go_home();
         return;
-    };
+    }
 
     let normal_style: egui::Style = ui.style().as_ref().clone();
-    ui.set_style(page_scroll_style_float(&normal_style));
+    if app.tab == InstanceTab::Server {
+        ui.set_style(normal_style.clone());
+        instance_page_body(app, ui);
+        ui.set_style(normal_style);
+        return;
+    }
 
-    let page_scroll_id = (
+    ui.set_style(page_scroll_style_float(&normal_style));
+    let scroll_id = (
         "instance_page_scroll",
-        inst.id.clone(),
+        app.selected_instance()
+            .map(|inst| inst.id)
+            .unwrap_or_default(),
         app.instance_view_epoch,
     );
     ScrollArea::vertical()
-        .id_salt(page_scroll_id)
+        .id_salt(scroll_id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_style(normal_style.clone());
-            ui.add_space(PAD);
-            ui.horizontal(|ui| {
-                ui.add_space(PAD);
-                ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - PAD).max(200.0));
-
-                    // Header
-                    let running = app
-                        .running
-                        .as_ref()
-                        .map(|r| r.instance_id == inst.id)
-                        .unwrap_or(false);
-                    let installing = app.install_for(&inst.id).is_some();
-
-                    let (header_rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 94.0), Sense::hover());
-                    let painter = ui.painter().with_clip_rect(header_rect);
-                    let thumb =
-                        Rect::from_min_size(header_rect.min + vec2(0.0, 1.0), vec2(64.0, 64.0));
-                    paint_instance_icon_styled(app, ui, &painter, thumb, &inst, 14.0, None, 0.0);
-
-                    let button_w = 96.0;
-                    let button_rect = Rect::from_center_size(
-                        pos2(
-                            header_rect.right() - button_w / 2.0,
-                            header_rect.top() + 33.0,
-                        ),
-                        vec2(button_w, 34.0),
-                    );
-                    let (label, fill, fg, enabled) = if running {
-                        (tr("■  Stop"), theme::red(), Color32::WHITE, true)
-                    } else if installing {
-                        (
-                            tr("Installing…"),
-                            theme::card_active(),
-                            theme::muted(),
-                            false,
-                        )
-                    } else {
-                        (tr("▶  Play"), theme::accent(), theme::on_accent(), true)
-                    };
-                    let resp = accent_button_at(
-                        ui,
-                        button_rect,
-                        label,
-                        enabled,
-                        fill,
-                        fg,
-                        Some(("detail_play", &inst.id)),
-                    );
-                    if resp.clicked() {
-                        if running {
-                            app.stop_game();
-                        } else {
-                            app.start_game(&inst.id);
-                        }
-                    }
-
-                    let gear_rect = Rect::from_center_size(
-                        pos2(button_rect.left() - 22.0, button_rect.center().y),
-                        vec2(34.0, 34.0),
-                    );
-                    let gear = ui.interact(
-                        gear_rect,
-                        Id::new(("instance_settings", &inst.id)),
-                        Sense::click(),
-                    );
-                    let gear_fill = if gear.hovered() {
-                        theme::card_hover()
-                    } else {
-                        theme::card()
-                    };
-                    let gear_painter = ui.painter().with_clip_rect(gear_rect);
-                    gear_painter.rect_filled(gear_rect, Rounding::same(8.0), gear_fill);
-                    if let Some(texture) = astral_icon_texture(app, ui.ctx(), AstralIcon::Settings)
-                    {
-                        gear_painter.image(
-                            texture,
-                            gear_rect.shrink(7.0),
-                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                            if gear.hovered() {
-                                ASTRAL_WHITE
-                            } else {
-                                ASTRAL_PRIMARY
-                            },
-                        );
-                    }
-                    if gear.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if gear.clicked() {
-                        app.open_instance_settings(&inst.id);
-                    }
-
-                    let text_clip = Rect::from_min_max(
-                        header_rect.min,
-                        pos2(gear_rect.left() - 16.0, header_rect.bottom()),
-                    );
-                    let text_painter = ui.painter().with_clip_rect(text_clip);
-                    let text_x = thumb.right() + 14.0;
-                    text_painter.text(
-                        pos2(text_x, header_rect.top() + 11.0),
-                        Align2::LEFT_CENTER,
-                        &inst.name,
-                        theme::bold_font(24.0),
-                        theme::text(),
-                    );
-                    paint_instance_meta(app, &text_painter, ui, text_x, header_rect.top(), &inst);
-
-                    ui.painter().hline(
-                        header_rect.x_range(),
-                        header_rect.bottom() - 0.5,
-                        Stroke::new(1.0, ASTRAL_CONTROL),
-                    );
-                    ui.add_space(10.0);
-                    if app.catalog.is_none() {
-                        tabs(app, ui);
-                        ui.add_space(10.0);
-                    }
-
-                    match app.tab {
-                        InstanceTab::Content => {
-                            if app.catalog.is_some() {
-                                content_installer_page(app, ui, &inst);
-                            } else {
-                                content_tab(app, ui, &inst);
-                            }
-                        }
-                        InstanceTab::Files => files_tab(app, ui, &inst),
-                        InstanceTab::Worlds => worlds_tab(app, ui, &inst),
-                        InstanceTab::Server => server_tab(app, ui, &inst),
-                        InstanceTab::Logs => logs_tab(app, ui, &inst),
-                    }
-                    ui.add_space(if app.tab == InstanceTab::Server {
-                        8.0
-                    } else {
-                        24.0
-                    });
-                });
-            });
+            instance_page_body(app, ui);
         });
     ui.set_style(normal_style);
+}
+
+fn instance_page_body(app: &mut App, ui: &mut Ui) {
+    let Some(inst) = app.selected_instance() else {
+        return;
+    };
+    ui.add_space(PAD);
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - PAD).max(200.0));
+
+            // Header
+            let running = app
+                .running
+                .as_ref()
+                .map(|r| r.instance_id == inst.id)
+                .unwrap_or(false);
+            let installing = app.install_for(&inst.id).is_some();
+
+            let (header_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 94.0), Sense::hover());
+            let painter = ui.painter().with_clip_rect(header_rect);
+            let thumb = Rect::from_min_size(header_rect.min + vec2(0.0, 1.0), vec2(64.0, 64.0));
+            paint_instance_icon_styled(app, ui, &painter, thumb, &inst, 14.0, None, 0.0);
+
+            let button_w = 96.0;
+            let button_rect = Rect::from_center_size(
+                pos2(
+                    header_rect.right() - button_w / 2.0,
+                    header_rect.top() + 33.0,
+                ),
+                vec2(button_w, 34.0),
+            );
+            let (label, fill, fg, enabled) = if running {
+                (tr("■  Stop"), theme::red(), Color32::WHITE, true)
+            } else if installing {
+                (
+                    tr("Installing…"),
+                    theme::card_active(),
+                    theme::muted(),
+                    false,
+                )
+            } else {
+                (tr("▶  Play"), theme::accent(), theme::on_accent(), true)
+            };
+            let resp = accent_button_at(
+                ui,
+                button_rect,
+                label,
+                enabled,
+                fill,
+                fg,
+                Some(("detail_play", &inst.id)),
+            );
+            if resp.clicked() {
+                if running {
+                    app.stop_game();
+                } else {
+                    app.start_game(&inst.id);
+                }
+            }
+
+            let gear_rect = Rect::from_center_size(
+                pos2(button_rect.left() - 22.0, button_rect.center().y),
+                vec2(34.0, 34.0),
+            );
+            let gear = ui.interact(
+                gear_rect,
+                Id::new(("instance_settings", &inst.id)),
+                Sense::click(),
+            );
+            let gear_fill = if gear.hovered() {
+                theme::card_hover()
+            } else {
+                theme::card()
+            };
+            let gear_painter = ui.painter().with_clip_rect(gear_rect);
+            gear_painter.rect_filled(gear_rect, Rounding::same(8.0), gear_fill);
+            if let Some(texture) = astral_icon_texture(app, ui.ctx(), AstralIcon::Settings) {
+                gear_painter.image(
+                    texture,
+                    gear_rect.shrink(7.0),
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    if gear.hovered() {
+                        ASTRAL_WHITE
+                    } else {
+                        ASTRAL_PRIMARY
+                    },
+                );
+            }
+            if gear.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if gear.clicked() {
+                app.open_instance_settings(&inst.id);
+            }
+
+            let text_clip = Rect::from_min_max(
+                header_rect.min,
+                pos2(gear_rect.left() - 16.0, header_rect.bottom()),
+            );
+            let text_painter = ui.painter().with_clip_rect(text_clip);
+            let text_x = thumb.right() + 14.0;
+            text_painter.text(
+                pos2(text_x, header_rect.top() + 11.0),
+                Align2::LEFT_CENTER,
+                &inst.name,
+                theme::bold_font(24.0),
+                theme::text(),
+            );
+            paint_instance_meta(app, &text_painter, ui, text_x, header_rect.top(), &inst);
+
+            ui.painter().hline(
+                header_rect.x_range(),
+                header_rect.bottom() - 0.5,
+                Stroke::new(1.0, ASTRAL_CONTROL),
+            );
+            ui.add_space(10.0);
+            if app.catalog.is_none() {
+                tabs(app, ui);
+                ui.add_space(10.0);
+            }
+
+            match app.tab {
+                InstanceTab::Content => {
+                    if app.catalog.is_some() {
+                        content_installer_page(app, ui, &inst);
+                    } else {
+                        content_tab(app, ui, &inst);
+                    }
+                }
+                InstanceTab::Files => files_tab(app, ui, &inst),
+                InstanceTab::Worlds => worlds_tab(app, ui, &inst),
+                InstanceTab::Server => server_tab(app, ui, &inst),
+                InstanceTab::Logs => logs_tab(app, ui, &inst),
+            }
+            if app.tab == InstanceTab::Server {
+                ui.add_space(8.0);
+            } else {
+                ui.add_space(24.0);
+            }
+        });
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -4959,7 +4972,8 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     server_header(app, ui, inst, &view);
 
     ui.add_space(8.0);
-    let row_h = 210.0;
+    let row_h = 220.0;
+    let charts_h = (ui.available_height() - 8.0 - row_h - 8.0).clamp(100.0, 240.0);
     let metrics_w = 248.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
@@ -4969,7 +4983,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     });
 
     ui.add_space(8.0);
-    server_charts(ui, &view, &config);
+    server_charts(ui, &view, &config, charts_h);
 
     if view.running {
         ui.ctx()
@@ -5452,10 +5466,14 @@ fn server_metric_card(
     }
 }
 
-fn server_charts(ui: &mut Ui, view: &ServerView, config: &crate::server::ServerConfig) {
+fn server_charts(
+    ui: &mut Ui,
+    view: &ServerView,
+    config: &crate::server::ServerConfig,
+    height: f32,
+) {
     let gap = 12.0;
     let width = ((ui.available_width() - gap * 2.0) / 3.0).max(120.0);
-    let height = 146.0;
     let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
     let net_max = view
         .net_in_hist
