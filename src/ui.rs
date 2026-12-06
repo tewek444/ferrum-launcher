@@ -5014,7 +5014,9 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     let view = server_view(app, inst, &folder);
 
     ui.add_space(8.0);
-    let row_h = 220.0;
+    const CHARTS_H: f32 = 160.0;
+    let row_top = ui.cursor().top();
+    let row_h = ((page_bottom - 24.0 - CHARTS_H - 8.0 - row_top).floor()).max(140.0);
     let metrics_w = 248.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
@@ -5024,9 +5026,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     });
 
     ui.add_space(8.0);
-    let charts_top = ui.cursor().top();
-    let charts_h = ((page_bottom - 24.0 - charts_top).floor()).max(90.0);
-    server_charts(ui, &view, &config, charts_h);
+    server_charts(ui, &view, &config, CHARTS_H);
 
     if view.running {
         ui.ctx()
@@ -5252,7 +5252,7 @@ fn server_metrics_column(
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 10.0) / 3.0).floor().clamp(26.0, 72.0);
+        let card_h = ((height - 10.0) / 3.0).floor().clamp(26.0, 140.0);
         server_metric_card(
             app,
             ui,
@@ -5319,18 +5319,20 @@ fn server_metric_card(
         icon,
         ASTRAL_ICON,
     );
-    let label_font = if height < 36.0 { 10.0 } else { 10.5 };
-    let value_font = if height < 36.0 { 11.5 } else { 12.5 };
+    let big = height >= 56.0;
+    let offset = if big { 11.0 } else { 7.0 };
+    let label_font = if big { 10.5 } else { 10.0 };
+    let value_font = if big { 13.0 } else { 11.5 };
     let text_x = (rect.left() + 36.0).round();
     painter.text(
-        pos2(text_x, (center_y - 7.0).round()),
+        pos2(text_x, (center_y - offset).round()),
         Align2::LEFT_CENTER,
         label,
         theme::regular_font(label_font),
         theme::muted(),
     );
     painter.text(
-        pos2(text_x, (center_y + 7.0).round()),
+        pos2(text_x, (center_y + offset).round()),
         Align2::LEFT_CENTER,
         value,
         theme::semi_font(value_font),
