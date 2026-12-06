@@ -5027,7 +5027,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
 
     ui.add_space(8.0);
     let charts_top = ui.cursor().top();
-    let charts_h = (page_bottom - 24.0 - charts_top).max(90.0);
+    let charts_h = ((page_bottom - 24.0 - charts_top).floor()).max(90.0);
     server_charts(ui, &view, &config, charts_h);
 
     if view.running {
@@ -5058,42 +5058,35 @@ fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView)
                 ui.add_space(12.0);
                 let buttons_w = 96.0 + 104.0 + 96.0 + 34.0 + 8.0 * 4.0;
                 let text_w = (ui.available_width() - buttons_w).max(56.0);
-                ui.allocate_ui_with_layout(
-                    vec2(text_w, 44.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.add_space(1.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(inst.name.clone())
-                                    .font(theme::bold_font(17.5))
-                                    .color(theme::text()),
-                            )
-                            .truncate(),
-                        );
-                        ui.add_space(1.0);
-                        let loader = if inst.loader == Loader::Vanilla {
-                            String::new()
-                        } else if inst.loader_version.is_empty() {
-                            inst.loader.name().to_owned()
-                        } else {
-                            format!("{} {}", inst.loader.name(), inst.loader_version)
-                        };
-                        let gamemode = translate_gamemode(&view.gamemode);
-                        let meta = if loader.is_empty() {
-                            format!("Minecraft {}  •  {}", inst.mc, gamemode)
-                        } else {
-                            format!("Minecraft {}  •  {}  •  {}", inst.mc, loader, gamemode)
-                        };
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(meta)
-                                    .font(theme::regular_font(11.0))
-                                    .color(theme::muted()),
-                            )
-                            .truncate(),
-                        );
-                    },
+                let (text_rect, _) = ui.allocate_exact_size(vec2(text_w, 44.0), Sense::hover());
+                let loader = if inst.loader == Loader::Vanilla {
+                    String::new()
+                } else if inst.loader_version.is_empty() {
+                    inst.loader.name().to_owned()
+                } else {
+                    format!("{} {}", inst.loader.name(), inst.loader_version)
+                };
+                let gamemode = translate_gamemode(&view.gamemode);
+                let meta = if loader.is_empty() {
+                    format!("Minecraft {}  •  {}", inst.mc, gamemode)
+                } else {
+                    format!("Minecraft {}  •  {}  •  {}", inst.mc, loader, gamemode)
+                };
+                let text_painter = ui.painter().with_clip_rect(text_rect);
+                let text_x = text_rect.left().round();
+                text_painter.text(
+                    pos2(text_x, (text_rect.top() + 14.0).round()),
+                    Align2::LEFT_CENTER,
+                    &inst.name,
+                    theme::bold_font(17.0),
+                    theme::text(),
+                );
+                text_painter.text(
+                    pos2(text_x, (text_rect.top() + 31.0).round()),
+                    Align2::LEFT_CENTER,
+                    &meta,
+                    theme::regular_font(11.0),
+                    theme::muted(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -5385,7 +5378,8 @@ fn server_metrics_column(
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 5.0 * 5.0) / 6.0).clamp(26.0, 46.0);
+        let card_h = ((height - 25.0) / 6.0).floor().clamp(26.0, 46.0);
+        let half = ((width - 5.0) / 2.0).floor();
         let memory_total = (config.memory_mb.max(1024) as f64) / 1024.0;
         server_metric_card(
             app,
@@ -5443,7 +5437,6 @@ fn server_metrics_column(
         );
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            let half = (width - 5.0) / 2.0;
             server_metric_card(
                 app,
                 ui,
@@ -5479,30 +5472,36 @@ fn server_metric_card(
     spark: Option<&[f32]>,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let rect = Rect::from_min_max(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        pos2((rect.min.x + width).round(), (rect.min.y + height).round()),
+    );
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(9.0), theme::card());
-    let icon_size = (height * 0.42).clamp(12.0, 17.0);
+    let center_y = ((rect.top() + rect.bottom()) * 0.5).round();
+    let icon_size = (height * 0.45).clamp(12.0, 17.0).round();
     paint_svg_in_painter(
         app,
         &painter,
         Rect::from_center_size(
-            pos2(rect.left() + 20.0, rect.center().y),
+            pos2((rect.left() + 19.0).round(), center_y),
             vec2(icon_size, icon_size),
         ),
         icon,
         ASTRAL_ICON,
     );
-    let label_font = if height < 36.0 { 9.0 } else { 10.5 };
-    let value_font = if height < 36.0 { 11.0 } else { 12.5 };
+    let label_font = if height < 36.0 { 10.0 } else { 10.5 };
+    let value_font = if height < 36.0 { 11.5 } else { 12.5 };
+    let text_x = (rect.left() + 36.0).round();
     painter.text(
-        pos2(rect.left() + 38.0, rect.top() + height * 0.30),
+        pos2(text_x, (center_y - 7.0).round()),
         Align2::LEFT_CENTER,
         label,
         theme::regular_font(label_font),
         theme::muted(),
     );
     painter.text(
-        pos2(rect.left() + 38.0, rect.top() + height * 0.69),
+        pos2(text_x, (center_y + 7.0).round()),
         Align2::LEFT_CENTER,
         value,
         theme::semi_font(value_font),
@@ -5511,8 +5510,8 @@ fn server_metric_card(
     if let Some(data) = spark {
         if data.len() >= 2 {
             let graph = Rect::from_min_max(
-                pos2(rect.right() - 72.0, rect.top() + 8.0),
-                pos2(rect.right() - 12.0, rect.bottom() - 8.0),
+                pos2((rect.right() - 72.0).round(), (rect.top() + 8.0).round()),
+                pos2((rect.right() - 12.0).round(), (rect.bottom() - 8.0).round()),
             );
             let max = data.iter().fold(0.01f32, |acc, value| acc.max(*value));
             let points = chart_points(data, graph, max);
@@ -5528,7 +5527,7 @@ fn server_charts(
     height: f32,
 ) {
     let gap = 12.0;
-    let width = ((ui.available_width() - gap * 2.0) / 3.0).max(120.0);
+    let width = (((ui.available_width() - gap * 2.0) / 3.0).floor()).max(120.0);
     let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
     let net_max = view
         .net_in_hist
@@ -5597,6 +5596,10 @@ fn server_chart(
     legend: Option<(&str, Color32, &str, Color32)>,
 ) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let rect = Rect::from_min_max(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        pos2((rect.min.x + size.x).round(), (rect.min.y + size.y).round()),
+    );
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(10.0), theme::card());
     painter.rect_stroke(
@@ -5607,8 +5610,8 @@ fn server_chart(
     let compact = size.y < 120.0;
     painter.text(
         pos2(
-            rect.left() + 14.0,
-            rect.top() + if compact { 11.0 } else { 13.0 },
+            (rect.left() + 14.0).round(),
+            (rect.top() + if compact { 11.0 } else { 13.0 }).round(),
         ),
         Align2::LEFT_CENTER,
         title,
@@ -5617,8 +5620,8 @@ fn server_chart(
     );
     painter.text(
         pos2(
-            rect.left() + 14.0,
-            rect.top() + if compact { 26.0 } else { 34.0 },
+            (rect.left() + 14.0).round(),
+            (rect.top() + if compact { 26.0 } else { 34.0 }).round(),
         ),
         Align2::LEFT_CENTER,
         value,
@@ -5626,17 +5629,17 @@ fn server_chart(
         theme::muted(),
     );
     if let Some((left, left_color, right, right_color)) = legend {
-        let y = rect.top() + if compact { 12.0 } else { 15.0 };
+        let y = (rect.top() + if compact { 12.0 } else { 15.0 }).round();
         let right_text = painter.text(
-            pos2(rect.right() - 14.0, y),
+            pos2((rect.right() - 14.0).round(), y),
             Align2::RIGHT_CENTER,
             right,
             theme::regular_font(10.0),
             theme::muted(),
         );
-        painter.circle_filled(pos2(right_text.left() - 8.0, y), 3.0, right_color);
+        painter.circle_filled(pos2((right_text.left() - 8.0).round(), y), 3.0, right_color);
         let left_text = painter.text(
-            pos2(right_text.left() - 20.0, y),
+            pos2((right_text.left() - 20.0).round(), y),
             Align2::RIGHT_CENTER,
             left,
             theme::regular_font(10.0),
@@ -5647,31 +5650,31 @@ fn server_chart(
 
     let graph = Rect::from_min_max(
         pos2(
-            rect.left() + 58.0,
-            rect.top() + if compact { 40.0 } else { 58.0 },
+            (rect.left() + 58.0).round(),
+            (rect.top() + if compact { 40.0 } else { 58.0 }).round(),
         ),
         pos2(
-            rect.right() - 14.0,
-            rect.bottom() - if compact { 9.0 } else { 18.0 },
+            (rect.right() - 14.0).round(),
+            (rect.bottom() - if compact { 9.0 } else { 18.0 }).round(),
         ),
     );
     for i in 0..=2 {
         let t = i as f32 / 2.0;
         painter.hline(
             graph.x_range(),
-            graph.bottom() - graph.height() * t,
+            (graph.bottom() - graph.height() * t).round(),
             Stroke::new(1.0, theme::border_soft()),
         );
     }
     painter.text(
-        pos2(rect.left() + 14.0, graph.top()),
+        pos2((rect.left() + 14.0).round(), graph.top()),
         Align2::LEFT_CENTER,
         top_label,
         theme::regular_font(10.0),
         theme::dim(),
     );
     painter.text(
-        pos2(rect.left() + 14.0, graph.bottom()),
+        pos2((rect.left() + 14.0).round(), graph.bottom()),
         Align2::LEFT_CENTER,
         bottom_label,
         theme::regular_font(10.0),
