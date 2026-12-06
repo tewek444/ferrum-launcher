@@ -104,6 +104,7 @@ enum SvgIcon {
     CloudDownload,
     CloudUpload,
     Copy,
+    Check,
     Restart,
 }
 
@@ -125,6 +126,7 @@ impl SvgIcon {
             SvgIcon::CloudDownload => "cloud-download",
             SvgIcon::CloudUpload => "cloud-upload",
             SvgIcon::Copy => "copy",
+            SvgIcon::Check => "check",
             SvgIcon::Restart => "restart",
         }
     }
@@ -171,6 +173,7 @@ impl SvgIcon {
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
+            SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -192,6 +195,7 @@ impl SvgIcon {
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
+            SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -5607,14 +5611,18 @@ fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, addr
     };
     painter.rect_filled(rect, Rounding::same(9.0), fill);
     if resp.hovered() {
-        painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            Rounding::same(8.5),
+            Stroke::new(1.0, theme::border()),
+        );
     }
     let center_y = ((rect.top() + rect.bottom()) * 0.5).round();
     let tile = Rect::from_center_size(
         pos2((rect.left() + 27.0).round(), center_y),
         vec2(30.0, 30.0),
     );
-    painter.rect_filled(tile, Rounding::same(8.0), ASTRAL_CONTROL);
+    painter.rect_filled(tile, Rounding::same(8.0), ASTRAL_BG);
     paint_svg_in_painter(
         app,
         &painter,
@@ -5637,27 +5645,47 @@ fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, addr
         theme::semi_font(12.5),
         theme::text(),
     );
-    let copy_color = if resp.hovered() {
-        ASTRAL_WHITE
+
+    let copied_at = app.address_copied_at;
+    let elapsed = copied_at
+        .map(|at| at.elapsed().as_secs_f32())
+        .unwrap_or(f32::MAX);
+    let animating = elapsed < 0.7;
+    let (icon, icon_color, icon_size) = if animating {
+        let t = (elapsed / 0.7).clamp(0.0, 1.0);
+        let scale = 1.0 + 0.45 * (1.0 - t) * (std::f32::consts::PI * t).sin();
+        (SvgIcon::Check, theme::accent(), 13.0 * scale)
     } else {
-        theme::muted()
+        (
+            SvgIcon::Copy,
+            if resp.hovered() {
+                ASTRAL_WHITE
+            } else {
+                theme::muted()
+            },
+            13.0,
+        )
     };
     paint_svg_in_painter(
         app,
         &painter,
         Rect::from_center_size(
             pos2((rect.right() - 16.0).round(), center_y),
-            vec2(13.0, 13.0),
+            vec2(icon_size, icon_size),
         ),
-        SvgIcon::Copy,
-        copy_color,
+        icon,
+        icon_color,
     );
+    if animating {
+        ui.ctx().request_repaint();
+    }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let resp = resp.on_hover_text(tr("Click to copy"));
     if resp.clicked() {
         ui.ctx().copy_text(address.to_owned());
+        app.address_copied_at = Some(std::time::Instant::now());
         app.notify(tr("Address copied"));
     }
 }
