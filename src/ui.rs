@@ -102,7 +102,6 @@ enum SvgIcon {
     Download,
     Upload,
     Restart,
-    Settings,
 }
 
 impl SvgIcon {
@@ -121,7 +120,6 @@ impl SvgIcon {
             SvgIcon::Download => "download",
             SvgIcon::Upload => "upload",
             SvgIcon::Restart => "restart",
-            SvgIcon::Settings => "settings",
         }
     }
 
@@ -165,7 +163,6 @@ impl SvgIcon {
             SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
-            SvgIcon::Settings => include_str!("assets/icons/ui/settings.svg"),
         }
     }
 
@@ -184,7 +181,6 @@ impl SvgIcon {
             SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
-            SvgIcon::Settings => include_str!("assets/icons/ui/settings.svg"),
         }
     }
 }
@@ -5312,7 +5308,7 @@ fn server_controls(
     let gap = 5.0;
     let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
     let top = (area.center().y - btn_h / 2.0).round();
-    let icon_w = 30.0_f32;
+    let icon_w = 32.0_f32;
     let primary_w = (width - icon_w * 2.0 - gap * 2.0).max(60.0);
     let mut x = area.left().round();
     let mut next = |w: f32| {
@@ -5373,11 +5369,11 @@ fn server_controls(
     {
         app.restart_server(&inst.id);
     }
-    if server_icon_button(
+    if server_astral_icon_button(
         app,
         ui,
         next(icon_w),
-        SvgIcon::Settings,
+        AstralIcon::Settings,
         true,
         "server_settings",
     )
@@ -5482,6 +5478,54 @@ fn server_icon_button(
             theme::text()
         } else {
             theme::muted()
+        },
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn server_astral_icon_button(
+    app: &mut App,
+    ui: &mut Ui,
+    rect: Rect,
+    icon: AstralIcon,
+    enabled: bool,
+    salt: &str,
+) -> Response {
+    let rect = Rect::from_min_size(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        vec2(rect.width().round(), rect.height().round()),
+    );
+    let resp = ui.interact(
+        rect,
+        Id::new((salt, rect.min.x as i32, rect.min.y as i32)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if !enabled {
+        theme::card_active()
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    paint_astral_icon(
+        app,
+        ui,
+        rect.shrink(7.0),
+        icon,
+        if !enabled {
+            theme::muted()
+        } else if resp.hovered() {
+            ASTRAL_WHITE
+        } else {
+            ASTRAL_PRIMARY
         },
     );
     if enabled && resp.hovered() {
