@@ -5256,9 +5256,14 @@ fn server_metrics_column(
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 20.0) / 5.0).floor().clamp(26.0, 140.0);
-        server_controls(app, ui, inst, width, card_h, view);
-        server_settings_row(app, ui, inst, width, card_h);
+        let controls_h = 34.0;
+        let card_h = ((height - controls_h * 2.0 - 20.0) / 3.0)
+            .floor()
+            .clamp(26.0, 140.0);
+        let last_card_h =
+            (height - controls_h * 2.0 - 20.0 - card_h * 2.0).max(26.0);
+        server_controls(app, ui, inst, width, controls_h, view);
+        server_settings_row(app, ui, inst, width, controls_h);
         server_metric_card(
             app,
             ui,
@@ -5283,7 +5288,7 @@ fn server_metrics_column(
             app,
             ui,
             width,
-            card_h,
+            last_card_h,
             tr("Disk"),
             &format!(
                 "{} / {}",
@@ -5306,9 +5311,9 @@ fn server_controls(
 ) {
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let gap = 5.0;
-    let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
-    let top = (area.center().y - btn_h / 2.0).round();
-    let icon_w = 32.0_f32;
+    let btn_h = height;
+    let top = area.top().round();
+    let icon_w = height;
     let primary_w = (width - icon_w - gap).max(60.0);
     let mut x = area.left().round();
     let mut next = |w: f32| {
@@ -5373,10 +5378,9 @@ fn server_controls(
 
 fn server_settings_row(app: &mut App, ui: &mut Ui, inst: &Instance, width: f32, height: f32) {
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
     let rect = Rect::from_min_size(
-        pos2(area.left().round(), (area.center().y - btn_h / 2.0).round()),
-        vec2(width.round(), btn_h),
+        pos2(area.left().round(), area.top().round()),
+        vec2(width.round(), height.round()),
     );
     let resp = ui.interact(
         rect,
@@ -5393,8 +5397,8 @@ fn server_settings_row(app: &mut App, ui: &mut Ui, inst: &Instance, width: f32, 
         app,
         ui,
         Rect::from_center_size(
-            pos2((rect.left() + 17.0).round(), (rect.center().y).round()),
-            vec2(17.0, 17.0),
+            pos2((rect.left() + 20.0).round(), (rect.center().y).round()),
+            vec2(18.0, 18.0),
         ),
         AstralIcon::Settings,
         if resp.hovered() {
@@ -5404,7 +5408,7 @@ fn server_settings_row(app: &mut App, ui: &mut Ui, inst: &Instance, width: f32, 
         },
     );
     ui.painter().text(
-        pos2((rect.left() + 34.0).round(), (rect.center().y).round()),
+        pos2((rect.left() + 38.0).round(), (rect.center().y).round()),
         Align2::LEFT_CENTER,
         tr("Settings"),
         theme::semi_font(11.5),
