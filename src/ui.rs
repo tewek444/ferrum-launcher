@@ -4959,21 +4959,17 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     server_header(app, ui, inst, &view);
 
     ui.add_space(8.0);
-    let gap = 8.0;
-    let available = (ui.clip_rect().bottom() - ui.cursor().top() - 16.0).clamp(240.0, 700.0);
-    let charts_h = (available * 0.23).clamp(82.0, 168.0);
-    let row_h = (available - charts_h - gap).clamp(250.0, 344.0);
-    let charts_h = (available - row_h - gap).clamp(82.0, 190.0);
+    let row_h = 222.0;
+    let metrics_w = 248.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let metrics_w = 248.0;
         let console_w = (ui.available_width() - metrics_w - 12.0).max(220.0);
         server_console(app, ui, console_w, row_h, &view);
         server_metrics_column(ui, metrics_w, row_h, &view, &config);
     });
 
-    ui.add_space(gap);
-    server_charts(ui, &view, &config, charts_h);
+    ui.add_space(8.0);
+    server_charts(ui, &view, &config);
 
     if view.running {
         ui.ctx()
@@ -5329,7 +5325,7 @@ fn server_metrics_column(
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 6.0 * 5.0) / 7.0).clamp(28.0, 45.0);
+        let card_h = ((height - 5.0 * 5.0) / 6.0).clamp(26.0, 46.0);
         let memory_total = (config.memory_mb.max(1024) as f64) / 1024.0;
         server_metric_card(
             ui,
@@ -5380,24 +5376,28 @@ fn server_metrics_column(
             ServerMetricIcon::Disk,
             None,
         );
-        server_metric_card(
-            ui,
-            width,
-            card_h,
-            tr("Network (inbound)"),
-            &format_rate(view.net_in),
-            ServerMetricIcon::Download,
-            Some(&view.net_in_hist),
-        );
-        server_metric_card(
-            ui,
-            width,
-            card_h,
-            tr("Network (outbound)"),
-            &format_rate(view.net_out),
-            ServerMetricIcon::Upload,
-            Some(&view.net_out_hist),
-        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let half = (width - 5.0) / 2.0;
+            server_metric_card(
+                ui,
+                half,
+                card_h,
+                tr("Inbound"),
+                &format!("{:.2} MiB/s", view.net_in / 1_048_576.0),
+                ServerMetricIcon::Download,
+                None,
+            );
+            server_metric_card(
+                ui,
+                half,
+                card_h,
+                tr("Outbound"),
+                &format!("{:.2} MiB/s", view.net_out / 1_048_576.0),
+                ServerMetricIcon::Upload,
+                None,
+            );
+        });
     });
 }
 
@@ -5452,14 +5452,10 @@ fn server_metric_card(
     }
 }
 
-fn server_charts(
-    ui: &mut Ui,
-    view: &ServerView,
-    config: &crate::server::ServerConfig,
-    height: f32,
-) {
+fn server_charts(ui: &mut Ui, view: &ServerView, config: &crate::server::ServerConfig) {
     let gap = 12.0;
     let width = ((ui.available_width() - gap * 2.0) / 3.0).max(120.0);
+    let height = 156.0;
     let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
     let net_max = view
         .net_in_hist
@@ -5659,18 +5655,6 @@ fn format_uptime(secs: u64) -> String {
         (secs / 60) % 60,
         secs % 60
     )
-}
-
-fn format_rate(bytes_per_second: f64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    if bytes_per_second >= MIB {
-        format!("{:.2} MiB/s", bytes_per_second / MIB)
-    } else if bytes_per_second >= KIB {
-        format!("{:.1} KiB/s", bytes_per_second / KIB)
-    } else {
-        "0.0 KiB/s".to_owned()
-    }
 }
 
 fn translate_gamemode(value: &str) -> String {
