@@ -582,6 +582,8 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Start", "Старт"),
             ("Restart", "Перезапустить"),
             ("Address", "Адрес"),
+            ("Address copied", "Адрес скопирован"),
+            ("Click to copy", "Нажми, чтобы скопировать"),
             ("Uptime", "Время работы"),
             ("CPU load", "Нагрузка CPU"),
             ("Disk", "Диск"),

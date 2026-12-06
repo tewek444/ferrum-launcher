@@ -103,6 +103,7 @@ enum SvgIcon {
     Upload,
     CloudDownload,
     CloudUpload,
+    Copy,
     Restart,
 }
 
@@ -123,6 +124,7 @@ impl SvgIcon {
             SvgIcon::Upload => "upload",
             SvgIcon::CloudDownload => "cloud-download",
             SvgIcon::CloudUpload => "cloud-upload",
+            SvgIcon::Copy => "copy",
             SvgIcon::Restart => "restart",
         }
     }
@@ -168,6 +170,7 @@ impl SvgIcon {
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
+            SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -188,6 +191,7 @@ impl SvgIcon {
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
+            SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -5276,16 +5280,7 @@ fn server_metrics_column(
         let last_card_h = (height - controls_h * 2.0 - 20.0 - card_h * 2.0).max(26.0);
         server_controls(app, ui, inst, width, controls_h, view);
         server_settings_row(app, ui, inst, width, controls_h);
-        server_metric_card(
-            app,
-            ui,
-            width,
-            card_h,
-            tr("Address"),
-            &view.address,
-            SvgIcon::Wifi,
-            None,
-        );
+        server_address_card(app, ui, width, card_h, &view.address);
         server_metric_card(
             app,
             ui,
@@ -5595,6 +5590,75 @@ fn server_metric_card(
             let points = chart_points(data, graph, max);
             painter.add(Shape::line(points, Stroke::new(1.3, theme::accent())));
         }
+    }
+}
+
+fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, address: &str) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let rect = Rect::from_min_max(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        pos2((rect.min.x + width).round(), (rect.min.y + height).round()),
+    );
+    let painter = ui.painter().with_clip_rect(rect);
+    let fill = if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    painter.rect_filled(rect, Rounding::same(9.0), fill);
+    if resp.hovered() {
+        painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
+    }
+    let center_y = ((rect.top() + rect.bottom()) * 0.5).round();
+    let tile = Rect::from_center_size(
+        pos2((rect.left() + 27.0).round(), center_y),
+        vec2(30.0, 30.0),
+    );
+    painter.rect_filled(tile, Rounding::same(8.0), ASTRAL_CONTROL);
+    paint_svg_in_painter(
+        app,
+        &painter,
+        tile.shrink(7.5),
+        SvgIcon::Wifi,
+        ASTRAL_PRIMARY,
+    );
+    let text_x = (rect.left() + 50.0).round();
+    painter.text(
+        pos2(text_x, (center_y - 8.0).round()),
+        Align2::LEFT_CENTER,
+        tr("Address"),
+        theme::regular_font(9.5),
+        theme::muted(),
+    );
+    painter.text(
+        pos2(text_x, (center_y + 8.0).round()),
+        Align2::LEFT_CENTER,
+        address,
+        theme::semi_font(12.5),
+        theme::text(),
+    );
+    let copy_color = if resp.hovered() {
+        ASTRAL_WHITE
+    } else {
+        theme::muted()
+    };
+    paint_svg_in_painter(
+        app,
+        &painter,
+        Rect::from_center_size(
+            pos2((rect.right() - 16.0).round(), center_y),
+            vec2(13.0, 13.0),
+        ),
+        SvgIcon::Copy,
+        copy_color,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let resp = resp.on_hover_text(tr("Click to copy"));
+    if resp.clicked() {
+        ui.ctx().copy_text(address.to_owned());
+        app.notify(tr("Address copied"));
     }
 }
 
