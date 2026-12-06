@@ -3532,6 +3532,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
     let Some(inst) = app.selected_instance() else {
         return;
     };
+    let page_bottom = ui.max_rect().bottom();
     ui.add_space(PAD);
     ui.horizontal(|ui| {
         ui.add_space(PAD);
@@ -3660,7 +3661,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 }
                 InstanceTab::Files => files_tab(app, ui, &inst),
                 InstanceTab::Worlds => worlds_tab(app, ui, &inst),
-                InstanceTab::Server => server_tab(app, ui, &inst),
+                InstanceTab::Server => server_tab(app, ui, &inst, page_bottom),
                 InstanceTab::Logs => logs_tab(app, ui, &inst),
             }
             if app.tab != InstanceTab::Server {
@@ -4962,7 +4963,7 @@ fn server_view(app: &mut App, inst: &Instance, folder: &std::path::Path) -> Serv
     view
 }
 
-fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     let config = crate::server::ServerConfig::load(&app.paths, inst);
     let folder = config.folder_path(&app.paths, inst);
     let view = server_view(app, inst, &folder);
@@ -4971,7 +4972,6 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
 
     ui.add_space(8.0);
     let row_h = 220.0;
-    let charts_h = (ui.available_height() - row_h - 8.0 - 24.0).max(100.0);
     let metrics_w = 248.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
@@ -4981,6 +4981,8 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     });
 
     ui.add_space(8.0);
+    let charts_top = ui.cursor().top();
+    let charts_h = (page_bottom - 24.0 - charts_top).max(90.0);
     server_charts(ui, &view, &config, charts_h);
 
     if view.running {
