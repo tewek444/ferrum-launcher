@@ -21,9 +21,8 @@ Pure-Rust Minecraft launcher with an AstralRinth-like interface. No Electron, no
 - Multiple simultaneous installations (up to 3) with resumable `jobs.json`.
 - **Local server** tab: start / restart / stop, console with coloured logs and
   command input, address/uptime/CPU/memory/disk/network cards and live
-  CPU / memory / network charts, server folder, server jar or `run.bat` /
-  `run.sh`, Java, memory, JVM/server arguments, EULA, and server-side mods /
-  resource packs / shaders / datapacks toggles.
+  CPU / memory / network charts. The server jar (or `run.bat` / `run.sh`) is
+  detected in the instance's `server` folder.
 - Single-instance window: launching the launcher again focuses the running one.
 - Optional minimize to the system tray with a single-click restore and an
   Open / Close context menu.

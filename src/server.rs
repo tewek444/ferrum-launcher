@@ -22,8 +22,6 @@ pub struct ServerConfig {
     pub jvm_args: String,
     #[serde(default = "default_args")]
     pub server_args: String,
-    #[serde(default)]
-    pub eula: bool,
 }
 
 fn default_memory() -> u32 {
@@ -43,7 +41,6 @@ impl Default for ServerConfig {
             memory_mb: default_memory(),
             jvm_args: String::new(),
             server_args: default_args(),
-            eula: false,
         }
     }
 }
@@ -70,15 +67,6 @@ impl ServerConfig {
             config.memory_mb = default_memory();
         }
         config
-    }
-
-    pub fn save(&self, paths: &Paths, inst: &Instance) -> Result<(), String> {
-        let path = Self::config_path(paths, inst);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| e.to_string())
     }
 
     pub fn folder_path(&self, paths: &Paths, inst: &Instance) -> PathBuf {
@@ -362,16 +350,12 @@ pub fn start(
                 .any(|line| line.trim().eq_ignore_ascii_case("eula=true"))
         })
         .unwrap_or(false);
-    if config.eula && !eula_ok {
+    if !eula_ok {
         std::fs::write(
             &eula_path,
             "# Minecraft EULA: https://aka.ms/MinecraftEULA\neula=true\n",
         )
         .map_err(|e| format!("write eula.txt: {e}"))?;
-    } else if !config.eula && !eula_ok {
-        return Err(
-            "Accept the Minecraft EULA in Local server → Settings before starting.".to_owned(),
-        );
     }
 
     let jar = if config.jar.trim().is_empty() {

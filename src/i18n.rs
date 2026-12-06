@@ -600,23 +600,6 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
                 "Another local server is already running.",
                 "Другой локальный сервер уже запущен.",
             ),
-            ("Server settings", "Настройки сервера"),
-            ("Server folder", "Папка сервера"),
-            ("Server jar", "Jar сервера"),
-            ("Server jar / script", "Jar / скрипт сервера"),
-            ("Detect", "Найти"),
-            (
-                "No server jar found in the server folder",
-                "В папке сервера не найден server.jar",
-            ),
-            ("Java path (optional)", "Путь к Java (необязательно)"),
-            ("Memory", "Память"),
-            ("JVM arguments (optional)", "Аргументы JVM (необязательно)"),
-            ("Server arguments", "Аргументы сервера"),
-            (
-                "Accept Minecraft EULA for this server",
-                "Принять Minecraft EULA для этого сервера",
-            ),
             ("Console", "Консоль"),
             ("uptime", "работает"),
             (
@@ -643,7 +626,6 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
                 "Перезапускаем локальный сервер…",
             ),
             ("Local server killed", "Локальный сервер убит"),
-            ("Server settings saved", "Настройки сервера сохранены"),
             ("server stopped", "сервер остановлен"),
             ("stopped", "остановлен"),
         ]

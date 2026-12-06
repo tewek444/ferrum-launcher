@@ -3648,7 +3648,11 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
                         InstanceTab::Server => server_tab(app, ui, &inst),
                         InstanceTab::Logs => logs_tab(app, ui, &inst),
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(if app.tab == InstanceTab::Server {
+                        8.0
+                    } else {
+                        24.0
+                    });
                 });
             });
         });
@@ -4953,30 +4957,23 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     let view = server_view(app, inst, &folder);
 
     server_header(app, ui, inst, &view);
-    if app.server_settings_open
-        && app
-            .server_config_draft
-            .as_ref()
-            .map(|(id, _)| id == &inst.id)
-            .unwrap_or(false)
-    {
-        ui.add_space(10.0);
-        server_settings_panel(app, ui, inst, &config);
-    }
 
-    ui.add_space(12.0);
-    let metrics_w = 248.0;
-    let gap = 12.0;
-    let row_h = 344.0;
+    ui.add_space(8.0);
+    let gap = 8.0;
+    let available = (ui.clip_rect().bottom() - ui.cursor().top() - 16.0).clamp(240.0, 700.0);
+    let charts_h = (available * 0.23).clamp(82.0, 168.0);
+    let row_h = (available - charts_h - gap).clamp(250.0, 344.0);
+    let charts_h = (available - row_h - gap).clamp(82.0, 190.0);
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        let console_w = (ui.available_width() - metrics_w - gap).max(220.0);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let metrics_w = 248.0;
+        let console_w = (ui.available_width() - metrics_w - 12.0).max(220.0);
         server_console(app, ui, console_w, row_h, &view);
-        server_metrics_column(ui, metrics_w, &view, &config);
+        server_metrics_column(ui, metrics_w, row_h, &view, &config);
     });
 
-    ui.add_space(12.0);
-    server_charts(ui, &view, &config);
+    ui.add_space(gap);
+    server_charts(ui, &view, &config, charts_h);
 
     if view.running {
         ui.ctx()
@@ -4989,37 +4986,37 @@ fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView)
         .fill(theme::panel())
         .stroke(Stroke::new(1.0, theme::border_soft()))
         .rounding(Rounding::same(11.0))
-        .inner_margin(Margin::symmetric(16.0, 14.0))
+        .inner_margin(Margin::symmetric(14.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (icon_rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
                 ui.painter()
-                    .rect_filled(icon_rect, Rounding::same(12.0), ASTRAL_CHIP_ACTIVE);
+                    .rect_filled(icon_rect, Rounding::same(10.0), ASTRAL_CHIP_ACTIVE);
                 paint_icon(
                     ui.painter(),
-                    icon_rect.shrink(15.0),
+                    icon_rect.shrink(12.0),
                     Icon::Server,
                     theme::accent(),
-                    1.8,
+                    1.7,
                 );
-                ui.add_space(14.0);
-                let buttons_w = 96.0 + 106.0 + 96.0 + 34.0 + 8.0 * 4.0;
+                ui.add_space(12.0);
+                let buttons_w = 96.0 + 104.0 + 96.0 + 34.0 + 8.0 * 4.0;
                 let text_w = (ui.available_width() - buttons_w).max(56.0);
                 ui.allocate_ui_with_layout(
-                    vec2(text_w, 56.0),
+                    vec2(text_w, 44.0),
                     Layout::top_down(Align::Min),
                     |ui| {
-                        ui.add_space(4.0);
+                        ui.add_space(1.0);
                         ui.add(
                             egui::Label::new(
-                                RichText::new(format!("{} — {}", inst.name, tr("Local server")))
-                                    .font(theme::bold_font(19.0))
+                                RichText::new(inst.name.clone())
+                                    .font(theme::bold_font(17.5))
                                     .color(theme::text()),
                             )
                             .truncate(),
                         );
-                        ui.add_space(2.0);
+                        ui.add_space(1.0);
                         let loader = if inst.loader == Loader::Vanilla {
                             String::new()
                         } else if inst.loader_version.is_empty() {
@@ -5036,7 +5033,7 @@ fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView)
                         ui.add(
                             egui::Label::new(
                                 RichText::new(meta)
-                                    .font(theme::regular_font(12.0))
+                                    .font(theme::regular_font(11.0))
                                     .color(theme::muted()),
                             )
                             .truncate(),
@@ -5062,7 +5059,7 @@ fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView)
                     if server_action_button(
                         ui,
                         &format!("↻  {}", tr("Restart")),
-                        106.0,
+                        104.0,
                         theme::card(),
                         theme::text(),
                         true,
@@ -5099,7 +5096,7 @@ fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView)
                     paint_astral_icon(
                         app,
                         ui,
-                        gear_rect.shrink(8.0),
+                        gear_rect.shrink(7.0),
                         AstralIcon::Settings,
                         if gear.hovered() {
                             ASTRAL_WHITE
@@ -5111,7 +5108,7 @@ fn server_header(app: &mut App, ui: &mut Ui, inst: &Instance, view: &ServerView)
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if gear.clicked() {
-                        app.open_server_settings(&inst.id);
+                        app.open_instance_settings(&inst.id);
                     }
                 });
             });
@@ -5129,7 +5126,7 @@ fn server_action_button(
     salt: &str,
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(
-        vec2(width, 36.0),
+        vec2(width, 34.0),
         if enabled {
             Sense::click()
         } else {
@@ -5139,21 +5136,29 @@ fn server_action_button(
     let fill = if !enabled {
         theme::card_active()
     } else if resp.hovered() {
-        fill.gamma_multiply(1.12)
+        if fill == theme::accent() {
+            theme::accent_hover()
+        } else if fill == theme::red() {
+            Color32::from_rgb(255, 120, 120)
+        } else if fill == theme::card() {
+            theme::card_hover()
+        } else {
+            fill
+        }
     } else {
         fill
     };
     let fg = if enabled { fg } else { theme::muted() };
     if border {
-        rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+        rounded_border(ui.painter(), rect, 9.0, fill, theme::border());
     } else {
-        ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+        ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
     }
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        theme::semi_font(12.5),
+        theme::semi_font(13.0),
         fg,
     );
     if enabled && resp.hovered() {
@@ -5316,13 +5321,15 @@ fn server_log_job(lines: &[String]) -> egui::text::LayoutJob {
 fn server_metrics_column(
     ui: &mut Ui,
     width: f32,
+    height: f32,
     view: &ServerView,
     config: &crate::server::ServerConfig,
 ) {
     ui.vertical(|ui| {
         ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let card_h = 44.0;
+        ui.set_height(height);
+        ui.spacing_mut().item_spacing.y = 5.0;
+        let card_h = ((height - 6.0 * 5.0) / 7.0).clamp(28.0, 45.0);
         let memory_total = (config.memory_mb.max(1024) as f64) / 1024.0;
         server_metric_card(
             ui,
@@ -5406,31 +5413,37 @@ fn server_metric_card(
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(9.0), theme::card());
+    let icon_size = (height * 0.45).clamp(12.0, 18.0);
     paint_server_metric_icon(
         &painter,
-        Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(18.0, 18.0)),
+        Rect::from_center_size(
+            pos2(rect.left() + 20.0, rect.center().y),
+            vec2(icon_size, icon_size),
+        ),
         icon,
         ASTRAL_ICON,
     );
+    let label_font = if height < 36.0 { 9.0 } else { 10.5 };
+    let value_font = if height < 36.0 { 11.0 } else { 12.5 };
     painter.text(
-        pos2(rect.left() + 40.0, rect.top() + 11.0),
+        pos2(rect.left() + 38.0, rect.top() + height * 0.30),
         Align2::LEFT_CENTER,
         label,
-        theme::regular_font(10.5),
+        theme::regular_font(label_font),
         theme::muted(),
     );
     painter.text(
-        pos2(rect.left() + 40.0, rect.top() + 29.0),
+        pos2(rect.left() + 38.0, rect.top() + height * 0.69),
         Align2::LEFT_CENTER,
         value,
-        theme::semi_font(12.5),
+        theme::semi_font(value_font),
         theme::text(),
     );
     if let Some(data) = spark {
         if data.len() >= 2 {
             let graph = Rect::from_min_max(
-                pos2(rect.right() - 72.0, rect.top() + 12.0),
-                pos2(rect.right() - 12.0, rect.bottom() - 12.0),
+                pos2(rect.right() - 72.0, rect.top() + 8.0),
+                pos2(rect.right() - 12.0, rect.bottom() - 8.0),
             );
             let max = data.iter().fold(0.01f32, |acc, value| acc.max(*value));
             let points = chart_points(data, graph, max);
@@ -5439,10 +5452,14 @@ fn server_metric_card(
     }
 }
 
-fn server_charts(ui: &mut Ui, view: &ServerView, config: &crate::server::ServerConfig) {
+fn server_charts(
+    ui: &mut Ui,
+    view: &ServerView,
+    config: &crate::server::ServerConfig,
+    height: f32,
+) {
     let gap = 12.0;
     let width = ((ui.available_width() - gap * 2.0) / 3.0).max(120.0);
-    let height = 158.0;
     let memory_max = (config.memory_mb.max(1024) as f32) / 1024.0;
     let net_max = view
         .net_in_hist
@@ -5518,27 +5535,34 @@ fn server_chart(
         Rounding::same(10.0),
         Stroke::new(1.0, theme::border_soft()),
     );
+    let compact = size.y < 120.0;
     painter.text(
-        pos2(rect.left() + 14.0, rect.top() + 13.0),
+        pos2(
+            rect.left() + 14.0,
+            rect.top() + if compact { 11.0 } else { 13.0 },
+        ),
         Align2::LEFT_CENTER,
         title,
-        theme::semi_font(13.0),
+        theme::semi_font(if compact { 12.0 } else { 13.0 }),
         theme::text(),
     );
     painter.text(
-        pos2(rect.left() + 14.0, rect.top() + 34.0),
+        pos2(
+            rect.left() + 14.0,
+            rect.top() + if compact { 26.0 } else { 34.0 },
+        ),
         Align2::LEFT_CENTER,
         value,
-        theme::regular_font(11.0),
+        theme::regular_font(if compact { 10.0 } else { 11.0 }),
         theme::muted(),
     );
     if let Some((left, left_color, right, right_color)) = legend {
-        let y = rect.top() + 15.0;
+        let y = rect.top() + if compact { 12.0 } else { 15.0 };
         let right_text = painter.text(
             pos2(rect.right() - 14.0, y),
             Align2::RIGHT_CENTER,
             right,
-            theme::regular_font(10.5),
+            theme::regular_font(10.0),
             theme::muted(),
         );
         painter.circle_filled(pos2(right_text.left() - 8.0, y), 3.0, right_color);
@@ -5546,15 +5570,21 @@ fn server_chart(
             pos2(right_text.left() - 20.0, y),
             Align2::RIGHT_CENTER,
             left,
-            theme::regular_font(10.5),
+            theme::regular_font(10.0),
             theme::muted(),
         );
         painter.circle_filled(pos2(left_text.left() - 8.0, y), 3.0, left_color);
     }
 
     let graph = Rect::from_min_max(
-        pos2(rect.left() + 62.0, rect.top() + 58.0),
-        pos2(rect.right() - 14.0, rect.bottom() - 18.0),
+        pos2(
+            rect.left() + 58.0,
+            rect.top() + if compact { 40.0 } else { 58.0 },
+        ),
+        pos2(
+            rect.right() - 14.0,
+            rect.bottom() - if compact { 9.0 } else { 18.0 },
+        ),
     );
     for i in 0..=2 {
         let t = i as f32 / 2.0;
@@ -5772,165 +5802,6 @@ fn paint_server_metric_icon(
                 stroke,
             );
         }
-    }
-}
-
-fn server_settings_panel(
-    app: &mut App,
-    ui: &mut Ui,
-    inst: &Instance,
-    _config: &crate::server::ServerConfig,
-) {
-    let needs_draft = app
-        .server_config_draft
-        .as_ref()
-        .map(|(id, _)| id != &inst.id)
-        .unwrap_or(true);
-    if needs_draft {
-        app.server_config_draft = Some((
-            inst.id.clone(),
-            crate::server::ServerConfig::load(&app.paths, inst),
-        ));
-    }
-    let Some((_, mut config)) = app.server_config_draft.clone() else {
-        return;
-    };
-    let mut save = false;
-    let mut cancel = false;
-    egui::Frame::none()
-        .fill(theme::card())
-        .stroke(Stroke::new(1.0, theme::border_soft()))
-        .rounding(Rounding::same(11.0))
-        .inner_margin(Margin::same(14.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(tr("Server settings"))
-                        .font(theme::semi_font(13.0))
-                        .color(theme::text()),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if accent_button(ui, tr("Save"), true).clicked() {
-                        save = true;
-                    }
-                    if secondary_button(ui, tr("Cancel")).clicked() {
-                        cancel = true;
-                    }
-                });
-            });
-            ui.add_space(10.0);
-            field_label(ui, tr("Server folder"));
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 120.0).max(160.0);
-                ui.add_sized(
-                    [width, 34.0],
-                    egui::TextEdit::singleline(&mut config.folder)
-                        .vertical_align(Align::Center)
-                        .margin(Margin::symmetric(10.0, 7.0)),
-                );
-                if secondary_button(ui, tr("Browse…")).clicked() {
-                    let start = config.folder.clone();
-                    let mut dialog = rfd::FileDialog::new();
-                    if !start.trim().is_empty() {
-                        dialog = dialog.set_directory(start);
-                    }
-                    if let Some(path) = dialog.pick_folder() {
-                        config.folder = path.display().to_string();
-                    }
-                }
-            });
-            ui.add_space(10.0);
-            field_label(ui, tr("Server jar / script"));
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 250.0).max(140.0);
-                ui.add_sized(
-                    [width, 34.0],
-                    egui::TextEdit::singleline(&mut config.jar)
-                        .hint_text("server.jar / run.bat")
-                        .vertical_align(Align::Center)
-                        .margin(Margin::symmetric(10.0, 7.0)),
-                );
-                if secondary_button(ui, tr("Browse…")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Server jar / script", &["jar", "bat", "cmd", "sh"])
-                        .pick_file()
-                    {
-                        config.jar = path.display().to_string();
-                    }
-                }
-                if secondary_button(ui, tr("Detect")).clicked() {
-                    let folder = std::path::PathBuf::from(config.folder.trim());
-                    if let Some(jar) = crate::server::detect_jar(&folder) {
-                        config.jar = jar
-                            .strip_prefix(&folder)
-                            .unwrap_or(&jar)
-                            .display()
-                            .to_string();
-                    } else {
-                        app.notify_error(tr("No server jar found in the server folder"));
-                    }
-                }
-            });
-            ui.add_space(10.0);
-            field_label(ui, tr("Java path (optional)"));
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 120.0).max(160.0);
-                ui.add_sized(
-                    [width, 34.0],
-                    egui::TextEdit::singleline(&mut config.java_path)
-                        .hint_text(tr("Auto-detect"))
-                        .vertical_align(Align::Center)
-                        .margin(Margin::symmetric(10.0, 7.0)),
-                );
-                if secondary_button(ui, tr("Browse…")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_file() {
-                        config.java_path = path.display().to_string();
-                    }
-                }
-            });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(tr("Memory"))
-                        .font(theme::regular_font(11.5))
-                        .color(theme::muted()),
-                );
-                ui.add(
-                    egui::Slider::new(&mut config.memory_mb, 1024..=16384)
-                        .step_by(512.0)
-                        .suffix(" MB"),
-                );
-            });
-            ui.add_space(8.0);
-            field_label(ui, tr("JVM arguments (optional)"));
-            ui.add(
-                egui::TextEdit::singleline(&mut config.jvm_args)
-                    .hint_text("-XX:+UseG1GC")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(8.0);
-            field_label(ui, tr("Server arguments"));
-            ui.add(
-                egui::TextEdit::singleline(&mut config.server_args)
-                    .hint_text("nogui")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(6.0);
-            settings_toggle_row(
-                ui,
-                tr("Accept Minecraft EULA for this server"),
-                "",
-                &mut config.eula,
-            );
-        });
-    if save {
-        app.save_server_config(&inst.id, config);
-    } else if cancel {
-        app.server_settings_open = false;
-        app.server_config_draft = None;
-    } else if let Some((_, current)) = app.server_config_draft.as_mut() {
-        *current = config;
     }
 }
 
