@@ -579,7 +579,7 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Local server", "Локальный сервер"),
             ("Running", "Запущен"),
             ("Stopped", "Остановлен"),
-            ("Start", "Запустить"),
+            ("Start", "Старт"),
             ("Restart", "Перезапустить"),
             ("Address", "Адрес"),
             ("Uptime", "Время работы"),

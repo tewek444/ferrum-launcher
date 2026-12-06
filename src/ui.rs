@@ -101,6 +101,8 @@ enum SvgIcon {
     HardDrive,
     Download,
     Upload,
+    Restart,
+    Settings,
 }
 
 impl SvgIcon {
@@ -118,6 +120,8 @@ impl SvgIcon {
             SvgIcon::HardDrive => "hard-drive",
             SvgIcon::Download => "download",
             SvgIcon::Upload => "upload",
+            SvgIcon::Restart => "restart",
+            SvgIcon::Settings => "settings",
         }
     }
 
@@ -160,6 +164,8 @@ impl SvgIcon {
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
             SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
+            SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
+            SvgIcon::Settings => include_str!("assets/icons/ui/settings.svg"),
         }
     }
 
@@ -177,6 +183,8 @@ impl SvgIcon {
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
             SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
+            SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
+            SvgIcon::Settings => include_str!("assets/icons/ui/settings.svg"),
         }
     }
 }
@@ -5022,7 +5030,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         ui.spacing_mut().item_spacing.x = 12.0;
         let console_w = (ui.available_width() - metrics_w - 12.0).max(220.0);
         server_console(app, ui, console_w, row_h, &view);
-        server_metrics_column(app, ui, metrics_w, row_h, &view, &config);
+        server_metrics_column(app, ui, metrics_w, row_h, &inst, &view, &config);
     });
 
     ui.add_space(8.0);
@@ -5245,6 +5253,7 @@ fn server_metrics_column(
     ui: &mut Ui,
     width: f32,
     height: f32,
+    inst: &Instance,
     view: &ServerView,
     _config: &crate::server::ServerConfig,
 ) {
@@ -5252,7 +5261,8 @@ fn server_metrics_column(
         ui.set_width(width);
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 5.0;
-        let card_h = ((height - 10.0) / 3.0).floor().clamp(26.0, 140.0);
+        let card_h = ((height - 15.0) / 4.0).floor().clamp(26.0, 140.0);
+        server_controls(app, ui, inst, width, card_h, view);
         server_metric_card(
             app,
             ui,
@@ -5288,6 +5298,198 @@ fn server_metrics_column(
             None,
         );
     });
+}
+
+fn server_controls(
+    app: &mut App,
+    ui: &mut Ui,
+    inst: &Instance,
+    width: f32,
+    height: f32,
+    view: &ServerView,
+) {
+    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let gap = 5.0;
+    let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
+    let top = (area.center().y - btn_h / 2.0).round();
+    let icon_w = 30.0_f32;
+    let text_w = (((width - icon_w * 2.0 - gap * 4.0) / 3.0).floor()).max(34.0);
+    let mut x = area.left().round();
+    let mut next = |w: f32| {
+        let rect = Rect::from_min_size(pos2(x, top), vec2(w, btn_h));
+        x += w + gap;
+        rect
+    };
+
+    if server_small_button(
+        ui,
+        next(text_w),
+        tr("Start"),
+        theme::accent(),
+        theme::on_accent(),
+        false,
+        !view.running && !view.blocked,
+        "server_start",
+    )
+    .clicked()
+    {
+        app.start_server(&inst.id);
+    }
+    if server_small_button(
+        ui,
+        next(text_w),
+        tr("Stop"),
+        theme::red(),
+        Color32::WHITE,
+        false,
+        view.running,
+        "server_stop",
+    )
+    .clicked()
+    {
+        app.stop_server();
+    }
+    if server_small_button(
+        ui,
+        next(text_w),
+        tr("Kill"),
+        theme::card(),
+        theme::text(),
+        true,
+        view.running,
+        "server_kill",
+    )
+    .clicked()
+    {
+        app.kill_server();
+    }
+    if server_icon_button(
+        app,
+        ui,
+        next(icon_w),
+        SvgIcon::Restart,
+        view.running,
+        "server_restart",
+    )
+    .clicked()
+    {
+        app.restart_server(&inst.id);
+    }
+    if server_icon_button(
+        app,
+        ui,
+        next(icon_w),
+        SvgIcon::Settings,
+        true,
+        "server_settings",
+    )
+    .clicked()
+    {
+        app.open_instance_settings(&inst.id);
+    }
+}
+
+fn server_small_button(
+    ui: &mut Ui,
+    rect: Rect,
+    label: &str,
+    fill: Color32,
+    fg: Color32,
+    border: bool,
+    enabled: bool,
+    salt: &str,
+) -> Response {
+    let rect = Rect::from_min_size(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        vec2(rect.width().round(), rect.height().round()),
+    );
+    let resp = ui.interact(
+        rect,
+        Id::new((salt, rect.min.x as i32, rect.min.y as i32)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if !enabled {
+        theme::card_active()
+    } else if resp.hovered() {
+        if fill == theme::accent() {
+            theme::accent_hover()
+        } else if fill == theme::red() {
+            Color32::from_rgb(255, 120, 120)
+        } else if fill == theme::card() {
+            theme::card_hover()
+        } else {
+            fill
+        }
+    } else {
+        fill
+    };
+    if border {
+        rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    } else {
+        ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::semi_font(11.0),
+        if enabled { fg } else { theme::muted() },
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn server_icon_button(
+    app: &mut App,
+    ui: &mut Ui,
+    rect: Rect,
+    icon: SvgIcon,
+    enabled: bool,
+    salt: &str,
+) -> Response {
+    let rect = Rect::from_min_size(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        vec2(rect.width().round(), rect.height().round()),
+    );
+    let resp = ui.interact(
+        rect,
+        Id::new((salt, rect.min.x as i32, rect.min.y as i32)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if !enabled {
+        theme::card_active()
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    let painter = ui.painter().with_clip_rect(rect);
+    paint_svg_in_painter(
+        app,
+        &painter,
+        rect.shrink(8.0),
+        icon,
+        if enabled {
+            theme::text()
+        } else {
+            theme::muted()
+        },
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
 fn server_metric_card(
