@@ -94,6 +94,13 @@ enum SvgIcon {
     NeoForge,
     Quilt,
     Gamepad,
+    Wifi,
+    Clock,
+    Cpu,
+    MemoryStick,
+    HardDrive,
+    Download,
+    Upload,
 }
 
 impl SvgIcon {
@@ -104,6 +111,13 @@ impl SvgIcon {
             SvgIcon::NeoForge => "neoforge",
             SvgIcon::Quilt => "quilt",
             SvgIcon::Gamepad => "gamepad",
+            SvgIcon::Wifi => "wifi",
+            SvgIcon::Clock => "clock",
+            SvgIcon::Cpu => "cpu",
+            SvgIcon::MemoryStick => "memory-stick",
+            SvgIcon::HardDrive => "hard-drive",
+            SvgIcon::Download => "download",
+            SvgIcon::Upload => "upload",
         }
     }
 
@@ -139,6 +153,13 @@ impl SvgIcon {
                 }
             }
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
+            SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
+            SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
+            SvgIcon::Cpu => include_str!("assets/icons/ui/cpu.svg"),
+            SvgIcon::MemoryStick => include_str!("assets/icons/ui/memory-stick.svg"),
+            SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
+            SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
+            SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
         }
     }
 
@@ -149,6 +170,13 @@ impl SvgIcon {
             SvgIcon::NeoForge => include_str!("assets/icons/mono/neoforge.svg"),
             SvgIcon::Quilt => include_str!("assets/icons/mono/quilt.svg"),
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
+            SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
+            SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
+            SvgIcon::Cpu => include_str!("assets/icons/ui/cpu.svg"),
+            SvgIcon::MemoryStick => include_str!("assets/icons/ui/memory-stick.svg"),
+            SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
+            SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
+            SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
         }
     }
 }
@@ -198,6 +226,23 @@ fn svg_icon_texture(
 fn paint_svg_icon(app: &mut App, ui: &Ui, rect: Rect, icon: SvgIcon, color: Option<Color32>) {
     if let Some(texture) = svg_icon_texture(app, ui.ctx(), icon, color) {
         egui::Image::new(egui::load::SizedTexture::new(texture, rect.size())).paint_at(ui, rect);
+    }
+}
+
+fn paint_svg_in_painter(
+    app: &mut App,
+    painter: &egui::Painter,
+    rect: Rect,
+    icon: SvgIcon,
+    color: Color32,
+) {
+    if let Some(texture) = svg_icon_texture(app, painter.ctx(), icon, Some(color)) {
+        painter.image(
+            texture,
+            rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
     }
 }
 
@@ -2190,7 +2235,7 @@ fn loader_label(icon: SvgIcon) -> &'static str {
         SvgIcon::Forge => "Forge",
         SvgIcon::NeoForge => "NeoForge",
         SvgIcon::Quilt => "Quilt",
-        SvgIcon::Gamepad => "",
+        _ => "",
     }
 }
 
@@ -4977,7 +5022,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         ui.spacing_mut().item_spacing.x = 12.0;
         let console_w = (ui.available_width() - metrics_w - 12.0).max(220.0);
         server_console(app, ui, console_w, row_h, &view);
-        server_metrics_column(ui, metrics_w, row_h, &view, &config);
+        server_metrics_column(app, ui, metrics_w, row_h, &view, &config);
     });
 
     ui.add_space(8.0);
@@ -5329,6 +5374,7 @@ fn server_log_job(lines: &[String]) -> egui::text::LayoutJob {
 }
 
 fn server_metrics_column(
+    app: &mut App,
     ui: &mut Ui,
     width: f32,
     height: f32,
@@ -5342,42 +5388,47 @@ fn server_metrics_column(
         let card_h = ((height - 5.0 * 5.0) / 6.0).clamp(26.0, 46.0);
         let memory_total = (config.memory_mb.max(1024) as f64) / 1024.0;
         server_metric_card(
+            app,
             ui,
             width,
             card_h,
             tr("Address"),
             &view.address,
-            ServerMetricIcon::Wifi,
+            SvgIcon::Wifi,
             None,
         );
         server_metric_card(
+            app,
             ui,
             width,
             card_h,
             tr("Uptime"),
             &format_uptime(view.uptime),
-            ServerMetricIcon::Clock,
+            SvgIcon::Clock,
             None,
         );
         server_metric_card(
+            app,
             ui,
             width,
             card_h,
             tr("CPU load"),
             &format!("{:.2}%", view.cpu),
-            ServerMetricIcon::Cpu,
+            SvgIcon::Cpu,
             Some(&view.cpu_hist),
         );
         server_metric_card(
+            app,
             ui,
             width,
             card_h,
             tr("Memory"),
             &format!("{:.2} GiB / {:.1} GiB", view.mem_mb / 1024.0, memory_total),
-            ServerMetricIcon::Memory,
+            SvgIcon::MemoryStick,
             None,
         );
         server_metric_card(
+            app,
             ui,
             width,
             card_h,
@@ -5387,28 +5438,30 @@ fn server_metrics_column(
                 format_bytes(view.disk_used.max(1)),
                 format_bytes(view.disk_total.max(1))
             ),
-            ServerMetricIcon::Disk,
+            SvgIcon::HardDrive,
             None,
         );
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             let half = (width - 5.0) / 2.0;
             server_metric_card(
+                app,
                 ui,
                 half,
                 card_h,
                 tr("Inbound"),
                 &format!("{:.2} MiB/s", view.net_in / 1_048_576.0),
-                ServerMetricIcon::Download,
+                SvgIcon::Download,
                 None,
             );
             server_metric_card(
+                app,
                 ui,
                 half,
                 card_h,
                 tr("Outbound"),
                 &format!("{:.2} MiB/s", view.net_out / 1_048_576.0),
-                ServerMetricIcon::Upload,
+                SvgIcon::Upload,
                 None,
             );
         });
@@ -5416,19 +5469,21 @@ fn server_metrics_column(
 }
 
 fn server_metric_card(
+    app: &mut App,
     ui: &mut Ui,
     width: f32,
     height: f32,
     label: &str,
     value: &str,
-    icon: ServerMetricIcon,
+    icon: SvgIcon,
     spark: Option<&[f32]>,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(9.0), theme::card());
-    let icon_size = (height * 0.45).clamp(12.0, 18.0);
-    paint_server_metric_icon(
+    let icon_size = (height * 0.42).clamp(12.0, 17.0);
+    paint_svg_in_painter(
+        app,
         &painter,
         Rect::from_center_size(
             pos2(rect.left() + 20.0, rect.center().y),
@@ -5690,120 +5745,6 @@ fn server_console_bg() -> Color32 {
         Color32::from_rgb(248, 249, 252)
     } else {
         Color32::from_rgb(10, 10, 12)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ServerMetricIcon {
-    Wifi,
-    Clock,
-    Cpu,
-    Memory,
-    Disk,
-    Download,
-    Upload,
-}
-
-fn paint_server_metric_icon(
-    painter: &egui::Painter,
-    rect: Rect,
-    icon: ServerMetricIcon,
-    color: Color32,
-) {
-    let stroke = Stroke::new(1.5, color);
-    match icon {
-        ServerMetricIcon::Clock => paint_icon(painter, rect, Icon::Clock, color, 1.5),
-        ServerMetricIcon::Download => paint_icon(painter, rect, Icon::Download, color, 1.5),
-        ServerMetricIcon::Upload => paint_icon(painter, rect, Icon::Upload, color, 1.5),
-        ServerMetricIcon::Wifi => {
-            let c = rect.center();
-            let r = rect.width() / 2.0;
-            painter.circle_filled(c + vec2(0.0, r * 0.55), r * 0.13, color);
-            for i in 0..2 {
-                let radius = r * (0.55 + 0.38 * i as f32);
-                let points: Vec<egui::Pos2> = (0..=10)
-                    .map(|step| {
-                        let angle = -std::f32::consts::FRAC_PI_2 - 0.9 + 1.8 * step as f32 / 10.0;
-                        c + vec2(angle.cos() * radius, angle.sin() * radius + r * 0.12)
-                    })
-                    .collect();
-                painter.add(Shape::line(points, Stroke::new(1.4, color)));
-            }
-        }
-        ServerMetricIcon::Cpu => {
-            let body = Rect::from_center_size(rect.center(), rect.size() * 0.62);
-            painter.rect_stroke(body, Rounding::same(2.0), stroke);
-            painter.rect_stroke(body.shrink(3.0), Rounding::same(1.0), stroke);
-            let c = rect.center();
-            let half = rect.width() * 0.31;
-            for offset in [-0.5f32, 0.0, 0.5] {
-                let delta = rect.width() * 0.2 * offset;
-                painter.line_segment(
-                    [
-                        pos2(c.x + delta, c.y - half - 2.0),
-                        pos2(c.x + delta, c.y - half),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        pos2(c.x + delta, c.y + half),
-                        pos2(c.x + delta, c.y + half + 2.0),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        pos2(c.x - half - 2.0, c.y + delta),
-                        pos2(c.x - half, c.y + delta),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        pos2(c.x + half, c.y + delta),
-                        pos2(c.x + half + 2.0, c.y + delta),
-                    ],
-                    stroke,
-                );
-            }
-        }
-        ServerMetricIcon::Memory => {
-            let body = Rect::from_center_size(rect.center() + vec2(0.0, -1.0), rect.size() * 0.72);
-            painter.rect_stroke(body, Rounding::same(2.0), stroke);
-            let inner = body.shrink(3.0);
-            for i in 0..3 {
-                let x = inner.left() + inner.width() * (i as f32 + 0.5) / 3.0;
-                painter.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], stroke);
-            }
-            let c = rect.center();
-            for offset in [-0.5f32, 0.0, 0.5] {
-                let x = c.x + rect.width() * 0.22 * offset;
-                painter.line_segment(
-                    [pos2(x, body.bottom()), pos2(x, body.bottom() + 2.5)],
-                    stroke,
-                );
-            }
-        }
-        ServerMetricIcon::Disk => {
-            let body = Rect::from_center_size(
-                rect.center(),
-                vec2(rect.width() * 0.82, rect.height() * 0.62),
-            );
-            painter.rect_stroke(body, Rounding::same(3.0), stroke);
-            painter.circle_stroke(
-                pos2(body.center().x, body.center().y - rect.height() * 0.08),
-                rect.width() * 0.12,
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    pos2(body.left() + 3.0, body.bottom() - 3.0),
-                    pos2(body.right() - 3.0, body.bottom() - 3.0),
-                ],
-                stroke,
-            );
-        }
     }
 }
 
