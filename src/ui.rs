@@ -5313,7 +5313,7 @@ fn server_controls(
     let btn_h = 32.0_f32.min((height - 2.0).max(20.0));
     let top = (area.center().y - btn_h / 2.0).round();
     let icon_w = 30.0_f32;
-    let text_w = (((width - icon_w * 2.0 - gap * 4.0) / 3.0).floor()).max(34.0);
+    let primary_w = (width - icon_w * 2.0 - gap * 2.0).max(60.0);
     let mut x = area.left().round();
     let mut next = |w: f32| {
         let rect = Rect::from_min_size(pos2(x, top), vec2(w, btn_h));
@@ -5321,47 +5321,45 @@ fn server_controls(
         rect
     };
 
+    let waiting = app
+        .server_stop_at
+        .map(|started| started.elapsed().as_secs_f32())
+        .unwrap_or(0.0);
+    let (label, fill, fg, enabled) = if !view.running {
+        (
+            tr("Start"),
+            theme::accent(),
+            theme::on_accent(),
+            !view.blocked,
+        )
+    } else if app.server_stop_at.is_some() {
+        if waiting >= 5.0 {
+            (tr("Kill"), theme::red(), Color32::WHITE, true)
+        } else {
+            (tr("Stopping…"), theme::card_active(), theme::muted(), false)
+        }
+    } else {
+        (tr("Stop"), theme::red(), Color32::WHITE, true)
+    };
     if server_small_button(
         ui,
-        next(text_w),
-        tr("Start"),
-        theme::accent(),
-        theme::on_accent(),
+        next(primary_w),
+        label,
+        fill,
+        fg,
         false,
-        !view.running && !view.blocked,
-        "server_start",
+        enabled,
+        "server_primary",
     )
     .clicked()
     {
-        app.start_server(&inst.id);
-    }
-    if server_small_button(
-        ui,
-        next(text_w),
-        tr("Stop"),
-        theme::red(),
-        Color32::WHITE,
-        false,
-        view.running,
-        "server_stop",
-    )
-    .clicked()
-    {
-        app.stop_server();
-    }
-    if server_small_button(
-        ui,
-        next(text_w),
-        tr("Kill"),
-        theme::card(),
-        theme::text(),
-        true,
-        view.running,
-        "server_kill",
-    )
-    .clicked()
-    {
-        app.kill_server();
+        if !view.running {
+            app.start_server(&inst.id);
+        } else if app.server_stop_at.is_some() {
+            app.kill_server();
+        } else {
+            app.stop_server();
+        }
     }
     if server_icon_button(
         app,

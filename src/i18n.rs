@@ -594,7 +594,8 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Spectator", "Наблюдатель"),
             ("In", "Вход"),
             ("Out", "Выход"),
-            ("Kill", "Убить"),
+            ("Kill", "Килл"),
+            ("Stopping…", "Остановка…"),
             ("Open folder", "Открыть папку"),
             (
                 "Another local server is already running.",

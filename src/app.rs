@@ -425,6 +425,7 @@ pub struct App {
     pub running: Option<RunningGame>,
     pub server: Option<crate::server::RunningServer>,
     pub server_restart: Option<String>,
+    pub server_stop_at: Option<Instant>,
     pub server_command: String,
     pub server_disk: Option<(String, u64, u64, Instant)>,
     pub server_logs_cache: Option<(String, Vec<String>)>,
@@ -568,6 +569,7 @@ impl App {
             running: None,
             server: None,
             server_restart: None,
+            server_stop_at: None,
             server_command: String::new(),
             server_disk: None,
             server_logs_cache: None,
@@ -2071,6 +2073,7 @@ impl App {
         match crate::server::start(&inst, &self.paths, &config) {
             Ok(server) => {
                 self.server = Some(server);
+                self.server_stop_at = None;
                 self.notify(tr("Local server starting…"));
             }
             Err(error) => self.notify_error(error),
@@ -2080,6 +2083,7 @@ impl App {
     pub fn stop_server(&mut self) {
         if let Some(server) = &mut self.server {
             server.request_stop();
+            self.server_stop_at = Some(Instant::now());
             self.notify(tr("Stopping local server…"));
         }
     }
@@ -2088,6 +2092,7 @@ impl App {
         if let Some(server) = &mut self.server {
             server.request_stop();
             self.server_restart = Some(id.to_owned());
+            self.server_stop_at = None;
             self.notify(tr("Restarting local server…"));
         } else {
             self.start_server(id);
@@ -2103,6 +2108,7 @@ impl App {
     pub fn kill_server(&mut self) {
         if let Some(server) = &mut self.server {
             server.kill();
+            self.server_stop_at = None;
             self.notify(tr("Local server killed"));
         }
     }
@@ -2537,6 +2543,7 @@ impl App {
         }
         if let Some((id, elapsed, code)) = server_exited {
             self.server = None;
+            self.server_stop_at = None;
             self.server_logs_cache = Some((id.clone(), last_server_logs));
             if let Some(restart_id) = self.server_restart.take() {
                 if restart_id == id {
