@@ -499,7 +499,6 @@ pub struct App {
     pub content_meta_pending: HashSet<String>,
     pub content_version_picker: Option<ContentVersionPicker>,
     pub content_delete: Option<ContentDeleteRequest>,
-    pub content_menu: Option<String>,
     pub content_cache: Option<Arc<ContentCache>>,
     pub content_visible_cache: Option<Arc<ContentVisibleCache>>,
     pub log_refresh: u64,
@@ -656,7 +655,6 @@ impl App {
             content_meta_pending: HashSet::new(),
             content_version_picker: None,
             content_delete: None,
-            content_menu: None,
             content_cache: None,
             content_visible_cache: None,
             log_refresh: 0,
@@ -687,7 +685,6 @@ impl App {
         self.content_selected.clear();
         self.content_version_picker = None;
         self.content_delete = None;
-        self.content_menu = None;
         self.content_filter = ContentFilter::ALL;
         self.instance_draft = None;
         self.files_path.clear();
