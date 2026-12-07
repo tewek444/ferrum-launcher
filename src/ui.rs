@@ -8589,10 +8589,10 @@ enum InstanceSettingsAction {
     Delete(String),
 }
 
-fn memory_slider(ui: &mut Ui, value: &mut u32) {
-    const MIN: u32 = 1024;
-    const MAX: u32 = 16384;
-    const STEP: u32 = 512;
+fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32) {
+    let min: u32 = 1024;
+    let max: u32 = max_mb.max(4096);
+    let step: u32 = 512;
     let width = ui.available_width().max(200.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click_and_drag());
     let rect = Rect::from_min_size(
@@ -8606,11 +8606,11 @@ fn memory_slider(ui: &mut Ui, value: &mut u32) {
     if resp.clicked() || resp.dragged() {
         if let Some(p) = resp.interact_pointer_pos() {
             let t = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
-            let raw = (MIN as f32 + t * (MAX - MIN) as f32) as u32;
-            *value = (((raw + STEP / 2) / STEP) * STEP).clamp(MIN, MAX);
+            let raw = (min as f32 + t * (max - min) as f32) as u32;
+            *value = (((raw + step / 2) / step) * step).clamp(min, max);
         }
     }
-    let t = ((*value).saturating_sub(MIN) as f32) / (MAX - MIN) as f32;
+    let t = ((*value).saturating_sub(min) as f32) / (max - min) as f32;
     let painter = ui.painter();
     painter.rect_filled(track, Rounding::same(2.0), ASTRAL_CONTROL);
     if t > 0.0 {
@@ -8625,15 +8625,12 @@ fn memory_slider(ui: &mut Ui, value: &mut u32) {
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    for (mb, label) in [
-        (2048u32, "2"),
-        (4096, "4"),
-        (6144, "6"),
-        (8192, "8"),
-        (12288, "12"),
-        (16384, "16"),
-    ] {
-        let mt = (mb - MIN) as f32 / (MAX - MIN) as f32;
+    for gb in [2u32, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256] {
+        let mb = gb * 1024;
+        if mb > max {
+            continue;
+        }
+        let mt = (mb - min) as f32 / (max - min) as f32;
         let x = (track.left() + track.width() * mt).round();
         painter.vline(
             x,
@@ -8649,7 +8646,7 @@ fn memory_slider(ui: &mut Ui, value: &mut u32) {
         painter.text(
             pos2(label_x, rect.bottom() - 8.0),
             Align2::CENTER_CENTER,
-            format!("{label} GB"),
+            format!("{gb} GB"),
             theme::regular_font(8.5),
             color,
         );
@@ -8663,6 +8660,8 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
     let Some((inst_id, mut config)) = app.server_settings_draft.clone() else {
         return;
     };
+    let max_mb = ((((crate::win::total_memory_mb() as u32) + 511) / 512) * 512).max(4096);
+    config.memory_mb = config.memory_mb.clamp(1024, max_mb);
     let mut save = false;
     let mut cancel = false;
     let mut close = false;
@@ -8779,7 +8778,7 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                     });
                                 });
                                 ui.add_space(2.0);
-                                memory_slider(ui, &mut config.memory_mb);
+                                memory_slider(ui, &mut config.memory_mb, max_mb);
                                 ui.add_space(10.0);
 
                                 field_label(ui, tr("JVM arguments (optional)"));
