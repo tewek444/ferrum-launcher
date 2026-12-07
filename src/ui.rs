@@ -2360,14 +2360,38 @@ fn catalog_results_cards(
             title_font.clone(),
             theme::text(),
         );
+        let mut author_rect: Option<Rect> = None;
         if !hit.author.trim().is_empty() {
-            text.text(
-                pos2(text_x + title_width + 8.0, rect.top() + 23.0),
-                Align2::LEFT_CENTER,
-                format!("{} {}", tr("by"), hit.author),
-                theme::regular_font(10.5),
-                theme::muted(),
+            let author_label = format!("{} {}", tr("by"), hit.author);
+            let author_font = theme::regular_font(10.5);
+            let author_width = ui
+                .fonts(|f| {
+                    f.layout_no_wrap(author_label.clone(), author_font.clone(), theme::muted())
+                })
+                .size()
+                .x;
+            let author_x = text_x + title_width + 8.0;
+            let author_y = rect.top() + 23.0;
+            let rect_author = Rect::from_min_size(
+                pos2(author_x - 2.0, author_y - 8.0),
+                vec2(author_width + 4.0, 16.0),
             );
+            let author_hovered = ui
+                .input(|i| i.pointer.hover_pos())
+                .map(|p| rect_author.contains(p))
+                .unwrap_or(false);
+            text.text(
+                pos2(author_x, author_y),
+                Align2::LEFT_CENTER,
+                &author_label,
+                author_font,
+                if author_hovered {
+                    ASTRAL_WHITE
+                } else {
+                    theme::muted()
+                },
+            );
+            author_rect = Some(rect_author);
         }
 
         let mut description = egui::text::LayoutJob::default();
@@ -2618,8 +2642,36 @@ fn catalog_results_cards(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if card_resp.clicked() {
-            app.open_catalog_project(hit.clone());
+            let on_author = author_rect
+                .and_then(|author| {
+                    ui.input(|i| i.pointer.interact_pos())
+                        .map(|p| author.contains(p))
+                })
+                .unwrap_or(false);
+            if on_author {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(catalog_developer_url(hit)));
+            } else {
+                app.open_catalog_project(hit.clone());
+            }
         }
+        card_resp.context_menu(|ui| {
+            if ui.button(tr("Copy name")).clicked() {
+                ui.ctx().copy_text(hit.title.clone());
+                app.notify(tr("Name copied"));
+                ui.close_menu();
+            }
+            if ui.button(tr("Project page")).clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(catalog_project_url(hit)));
+                ui.close_menu();
+            }
+            if ui.button(tr("Developer page")).clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(catalog_developer_url(hit)));
+                ui.close_menu();
+            }
+        });
         ui.add_space(7.0);
     }
 }
@@ -2686,6 +2738,15 @@ fn catalog_project_url(hit: &modrinth::SearchHit) -> String {
             _ => "mod",
         };
         format!("https://modrinth.com/{kind}/{}", hit.slug)
+    }
+}
+
+fn catalog_developer_url(hit: &modrinth::SearchHit) -> String {
+    let author = hit.author.trim().replace(' ', "%20");
+    if hit.project_id.starts_with("cf:") {
+        format!("https://www.curseforge.com/members/{author}/projects")
+    } else {
+        format!("https://modrinth.com/user/{author}")
     }
 }
 
