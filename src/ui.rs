@@ -8589,6 +8589,73 @@ enum InstanceSettingsAction {
     Delete(String),
 }
 
+fn memory_slider(ui: &mut Ui, value: &mut u32) {
+    const MIN: u32 = 1024;
+    const MAX: u32 = 16384;
+    const STEP: u32 = 512;
+    let width = ui.available_width().max(200.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click_and_drag());
+    let rect = Rect::from_min_size(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        vec2(width.round(), 42.0),
+    );
+    let track = Rect::from_min_max(
+        pos2(rect.left() + 8.0, rect.top() + 7.0),
+        pos2(rect.right() - 8.0, rect.top() + 11.0),
+    );
+    if resp.clicked() || resp.dragged() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let t = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+            let raw = (MIN as f32 + t * (MAX - MIN) as f32) as u32;
+            *value = (((raw + STEP / 2) / STEP) * STEP).clamp(MIN, MAX);
+        }
+    }
+    let t = ((*value).saturating_sub(MIN) as f32) / (MAX - MIN) as f32;
+    let painter = ui.painter();
+    painter.rect_filled(track, Rounding::same(2.0), ASTRAL_CONTROL);
+    if t > 0.0 {
+        let fill = Rect::from_min_max(
+            track.min,
+            pos2(track.left() + track.width() * t, track.bottom()),
+        );
+        painter.rect_filled(fill, Rounding::same(2.0), theme::accent());
+    }
+    let hx = (track.left() + track.width() * t).round();
+    painter.circle_filled(pos2(hx, track.center().y), 6.5, theme::accent());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    for (mb, label) in [
+        (2048u32, "2"),
+        (4096, "4"),
+        (6144, "6"),
+        (8192, "8"),
+        (12288, "12"),
+        (16384, "16"),
+    ] {
+        let mt = (mb - MIN) as f32 / (MAX - MIN) as f32;
+        let x = (track.left() + track.width() * mt).round();
+        painter.vline(
+            x,
+            (track.bottom() + 2.0)..=(track.bottom() + 5.0),
+            Stroke::new(1.0, theme::border_soft()),
+        );
+        let label_x = x.clamp(rect.left() + 14.0, rect.right() - 14.0);
+        let color = if *value == mb {
+            theme::accent()
+        } else {
+            theme::dim()
+        };
+        painter.text(
+            pos2(label_x, rect.bottom() - 8.0),
+            Align2::CENTER_CENTER,
+            format!("{label} GB"),
+            theme::regular_font(8.5),
+            color,
+        );
+    }
+}
+
 fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
     if !app.server_settings_open {
         return;
@@ -8638,6 +8705,15 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                         }
                                         if let Some(path) = dialog.pick_folder() {
                                             config.folder = path.display().to_string();
+                                            if let Some(jar) =
+                                                crate::server::detect_jar(&path)
+                                            {
+                                                config.jar = jar
+                                                    .strip_prefix(&path)
+                                                    .unwrap_or(&jar)
+                                                    .display()
+                                                    .to_string();
+                                            }
                                         }
                                     }
                                 });
@@ -8645,7 +8721,7 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
 
                                 field_label(ui, tr("Server jar / script"));
                                 ui.horizontal(|ui| {
-                                    let width = (ui.available_width() - 220.0).max(140.0);
+                                    let width = (ui.available_width() - 110.0).max(140.0);
                                     ui.add_sized(
                                         [width, 34.0],
                                         egui::TextEdit::singleline(&mut config.jar)
@@ -8662,20 +8738,6 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                             .pick_file()
                                         {
                                             config.jar = path.display().to_string();
-                                        }
-                                    }
-                                    if secondary_button(ui, tr("Detect")).clicked() {
-                                        let folder = std::path::PathBuf::from(config.folder.trim());
-                                        if let Some(jar) = crate::server::detect_jar(&folder) {
-                                            config.jar = jar
-                                                .strip_prefix(&folder)
-                                                .unwrap_or(&jar)
-                                                .display()
-                                                .to_string();
-                                        } else {
-                                            app.notify_error(tr(
-                                                "No server jar found in the server folder",
-                                            ));
                                         }
                                     }
                                 });
@@ -8702,15 +8764,22 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new(tr("Memory"))
-                                            .font(theme::regular_font(11.5))
-                                            .color(theme::muted()),
+                                            .font(theme::semi_font(11.5))
+                                            .color(theme::text()),
                                     );
-                                    ui.add(
-                                        egui::Slider::new(&mut config.memory_mb, 1024..=16384)
-                                            .step_by(512.0)
-                                            .suffix(" MB"),
-                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{:.1} GB",
+                                                config.memory_mb as f32 / 1024.0
+                                            ))
+                                            .font(theme::semi_font(11.5))
+                                            .color(theme::accent()),
+                                        );
+                                    });
                                 });
+                                ui.add_space(2.0);
+                                memory_slider(ui, &mut config.memory_mb);
                                 ui.add_space(10.0);
 
                                 field_label(ui, tr("JVM arguments (optional)"));

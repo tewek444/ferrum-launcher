@@ -63,6 +63,16 @@ impl ServerConfig {
         if config.folder.trim().is_empty() {
             config.folder = Self::default_folder(paths, inst).display().to_string();
         }
+        if config.jar.trim().is_empty() {
+            let folder = std::path::PathBuf::from(config.folder.trim());
+            if let Some(jar) = detect_jar(&folder) {
+                config.jar = jar
+                    .strip_prefix(&folder)
+                    .unwrap_or(&jar)
+                    .display()
+                    .to_string();
+            }
+        }
         if config.memory_mb < 1024 {
             config.memory_mb = default_memory();
         }
