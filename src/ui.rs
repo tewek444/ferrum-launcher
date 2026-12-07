@@ -4715,10 +4715,14 @@ fn content_entry_row(
             ASTRAL_ICON
         },
     );
+    let more_popup_id = Id::new(("content_more_popup", key.as_str()));
+    if more.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(more_popup_id));
+    }
     let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
     egui::popup::popup_below_widget(
         ui,
-        Id::new(("content_more_popup", key.as_str())),
+        more_popup_id,
         &more,
         egui::popup::PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
