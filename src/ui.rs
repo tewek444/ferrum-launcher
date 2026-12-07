@@ -106,6 +106,7 @@ enum SvgIcon {
     Copy,
     Check,
     Pencil,
+    ArrowUp,
     Restart,
 }
 
@@ -129,6 +130,7 @@ impl SvgIcon {
             SvgIcon::Copy => "copy",
             SvgIcon::Check => "check",
             SvgIcon::Pencil => "pencil",
+            SvgIcon::ArrowUp => "arrow-up",
             SvgIcon::Restart => "restart",
         }
     }
@@ -177,6 +179,7 @@ impl SvgIcon {
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
+            SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -200,6 +203,7 @@ impl SvgIcon {
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
+            SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -4797,7 +4801,10 @@ enum FileRowAction {
 fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        if files_square_button(ui, Icon::Upload, !app.files_path.is_empty()).clicked() {
+        if files_square_svg_button(app, ui, SvgIcon::ArrowUp, !app.files_path.is_empty())
+            .on_hover_text(tr("Up"))
+            .clicked()
+        {
             app.files_up();
         }
         let reserved = 8.0 + 170.0 + 8.0 + 34.0 + 8.0 + 134.0 + 8.0 + 34.0;
@@ -4810,13 +4817,19 @@ fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 .vertical_align(Align::Center)
                 .margin(Margin::symmetric(10.0, 7.0)),
         );
-        if files_square_button(ui, Icon::Refresh, true).clicked() {
+        if files_square_svg_button(app, ui, SvgIcon::Restart, true)
+            .on_hover_text(tr("Refresh"))
+            .clicked()
+        {
             app.files_reload();
         }
         if secondary_icon_button(ui, tr("New folder"), Icon::Plus).clicked() {
             app.files_new_folder = Some(String::new());
         }
-        if files_square_button(ui, Icon::Folder, true).clicked() {
+        if files_square_button(ui, Icon::Folder, true)
+            .on_hover_text(tr("Open in Explorer"))
+            .clicked()
+        {
             open_folder(&app.files_dir(inst));
         }
     });
@@ -5125,6 +5138,39 @@ fn files_square_button(ui: &mut Ui, icon: Icon, enabled: bool) -> Response {
             theme::muted()
         },
         1.5,
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn files_square_svg_button(app: &mut App, ui: &mut Ui, icon: SvgIcon, enabled: bool) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), sense);
+    let fill = if !enabled {
+        theme::card_active()
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    let painter = ui.painter().with_clip_rect(rect);
+    paint_svg_in_painter(
+        app,
+        &painter,
+        rect.shrink(9.0),
+        icon,
+        if enabled {
+            theme::text()
+        } else {
+            theme::muted()
+        },
     );
     if enabled && resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

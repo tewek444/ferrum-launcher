@@ -224,6 +224,8 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Folder created", "Папка создана"),
             ("Renamed", "Переименовано"),
             ("Deleted", "Удалено"),
+            ("Up", "Вверх"),
+            ("Open in Explorer", "Открыть в проводнике"),
             ("My Minecraft instance", "Мой инстанс Minecraft"),
             ("Loader", "Загрузчик"),
             ("Game version", "Версия игры"),
