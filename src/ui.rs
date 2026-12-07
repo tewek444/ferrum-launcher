@@ -107,6 +107,7 @@ enum SvgIcon {
     Check,
     Pencil,
     ArrowUp,
+    More,
     Restart,
 }
 
@@ -131,6 +132,7 @@ impl SvgIcon {
             SvgIcon::Check => "check",
             SvgIcon::Pencil => "pencil",
             SvgIcon::ArrowUp => "arrow-up",
+            SvgIcon::More => "more",
             SvgIcon::Restart => "restart",
         }
     }
@@ -180,6 +182,7 @@ impl SvgIcon {
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
             SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
+            SvgIcon::More => include_str!("assets/icons/ui/ellipsis-vertical.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -204,6 +207,7 @@ impl SvgIcon {
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
             SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
+            SvgIcon::More => include_str!("assets/icons/ui/ellipsis-vertical.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -2360,38 +2364,14 @@ fn catalog_results_cards(
             title_font.clone(),
             theme::text(),
         );
-        let mut author_rect: Option<Rect> = None;
         if !hit.author.trim().is_empty() {
-            let author_label = format!("{} {}", tr("by"), hit.author);
-            let author_font = theme::regular_font(10.5);
-            let author_width = ui
-                .fonts(|f| {
-                    f.layout_no_wrap(author_label.clone(), author_font.clone(), theme::muted())
-                })
-                .size()
-                .x;
-            let author_x = text_x + title_width + 8.0;
-            let author_y = rect.top() + 23.0;
-            let rect_author = Rect::from_min_size(
-                pos2(author_x - 2.0, author_y - 8.0),
-                vec2(author_width + 4.0, 16.0),
-            );
-            let author_hovered = ui
-                .input(|i| i.pointer.hover_pos())
-                .map(|p| rect_author.contains(p))
-                .unwrap_or(false);
             text.text(
-                pos2(author_x, author_y),
+                pos2(text_x + title_width + 8.0, rect.top() + 23.0),
                 Align2::LEFT_CENTER,
-                &author_label,
-                author_font,
-                if author_hovered {
-                    ASTRAL_WHITE
-                } else {
-                    theme::muted()
-                },
+                format!("{} {}", tr("by"), hit.author),
+                theme::regular_font(10.5),
+                theme::muted(),
             );
-            author_rect = Some(rect_author);
         }
 
         let mut description = egui::text::LayoutJob::default();
@@ -2642,36 +2622,8 @@ fn catalog_results_cards(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if card_resp.clicked() {
-            let on_author = author_rect
-                .and_then(|author| {
-                    ui.input(|i| i.pointer.interact_pos())
-                        .map(|p| author.contains(p))
-                })
-                .unwrap_or(false);
-            if on_author {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(catalog_developer_url(hit)));
-            } else {
-                app.open_catalog_project(hit.clone());
-            }
+            app.open_catalog_project(hit.clone());
         }
-        card_resp.context_menu(|ui| {
-            if ui.button(tr("Copy name")).clicked() {
-                ui.ctx().copy_text(hit.title.clone());
-                app.notify(tr("Name copied"));
-                ui.close_menu();
-            }
-            if ui.button(tr("Project page")).clicked() {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(catalog_project_url(hit)));
-                ui.close_menu();
-            }
-            if ui.button(tr("Developer page")).clicked() {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(catalog_developer_url(hit)));
-                ui.close_menu();
-            }
-        });
         ui.add_space(7.0);
     }
 }
@@ -2738,15 +2690,6 @@ fn catalog_project_url(hit: &modrinth::SearchHit) -> String {
             _ => "mod",
         };
         format!("https://modrinth.com/{kind}/{}", hit.slug)
-    }
-}
-
-fn catalog_developer_url(hit: &modrinth::SearchHit) -> String {
-    let author = hit.author.trim().replace(' ', "%20");
-    if hit.project_id.starts_with("cf:") {
-        format!("https://www.curseforge.com/members/{author}/projects")
-    } else {
-        format!("https://modrinth.com/user/{author}")
     }
 }
 
@@ -4595,7 +4538,7 @@ fn content_entry_row(
     );
 
     let text_left = icon_rect.right() + 12.0;
-    let text_right = rect.right() - 128.0;
+    let text_right = rect.right() - 168.0;
     let title_clip = Rect::from_min_max(
         pos2(text_left, rect.top() + 7.0),
         pos2(text_right, rect.top() + 31.0),
@@ -4656,7 +4599,7 @@ fn content_entry_row(
     const ACTION_RIGHT_OFFSET: f32 = 20.0;
     let update_rect = Rect::from_center_size(
         pos2(
-            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH * 2.0,
+            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH * 3.0,
             rect.center().y,
         ),
         vec2(26.0, 26.0),
@@ -4694,7 +4637,7 @@ fn content_entry_row(
 
     let switch_rect = Rect::from_center_size(
         pos2(
-            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH,
+            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH * 2.0,
             rect.center().y,
         ),
         vec2(40.0, 22.0),
@@ -4715,7 +4658,10 @@ fn content_entry_row(
     });
 
     let delete_rect = Rect::from_center_size(
-        pos2(rect.right() - ACTION_RIGHT_OFFSET, rect.center().y),
+        pos2(
+            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH,
+            rect.center().y,
+        ),
         vec2(24.0, 24.0),
     );
     let delete = ui.interact(
@@ -4744,7 +4690,116 @@ fn content_entry_row(
     }
     delete.on_hover_text(tr("Delete"));
 
+    let more_rect = Rect::from_center_size(
+        pos2(rect.right() - ACTION_RIGHT_OFFSET, rect.center().y),
+        vec2(24.0, 24.0),
+    );
+    let more = ui.interact(
+        more_rect,
+        Id::new(("content_more", key.as_str())),
+        Sense::click(),
+    );
+    if more.hovered() {
+        ui.painter()
+            .rect_filled(more_rect, Rounding::same(6.0), ASTRAL_CONTROL);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    paint_svg_in_painter(
+        app,
+        &ui.painter().with_clip_rect(more_rect),
+        more_rect.shrink(3.0),
+        SvgIcon::More,
+        if more.hovered() {
+            ASTRAL_WHITE
+        } else {
+            ASTRAL_ICON
+        },
+    );
+    let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
+    egui::popup::popup_below_widget(
+        ui,
+        Id::new(("content_more_popup", key.as_str())),
+        &more,
+        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.set_min_width(220.0);
+            if ui.button(tr("Show file")).clicked() {
+                let path = content_file_path(app, inst, entry);
+                crate::model::reveal_path(&path);
+                ui.close_menu();
+            }
+            if ui.button(tr("Copy name")).clicked() {
+                ui.ctx().copy_text(entry.title.clone());
+                app.notify(tr("Name copied"));
+                ui.close_menu();
+            }
+            if linked && ui.button(tr("Project page")).clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(installed_project_url(entry)));
+                ui.close_menu();
+            }
+            if linked && ui.button(tr("Developer page")).clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(installed_developer_url(entry)));
+                ui.close_menu();
+            }
+        },
+    );
+
+    let open_rect = Rect::from_min_max(
+        pos2(rect.left() + 40.0, rect.top()),
+        pos2(rect.right() - 168.0, rect.bottom()),
+    );
+    let open = ui.interact(
+        open_rect,
+        Id::new(("content_open", key.as_str())),
+        Sense::click(),
+    );
+    if open.hovered() && linked {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if open.clicked() && linked {
+        app.open_content_project(&inst.id, entry);
+    }
+
     response.on_hover_text(entry.file_name.clone());
+}
+
+fn content_file_path(
+    app: &App,
+    inst: &Instance,
+    entry: &modrinth::ContentEntry,
+) -> std::path::PathBuf {
+    let folder = match entry.project_type.as_str() {
+        "resourcepack" => "resourcepacks",
+        "shader" => "shaderpacks",
+        "datapack" => "datapacks",
+        _ => "mods",
+    };
+    app.paths
+        .instance_dir(inst)
+        .join(folder)
+        .join(&entry.file_name)
+}
+
+fn installed_project_url(entry: &modrinth::ContentEntry) -> String {
+    if entry.project_id.starts_with("cf:") {
+        format!(
+            "https://www.curseforge.com/projects/{}",
+            entry.project_id.trim_start_matches("cf:")
+        )
+    } else {
+        format!("https://modrinth.com/project/{}", entry.project_id)
+    }
+}
+
+fn installed_developer_url(entry: &modrinth::ContentEntry) -> String {
+    let author = entry.author.trim().replace(' ', "%20");
+    if entry.project_id.starts_with("cf:") {
+        format!("https://www.curseforge.com/members/{author}/projects")
+    } else {
+        format!("https://modrinth.com/user/{author}")
+    }
 }
 
 fn content_check(ui: &mut Ui, checked: bool) -> Response {

@@ -514,6 +514,21 @@ pub fn open_path(path: &Path) {
     }
 }
 
+pub fn reveal_path(path: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(parent) = path.parent() {
+            open_folder(parent);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

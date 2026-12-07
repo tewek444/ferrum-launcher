@@ -1519,6 +1519,62 @@ impl App {
         });
     }
 
+    pub fn open_content_project(&mut self, id: &str, entry: &crate::modrinth::ContentEntry) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let _ = inst;
+        let project_type = if entry.project_type.is_empty() {
+            "mod".to_owned()
+        } else {
+            entry.project_type.clone()
+        };
+        let needs_catalog = self
+            .catalog
+            .as_ref()
+            .map(|catalog| catalog.instance_id != id || catalog.project_type != project_type)
+            .unwrap_or(true);
+        if needs_catalog {
+            self.catalog = Some(CatalogState {
+                instance_id: id.to_owned(),
+                project_type: project_type.clone(),
+                query: String::new(),
+                results: Vec::new(),
+                total_hits: 0,
+                loading: false,
+                error: None,
+                seq: 0,
+                source: CatalogSource::Modrinth,
+                sort: CatalogSort::Relevance,
+                category: None,
+                page: 0,
+                icon_paths: HashMap::new(),
+                categories: Vec::new(),
+                categories_for: None,
+                categories_seq: 0,
+                project: None,
+                query_edit_at: None,
+            });
+        }
+        let hit = crate::modrinth::SearchHit {
+            project_id: entry.project_id.clone(),
+            slug: String::new(),
+            title: entry.title.clone(),
+            description: String::new(),
+            project_type: entry.project_type.clone(),
+            author: entry.author.clone(),
+            downloads: 0,
+            follows: 0,
+            categories: Vec::new(),
+            icon_url: entry.icon_url.clone(),
+            versions: Vec::new(),
+            date_modified: String::new(),
+            client_side: String::new(),
+            server_side: String::new(),
+        };
+        self.open_catalog_project(hit);
+    }
+
     pub fn install_catalog_project(&mut self, hit: crate::modrinth::SearchHit) {
         if self.content_busy.is_some() {
             self.notify("Another content install is already running");

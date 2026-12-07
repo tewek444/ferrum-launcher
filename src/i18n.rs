@@ -228,6 +228,7 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Name copied", "Название скопировано"),
             ("Project page", "На страницу проекта"),
             ("Developer page", "На страницу разработчика"),
+            ("Show file", "Показать файл"),
             ("Up", "Вверх"),
             ("Open in Explorer", "Открыть в проводнике"),
             ("My Minecraft instance", "Мой инстанс Minecraft"),
