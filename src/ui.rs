@@ -4538,7 +4538,7 @@ fn content_entry_row(
     );
 
     let text_left = icon_rect.right() + 12.0;
-    let text_right = rect.right() - 168.0;
+    let text_right = rect.right() - 134.0;
     let title_clip = Rect::from_min_max(
         pos2(text_left, rect.top() + 7.0),
         pos2(text_right, rect.top() + 31.0),
@@ -4595,13 +4595,8 @@ fn content_entry_row(
 
     // Right-aligned action cluster. Equal pitch keeps the gaps between the
     // version switch, the toggle and the delete button identical.
-    const ACTION_PITCH: f32 = 40.0;
-    const ACTION_RIGHT_OFFSET: f32 = 20.0;
     let update_rect = Rect::from_center_size(
-        pos2(
-            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH * 3.0,
-            rect.center().y,
-        ),
+        pos2(rect.right() - 113.0, rect.center().y),
         vec2(26.0, 26.0),
     );
     let can_switch = !entry.project_id.is_empty()
@@ -4635,13 +4630,8 @@ fn content_entry_row(
         update.on_hover_text(tr("Switch version"));
     }
 
-    let switch_rect = Rect::from_center_size(
-        pos2(
-            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH * 2.0,
-            rect.center().y,
-        ),
-        vec2(40.0, 22.0),
-    );
+    let switch_rect =
+        Rect::from_center_size(pos2(rect.right() - 74.0, rect.center().y), vec2(40.0, 22.0));
     let switch = content_switch_at(
         ui,
         switch_rect,
@@ -4657,13 +4647,8 @@ fn content_entry_row(
         tr("Enable")
     });
 
-    let delete_rect = Rect::from_center_size(
-        pos2(
-            rect.right() - ACTION_RIGHT_OFFSET - ACTION_PITCH,
-            rect.center().y,
-        ),
-        vec2(24.0, 24.0),
-    );
+    let delete_rect =
+        Rect::from_center_size(pos2(rect.right() - 36.0, rect.center().y), vec2(24.0, 24.0));
     let delete = ui.interact(
         delete_rect,
         Id::new(("content_delete", key.as_str())),
@@ -4690,10 +4675,8 @@ fn content_entry_row(
     }
     delete.on_hover_text(tr("Delete"));
 
-    let more_rect = Rect::from_center_size(
-        pos2(rect.right() - ACTION_RIGHT_OFFSET - 12.0, rect.center().y),
-        vec2(24.0, 24.0),
-    );
+    let more_rect =
+        Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(16.0, 24.0));
     let more = ui.interact(
         more_rect,
         Id::new(("content_more", key.as_str())),
@@ -4754,7 +4737,7 @@ fn content_entry_row(
 
     let open_rect = Rect::from_min_max(
         pos2(rect.left() + 40.0, rect.top()),
-        pos2(rect.right() - 168.0, rect.bottom()),
+        pos2(rect.right() - 130.0, rect.bottom()),
     );
     let open = ui.interact(
         open_rect,
