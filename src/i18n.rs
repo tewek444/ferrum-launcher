@@ -590,10 +590,6 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Server arguments", "Аргументы сервера"),
             ("Server settings saved", "Настройки сервера сохранены"),
             ("Browse…", "Обзор…"),
-            (
-                "The Minecraft EULA is accepted automatically on the first start.",
-                "Minecraft EULA принимается автоматически при первом запуске.",
-            ),
             ("Running", "Запущен"),
             ("Stopped", "Остановлен"),
             ("Start", "Старт"),

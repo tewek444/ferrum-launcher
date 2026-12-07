@@ -8704,9 +8704,7 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                         }
                                         if let Some(path) = dialog.pick_folder() {
                                             config.folder = path.display().to_string();
-                                            if let Some(jar) =
-                                                crate::server::detect_jar(&path)
-                                            {
+                                            if let Some(jar) = crate::server::detect_jar(&path) {
                                                 config.jar = jar
                                                     .strip_prefix(&path)
                                                     .unwrap_or(&jar)
@@ -8794,14 +8792,6 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                     egui::TextEdit::singleline(&mut config.server_args)
                                         .hint_text("nogui")
                                         .desired_width(f32::INFINITY),
-                                );
-                                ui.add_space(14.0);
-                                ui.label(
-                                    RichText::new(tr(
-                                        "The Minecraft EULA is accepted automatically on the first start.",
-                                    ))
-                                    .font(theme::regular_font(10.5))
-                                    .color(theme::dim()),
                                 );
                                 ui.add_space(18.0);
                             });
