@@ -1,6 +1,6 @@
 use crate::app::{
-    App, ContentFilter, ContentVisibleCache, CreateStep, InstanceSettingsTab, InstanceTab, Page,
-    SettingsTab, ThemeChoice, VersionMode,
+    App, ContentFilter, ContentVisibleCache, CreateStep, FileItem, FileSort, InstanceSettingsTab,
+    InstanceTab, Page, SettingsTab, ThemeChoice, VersionMode,
 };
 use crate::i18n::{self, tr};
 use crate::mc;
@@ -105,6 +105,7 @@ enum SvgIcon {
     CloudUpload,
     Copy,
     Check,
+    Pencil,
     Restart,
 }
 
@@ -127,6 +128,7 @@ impl SvgIcon {
             SvgIcon::CloudUpload => "cloud-upload",
             SvgIcon::Copy => "copy",
             SvgIcon::Check => "check",
+            SvgIcon::Pencil => "pencil",
             SvgIcon::Restart => "restart",
         }
     }
@@ -174,6 +176,7 @@ impl SvgIcon {
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
+            SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -196,6 +199,7 @@ impl SvgIcon {
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
+            SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
         }
     }
@@ -390,6 +394,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     }
     if app.server_settings_open {
         server_settings_overlay(app, ctx);
+    }
+    if app.files_new_folder.is_some() || app.files_rename.is_some() || app.files_delete.is_some() {
+        files_modal_overlay(app, ctx);
     }
     if app.account_modal {
         account_modal_overlay(app, ctx);
@@ -3571,7 +3578,7 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
     }
 
     let normal_style: egui::Style = ui.style().as_ref().clone();
-    if app.tab == InstanceTab::Server {
+    if app.tab == InstanceTab::Server || app.tab == InstanceTab::Files {
         ui.set_style(normal_style.clone());
         instance_page_body(app, ui);
         ui.set_style(normal_style);
@@ -3727,7 +3734,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                         content_tab(app, ui, &inst);
                     }
                 }
-                InstanceTab::Files => files_tab(app, ui, &inst),
+                InstanceTab::Files => files_tab(app, ui, &inst, page_bottom),
                 InstanceTab::Worlds => worlds_tab(app, ui, &inst),
                 InstanceTab::Server => server_tab(app, ui, &inst, page_bottom),
                 InstanceTab::Logs => logs_tab(app, ui, &inst),
@@ -4778,86 +4785,665 @@ fn content_text_action(ui: &mut Ui, label: &str, color: Color32) -> Response {
     ui.add(button)
 }
 
-fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+#[derive(Clone)]
+enum FileRowAction {
+    Select(String),
+    Enter(String),
+    Open(String),
+    Rename(String),
+    Delete(String),
+}
+
+fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     ui.horizontal(|ui| {
-        if ui.button(tr("Open instance folder")).clicked() {
-            open_folder(&app.paths.instance_dir(inst));
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if files_square_button(ui, Icon::Upload, !app.files_path.is_empty()).clicked() {
+            app.files_up();
         }
-        ui.label(
-            RichText::new(inst.meta_line())
-                .font(theme::regular_font(12.0))
-                .color(theme::muted()),
+        let reserved = 8.0 + 170.0 + 8.0 + 34.0 + 8.0 + 134.0 + 8.0 + 34.0;
+        let crumb_w = (ui.available_width() - reserved).max(120.0);
+        files_breadcrumb(app, ui, inst, crumb_w);
+        ui.add_sized(
+            [170.0, 34.0],
+            egui::TextEdit::singleline(&mut app.files_search)
+                .hint_text(tr("Search files…"))
+                .vertical_align(Align::Center)
+                .margin(Margin::symmetric(10.0, 7.0)),
         );
-    });
-    ui.add_space(10.0);
-
-    let dir = app.paths.instance_dir(inst);
-    let mut entries: Vec<(String, bool, u64)> = Vec::new();
-    if let Ok(read) = std::fs::read_dir(&dir) {
-        for entry in read.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let is_dir = entry.path().is_dir();
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            entries.push((name, is_dir, size));
+        if files_square_button(ui, Icon::Refresh, true).clicked() {
+            app.files_reload();
         }
-    }
-    entries.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        if secondary_icon_button(ui, tr("New folder"), Icon::Plus).clicked() {
+            app.files_new_folder = Some(String::new());
+        }
+        if files_square_button(ui, Icon::Folder, true).clicked() {
+            open_folder(&app.files_dir(inst));
+        }
     });
 
-    if entries.is_empty() {
-        ui.label(
-            RichText::new(tr(
-                "Instance folder is empty — launch the game once to populate it.",
-            ))
-            .font(theme::regular_font(12.0))
-            .color(theme::muted()),
-        );
-        return;
-    }
+    app.ensure_files(inst);
+    let items: Vec<FileItem> = app
+        .files_cache
+        .as_ref()
+        .map(|(_, items, _)| items.clone())
+        .unwrap_or_default();
+    let query = app.files_search.trim().to_lowercase();
+    let filtered: Vec<FileItem> = if query.is_empty() {
+        items
+    } else {
+        items
+            .into_iter()
+            .filter(|item| item.name.to_lowercase().contains(&query))
+            .collect()
+    };
 
-    for (name, is_dir, size) in entries {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-        let hovered = ui
-            .input(|i| i.pointer.hover_pos())
-            .map(|p| rect.contains(p))
-            .unwrap_or(false);
-        if hovered {
-            ui.painter()
-                .rect_filled(rect, Rounding::same(8.0), theme::card_hover());
+    ui.add_space(8.0);
+
+    let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let actions_w = 76.0;
+    let size_right = header.right() - actions_w;
+    let modified_right = size_right - 76.0;
+    let name_right = modified_right - 118.0;
+    let name_rect = Rect::from_min_max(
+        pos2(header.left() + 10.0, header.top()),
+        pos2((header.left() + 190.0).min(name_right), header.bottom()),
+    );
+    let modified_rect = Rect::from_min_max(
+        pos2(
+            (modified_right - 118.0).max(name_rect.right()),
+            header.top(),
+        ),
+        pos2(modified_right, header.bottom()),
+    );
+    let size_rect = Rect::from_min_max(
+        pos2(size_right - 76.0, header.top()),
+        pos2(size_right, header.bottom()),
+    );
+    let name_resp = ui.interact(name_rect, Id::new("files_sort_name"), Sense::click());
+    let modified_resp = ui.interact(
+        modified_rect,
+        Id::new("files_sort_modified"),
+        Sense::click(),
+    );
+    let size_resp = ui.interact(size_rect, Id::new("files_sort_size"), Sense::click());
+    let mut new_sort = None;
+    for (sort, resp) in [
+        (FileSort::Name, &name_resp),
+        (FileSort::Modified, &modified_resp),
+        (FileSort::Size, &size_resp),
+    ] {
+        if resp.clicked() {
+            new_sort = Some(sort);
         }
-        paint_icon(
-            ui.painter(),
-            Rect::from_min_size(rect.min + vec2(8.0, 9.0), vec2(20.0, 20.0)),
-            if is_dir { Icon::Folder } else { Icon::File },
-            if is_dir {
-                theme::accent()
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    let active = app.files_sort;
+    let arrow = if app.files_sort_desc { " ↓" } else { " ↑" };
+    let painter = ui.painter();
+    let label_color = |sort: FileSort| {
+        if sort == active {
+            theme::text()
+        } else {
+            theme::muted()
+        }
+    };
+    painter.text(
+        pos2(name_rect.left(), header.center().y),
+        Align2::LEFT_CENTER,
+        format!(
+            "{}{}",
+            tr("File name"),
+            if active == FileSort::Name { arrow } else { "" }
+        ),
+        theme::semi_font(11.0),
+        label_color(FileSort::Name),
+    );
+    painter.text(
+        pos2(header.left() + 74.0, header.center().y),
+        Align2::LEFT_CENTER,
+        format!("{} {}", filtered.len(), tr("items")),
+        theme::regular_font(10.0),
+        theme::dim(),
+    );
+    painter.text(
+        pos2(modified_right, header.center().y),
+        Align2::RIGHT_CENTER,
+        format!(
+            "{}{}",
+            tr("Modified"),
+            if active == FileSort::Modified {
+                arrow
             } else {
-                theme::muted()
-            },
-            1.5,
+                ""
+            }
+        ),
+        theme::semi_font(11.0),
+        label_color(FileSort::Modified),
+    );
+    painter.text(
+        pos2(size_right, header.center().y),
+        Align2::RIGHT_CENTER,
+        format!(
+            "{}{}",
+            tr("Size"),
+            if active == FileSort::Size { arrow } else { "" }
+        ),
+        theme::semi_font(11.0),
+        label_color(FileSort::Size),
+    );
+
+    let list_top = header.bottom() + 6.0;
+    let list_h = (page_bottom - 24.0 - list_top).max(120.0);
+    let list_w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(list_w, list_h), Sense::hover());
+    let rect = Rect::from_min_max(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        pos2((rect.min.x + list_w).round(), (rect.min.y + list_h).round()),
+    );
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, Rounding::same(10.0), theme::card());
+    painter.rect_stroke(
+        rect,
+        Rounding::same(10.0),
+        Stroke::new(1.0, theme::border_soft()),
+    );
+    let inner = Rect::from_min_max(rect.min + vec2(6.0, 6.0), rect.max - vec2(6.0, 6.0));
+    let mut action: Option<FileRowAction> = None;
+    if filtered.is_empty() {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            tr("This folder is empty"),
+            theme::regular_font(12.0),
+            theme::muted(),
         );
-        ui.painter().text(
-            pos2(rect.left() + 38.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            &name,
-            theme::regular_font(12.5),
-            theme::text(),
+    } else {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(Layout::top_down(Align::Min)),
         );
-        if !is_dir {
-            ui.painter().text(
-                pos2(rect.right() - 10.0, rect.center().y),
-                Align2::RIGHT_CENTER,
-                format_bytes(size),
-                theme::regular_font(11.0),
-                theme::muted(),
+        child.set_clip_rect(inner);
+        let scroll_id = ("files_list", app.files_path.clone());
+        ScrollArea::vertical()
+            .id_salt(scroll_id)
+            .auto_shrink([false, false])
+            .show_rows(&mut child, 34.0, filtered.len(), |ui, range| {
+                for index in range {
+                    let item = &filtered[index];
+                    let selected = app.files_selected.as_deref() == Some(item.name.as_str());
+                    files_row(app, ui, item, selected, &mut action);
+                }
+            });
+    }
+
+    if let Some(sort) = new_sort {
+        if app.files_sort == sort {
+            app.files_sort_desc = !app.files_sort_desc;
+        } else {
+            app.files_sort = sort;
+            app.files_sort_desc = false;
+        }
+        app.files_reload();
+    }
+
+    match action {
+        Some(FileRowAction::Select(name)) => app.files_selected = Some(name),
+        Some(FileRowAction::Enter(name)) => app.files_enter(&name),
+        Some(FileRowAction::Open(name)) => {
+            let path = app.files_dir(inst).join(&name);
+            crate::model::open_path(&path);
+        }
+        Some(FileRowAction::Rename(name)) => {
+            app.files_rename = Some((name.clone(), name));
+        }
+        Some(FileRowAction::Delete(name)) => app.files_delete = Some(name),
+        None => {}
+    }
+}
+
+fn files_row(
+    app: &mut App,
+    ui: &mut Ui,
+    item: &FileItem,
+    selected: bool,
+    action: &mut Option<FileRowAction>,
+) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let rect = Rect::from_min_size(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        vec2(rect.width().round(), 34.0),
+    );
+    let painter = ui.painter().with_clip_rect(rect);
+    if selected {
+        painter.rect_filled(rect, Rounding::same(7.0), ASTRAL_ROW_SELECTED);
+    } else if resp.hovered() {
+        painter.rect_filled(rect, Rounding::same(7.0), theme::card_hover());
+    }
+    paint_icon(
+        &painter,
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(17.0, 17.0)),
+        if item.is_dir {
+            Icon::Folder
+        } else {
+            Icon::File
+        },
+        if item.is_dir {
+            theme::accent()
+        } else {
+            theme::muted()
+        },
+        1.5,
+    );
+    let actions_w = 76.0;
+    let size_right = rect.right() - actions_w;
+    let modified_right = size_right - 76.0;
+    let name_right = modified_right - 118.0;
+    let name_clip = Rect::from_min_max(
+        pos2(rect.left() + 34.0, rect.top()),
+        pos2(name_right.max(rect.left() + 60.0), rect.bottom()),
+    );
+    painter.with_clip_rect(name_clip).text(
+        pos2(rect.left() + 34.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &item.name,
+        theme::regular_font(12.5),
+        theme::text(),
+    );
+    if item.modified > 0 {
+        painter.text(
+            pos2(modified_right, rect.center().y),
+            Align2::RIGHT_CENTER,
+            crate::model::format_relative(item.modified),
+            theme::regular_font(10.0),
+            theme::dim(),
+        );
+    }
+    if !item.is_dir {
+        painter.text(
+            pos2(size_right, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format_bytes(item.size),
+            theme::regular_font(10.5),
+            theme::muted(),
+        );
+    }
+
+    if resp.hovered() || selected {
+        let rename_rect =
+            Rect::from_center_size(pos2(rect.right() - 42.0, rect.center().y), vec2(26.0, 26.0));
+        let delete_rect =
+            Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(26.0, 26.0));
+        if files_row_svg_button(app, ui, rename_rect, SvgIcon::Pencil).clicked() {
+            *action = Some(FileRowAction::Rename(item.name.clone()));
+            return;
+        }
+        if files_row_vector_button(ui, delete_rect, Icon::Trash).clicked() {
+            *action = Some(FileRowAction::Delete(item.name.clone()));
+            return;
+        }
+    }
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.double_clicked() {
+        *action = Some(if item.is_dir {
+            FileRowAction::Enter(item.name.clone())
+        } else {
+            FileRowAction::Open(item.name.clone())
+        });
+    } else if resp.clicked() {
+        *action = Some(FileRowAction::Select(item.name.clone()));
+    }
+}
+
+fn files_square_button(ui: &mut Ui, icon: Icon, enabled: bool) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), sense);
+    let fill = if !enabled {
+        theme::card_active()
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
+        icon,
+        if enabled {
+            theme::text()
+        } else {
+            theme::muted()
+        },
+        1.5,
+    );
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn files_row_svg_button(app: &mut App, ui: &mut Ui, rect: Rect, icon: SvgIcon) -> Response {
+    let resp = ui.interact(
+        rect,
+        Id::new(("files_row_svg", rect.min.x as i32, rect.min.y as i32)),
+        Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(6.0), theme::card_active());
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter().with_clip_rect(rect);
+    paint_svg_in_painter(
+        app,
+        &painter,
+        rect.shrink(6.0),
+        icon,
+        if resp.hovered() {
+            ASTRAL_WHITE
+        } else {
+            theme::muted()
+        },
+    );
+    resp
+}
+
+fn files_row_vector_button(ui: &mut Ui, rect: Rect, icon: Icon) -> Response {
+    let resp = ui.interact(
+        rect,
+        Id::new(("files_row_icon", rect.min.x as i32, rect.min.y as i32)),
+        Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(6.0), theme::card_active());
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter().with_clip_rect(rect);
+    paint_icon(
+        &painter,
+        rect.shrink(6.0),
+        icon,
+        if resp.hovered() {
+            theme::red()
+        } else {
+            theme::muted()
+        },
+        1.5,
+    );
+    resp
+}
+
+fn files_breadcrumb(app: &mut App, ui: &mut Ui, inst: &Instance, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
+    let rect = Rect::from_min_size(
+        pos2(rect.min.x.round(), rect.min.y.round()),
+        vec2(width.round(), 34.0),
+    );
+    let mut segments: Vec<(String, String)> = vec![(inst.name.clone(), String::new())];
+    let mut acc = String::new();
+    for part in app.files_path.split('/').filter(|part| !part.is_empty()) {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(part);
+        segments.push((part.to_owned(), acc.clone()));
+    }
+    let font = theme::semi_font(11.5);
+    let mut x = rect.left() + 10.0;
+    let mut target: Option<String> = None;
+    let mut rects: Vec<(Rect, String, bool)> = Vec::new();
+    for (index, (label, path)) in segments.iter().enumerate() {
+        if index > 0 {
+            x += 7.0;
+        }
+        let text_width = ui
+            .fonts(|fonts| {
+                fonts
+                    .layout_no_wrap(label.clone(), font.clone(), theme::text())
+                    .size()
+                    .x
+            })
+            .round();
+        let seg_rect =
+            Rect::from_min_size(pos2(x.round(), rect.top()), vec2(text_width, rect.height()));
+        let resp = ui.interact(
+            seg_rect,
+            Id::new(("files_crumb", index, path.as_str())),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            target = Some(path.clone());
+        }
+        if resp.hovered() && index + 1 != segments.len() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        rects.push((seg_rect, label.clone(), index + 1 == segments.len()));
+        x += text_width + 6.0;
+    }
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, Rounding::same(9.0), theme::card());
+    for (index, (seg_rect, label, last)) in rects.iter().enumerate() {
+        if index > 0 {
+            painter.text(
+                pos2(seg_rect.left() - 7.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                "/",
+                font.clone(),
+                theme::dim(),
             );
         }
-        ui.add_space(3.0);
+        painter.text(
+            pos2(seg_rect.left(), rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font.clone(),
+            if *last { theme::text() } else { theme::muted() },
+        );
+    }
+    if let Some(path) = target {
+        app.files_navigate_to(&path);
+    }
+}
+
+fn files_danger_button(ui: &mut Ui, label: &str) -> Response {
+    let width = ui
+        .fonts(|fonts| {
+            fonts
+                .layout_no_wrap(label.to_owned(), theme::semi_font(12.5), Color32::WHITE)
+                .size()
+                .x
+        })
+        .round()
+        + 34.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width.max(80.0), 34.0), Sense::click());
+    let fill = if resp.hovered() {
+        Color32::from_rgb(255, 120, 120)
+    } else {
+        theme::red()
+    };
+    ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::semi_font(12.5),
+        Color32::WHITE,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn files_modal_overlay(app: &mut App, ctx: &egui::Context) {
+    let Some(inst) = app.selected_instance() else {
+        return;
+    };
+    if let Some(mut value) = app.files_new_folder.clone() {
+        let mut confirm = false;
+        let mut cancel = false;
+        let mut close = false;
+        modal_overlay(app, ctx, 430.0, 210.0, |ui, app| {
+            close = modal_header(
+                app,
+                ui,
+                tr("New folder"),
+                Some(HeaderIcon::Vector(Icon::Folder)),
+            );
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 24.0).max(160.0));
+                    ui.add_space(10.0);
+                    field_label(ui, tr("Folder name"));
+                    let resp = ui.add_sized(
+                        [ui.available_width(), 34.0],
+                        egui::TextEdit::singleline(&mut value)
+                            .vertical_align(Align::Center)
+                            .margin(Margin::symmetric(10.0, 7.0)),
+                    );
+                    if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        confirm = true;
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if accent_button(ui, tr("Create"), !value.trim().is_empty()).clicked() {
+                            confirm = true;
+                        }
+                        if secondary_button(ui, tr("Cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+        });
+        if confirm {
+            match app.files_create_folder(&inst, &value) {
+                Ok(()) => {
+                    app.files_new_folder = None;
+                    app.notify(tr("Folder created"));
+                }
+                Err(error) => app.notify_error(error),
+            }
+        } else if cancel || close {
+            app.files_new_folder = None;
+        } else {
+            app.files_new_folder = Some(value);
+        }
+        return;
+    }
+    if let Some((from, mut value)) = app.files_rename.clone() {
+        let mut confirm = false;
+        let mut cancel = false;
+        let mut close = false;
+        modal_overlay(app, ctx, 430.0, 210.0, |ui, app| {
+            close = modal_header(app, ui, tr("Rename"), Some(HeaderIcon::Vector(Icon::File)));
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 24.0).max(160.0));
+                    ui.add_space(10.0);
+                    field_label(ui, tr("New name"));
+                    let resp = ui.add_sized(
+                        [ui.available_width(), 34.0],
+                        egui::TextEdit::singleline(&mut value)
+                            .vertical_align(Align::Center)
+                            .margin(Margin::symmetric(10.0, 7.0)),
+                    );
+                    if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        confirm = true;
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if accent_button(ui, tr("Save"), !value.trim().is_empty()).clicked() {
+                            confirm = true;
+                        }
+                        if secondary_button(ui, tr("Cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+        });
+        if confirm {
+            match app.files_rename_entry(&inst, &from, &value) {
+                Ok(()) => {
+                    app.files_rename = None;
+                    app.notify(tr("Renamed"));
+                }
+                Err(error) => app.notify_error(error),
+            }
+        } else if cancel || close {
+            app.files_rename = None;
+        } else {
+            app.files_rename = Some((from, value));
+        }
+        return;
+    }
+    if let Some(target) = app.files_delete.clone() {
+        let mut confirm = false;
+        let mut cancel = false;
+        let mut close = false;
+        modal_overlay(app, ctx, 440.0, 220.0, |ui, app| {
+            close = modal_header(
+                app,
+                ui,
+                tr("Delete"),
+                Some(HeaderIcon::Astral(AstralIcon::Trash)),
+            );
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 24.0).max(200.0));
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(format!("{} «{}»?", tr("Delete"), target))
+                            .font(theme::semi_font(13.0))
+                            .color(theme::text()),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(tr("This action cannot be undone."))
+                            .font(theme::regular_font(11.5))
+                            .color(theme::muted()),
+                    );
+                    ui.add_space(16.0);
+                    ui.horizontal(|ui| {
+                        if files_danger_button(ui, tr("Delete")).clicked() {
+                            confirm = true;
+                        }
+                        if secondary_button(ui, tr("Cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+        });
+        if confirm {
+            match app.files_delete_entry(&inst, &target) {
+                Ok(()) => {
+                    app.files_delete = None;
+                    app.notify(tr("Deleted"));
+                }
+                Err(error) => {
+                    app.files_delete = None;
+                    app.notify_error(error);
+                }
+            }
+        } else if cancel || close {
+            app.files_delete = None;
+        }
     }
 }
 

@@ -503,6 +503,17 @@ pub fn open_folder(path: &Path) {
     }
 }
 
+pub fn open_path(path: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

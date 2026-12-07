@@ -181,6 +181,21 @@ pub struct CreateForm {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileSort {
+    Name,
+    Modified,
+    Size,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileItem {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InstanceSettingsTab {
     General,
     JavaMemory,
@@ -416,6 +431,15 @@ pub struct App {
     pub loader_versions: Vec<String>,
     pub loader_versions_for: Option<(Loader, String)>,
     pub instance_draft: Option<InstanceSettingsDraft>,
+    pub files_path: String,
+    pub files_selected: Option<String>,
+    pub files_search: String,
+    pub files_sort: FileSort,
+    pub files_sort_desc: bool,
+    pub files_cache: Option<(String, Vec<FileItem>, Instant)>,
+    pub files_new_folder: Option<String>,
+    pub files_rename: Option<(String, String)>,
+    pub files_delete: Option<String>,
     pub textures: HashMap<String, egui::TextureHandle>,
     pub world_delete_confirm: Option<(String, String)>,
     pub catalog: Option<CatalogState>,
@@ -563,6 +587,15 @@ impl App {
             loader_versions: Vec::new(),
             loader_versions_for: None,
             instance_draft: None,
+            files_path: String::new(),
+            files_selected: None,
+            files_search: String::new(),
+            files_sort: FileSort::Name,
+            files_sort_desc: false,
+            files_cache: None,
+            files_new_folder: None,
+            files_rename: None,
+            files_delete: None,
             textures: HashMap::new(),
             world_delete_confirm: None,
             catalog: None,
@@ -621,6 +654,15 @@ impl App {
         self.content_delete = None;
         self.content_filter = ContentFilter::All;
         self.instance_draft = None;
+        self.files_path.clear();
+        self.files_selected = None;
+        self.files_search.clear();
+        self.files_sort = FileSort::Name;
+        self.files_sort_desc = false;
+        self.files_cache = None;
+        self.files_new_folder = None;
+        self.files_rename = None;
+        self.files_delete = None;
         self.server_settings_open = false;
         self.server_settings_draft = None;
         self.world_delete_confirm = None;
@@ -680,6 +722,15 @@ impl App {
         self.content_version_picker = None;
         self.content_delete = None;
         self.instance_draft = None;
+        self.files_path.clear();
+        self.files_selected = None;
+        self.files_search.clear();
+        self.files_sort = FileSort::Name;
+        self.files_sort_desc = false;
+        self.files_cache = None;
+        self.files_new_folder = None;
+        self.files_rename = None;
+        self.files_delete = None;
         self.server_settings_open = false;
         self.server_settings_draft = None;
         self.world_delete_confirm = None;
@@ -2151,6 +2202,150 @@ impl App {
         self.start_game_inner(id, &[]);
     }
 
+    pub fn files_dir(&self, inst: &Instance) -> std::path::PathBuf {
+        let base = self.paths.instance_dir(inst);
+        if self.files_path.is_empty() {
+            base
+        } else {
+            base.join(&self.files_path)
+        }
+    }
+
+    pub fn ensure_files(&mut self, inst: &Instance) {
+        let fresh = self
+            .files_cache
+            .as_ref()
+            .map(|(path, _, at)| path == &self.files_path && at.elapsed().as_millis() < 1500)
+            .unwrap_or(false);
+        if fresh {
+            return;
+        }
+        let dir = self.files_dir(inst);
+        let mut items = Vec::new();
+        if let Ok(read) = std::fs::read_dir(&dir) {
+            for entry in read.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0);
+                items.push(FileItem {
+                    name,
+                    is_dir: meta.is_dir(),
+                    size: if meta.is_file() { meta.len() } else { 0 },
+                    modified,
+                });
+            }
+        }
+        let sort = self.files_sort;
+        let desc = self.files_sort_desc;
+        items.sort_by(|a, b| {
+            let folders = b.is_dir.cmp(&a.is_dir);
+            if folders != std::cmp::Ordering::Equal {
+                return folders;
+            }
+            let order = match sort {
+                FileSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                FileSort::Modified => a.modified.cmp(&b.modified),
+                FileSort::Size => a.size.cmp(&b.size),
+            };
+            if desc {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        self.files_cache = Some((self.files_path.clone(), items, Instant::now()));
+    }
+
+    pub fn files_reload(&mut self) {
+        self.files_cache = None;
+    }
+
+    pub fn files_navigate_to(&mut self, path: &str) {
+        self.files_path = path.trim_matches('/').to_owned();
+        self.files_selected = None;
+        self.files_search.clear();
+        self.files_cache = None;
+    }
+
+    pub fn files_enter(&mut self, name: &str) {
+        self.files_path = if self.files_path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}/{}", self.files_path, name)
+        };
+        self.files_selected = None;
+        self.files_search.clear();
+        self.files_cache = None;
+    }
+
+    pub fn files_up(&mut self) {
+        if self.files_path.is_empty() {
+            return;
+        }
+        self.files_path = match self.files_path.rsplit_once('/') {
+            Some((parent, _)) => parent.to_owned(),
+            None => String::new(),
+        };
+        self.files_selected = None;
+        self.files_cache = None;
+    }
+
+    pub fn files_create_folder(&mut self, inst: &Instance, name: &str) -> Result<(), String> {
+        let name = valid_file_name(name)?;
+        let path = self.files_dir(inst).join(&name);
+        if path.exists() {
+            return Err(tr("A file or folder with this name already exists").to_owned());
+        }
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        self.files_cache = None;
+        Ok(())
+    }
+
+    pub fn files_rename_entry(
+        &mut self,
+        inst: &Instance,
+        from: &str,
+        to: &str,
+    ) -> Result<(), String> {
+        let new_name = valid_file_name(to)?;
+        let dir = self.files_dir(inst);
+        let source = dir.join(from);
+        let target = dir.join(&new_name);
+        if !source.exists() {
+            return Err(tr("The file no longer exists").to_owned());
+        }
+        if target.exists() {
+            return Err(tr("A file or folder with this name already exists").to_owned());
+        }
+        std::fs::rename(&source, &target).map_err(|error| error.to_string())?;
+        self.files_selected = Some(new_name);
+        self.files_cache = None;
+        Ok(())
+    }
+
+    pub fn files_delete_entry(&mut self, inst: &Instance, relative: &str) -> Result<(), String> {
+        let path = self.files_dir(inst).join(relative);
+        let result = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        result.map_err(|error| error.to_string())?;
+        self.files_selected = None;
+        self.files_cache = None;
+        Ok(())
+    }
+
     pub fn play_world(&mut self, id: &str, world: &str) {
         self.start_game_inner(
             id,
@@ -2618,6 +2813,17 @@ fn non_empty(value: String) -> Option<String> {
     } else {
         Some(value.to_owned())
     }
+}
+
+fn valid_file_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(tr("The name cannot be empty").to_owned());
+    }
+    if name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err(tr("The name contains invalid characters").to_owned());
+    }
+    Ok(name.to_owned())
 }
 
 fn icon_hash(url: &str) -> u64 {
