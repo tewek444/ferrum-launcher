@@ -69,6 +69,15 @@ impl ServerConfig {
         config
     }
 
+    pub fn save(&self, paths: &Paths, inst: &Instance) -> Result<(), String> {
+        let path = Self::config_path(paths, inst);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| e.to_string())
+    }
+
     pub fn folder_path(&self, paths: &Paths, inst: &Instance) -> PathBuf {
         let folder = self.folder.trim();
         if folder.is_empty() {

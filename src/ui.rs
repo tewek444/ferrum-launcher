@@ -388,6 +388,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     if app.instance_draft.is_some() {
         instance_settings_overlay(app, ctx);
     }
+    if app.server_settings_open {
+        server_settings_overlay(app, ctx);
+    }
     if app.account_modal {
         account_modal_overlay(app, ctx);
     }
@@ -5422,7 +5425,7 @@ fn server_settings_row(app: &mut App, ui: &mut Ui, inst: &Instance, width: f32, 
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if resp.clicked() {
-        app.open_instance_settings(&inst.id);
+        app.open_server_settings(&inst.id);
     }
 }
 
@@ -8584,6 +8587,202 @@ enum InstanceSettingsAction {
     None,
     Duplicate(String),
     Delete(String),
+}
+
+fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
+    if !app.server_settings_open {
+        return;
+    }
+    let Some((inst_id, mut config)) = app.server_settings_draft.clone() else {
+        return;
+    };
+    let mut save = false;
+    let mut cancel = false;
+    let mut close = false;
+    modal_overlay(app, ctx, 560.0, 560.0, |ui, app| {
+        close = modal_header(
+            app,
+            ui,
+            tr("Server settings"),
+            Some(HeaderIcon::Astral(AstralIcon::Settings)),
+        );
+        let footer_h = 60.0;
+        let body_h = (ui.available_height() - footer_h).max(220.0);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), body_h),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(20.0);
+                            ui.vertical(|ui| {
+                                ui.set_width((ui.available_width() - 20.0).max(280.0));
+
+                                field_label(ui, tr("Server folder"));
+                                ui.horizontal(|ui| {
+                                    let width = (ui.available_width() - 110.0).max(160.0);
+                                    ui.add_sized(
+                                        [width, 34.0],
+                                        egui::TextEdit::singleline(&mut config.folder)
+                                            .vertical_align(Align::Center)
+                                            .margin(Margin::symmetric(10.0, 7.0)),
+                                    );
+                                    if secondary_button(ui, tr("Browse…")).clicked() {
+                                        let start = config.folder.clone();
+                                        let mut dialog = rfd::FileDialog::new();
+                                        if !start.trim().is_empty() {
+                                            dialog = dialog.set_directory(start);
+                                        }
+                                        if let Some(path) = dialog.pick_folder() {
+                                            config.folder = path.display().to_string();
+                                        }
+                                    }
+                                });
+                                ui.add_space(10.0);
+
+                                field_label(ui, tr("Server jar / script"));
+                                ui.horizontal(|ui| {
+                                    let width = (ui.available_width() - 220.0).max(140.0);
+                                    ui.add_sized(
+                                        [width, 34.0],
+                                        egui::TextEdit::singleline(&mut config.jar)
+                                            .hint_text("server.jar / run.bat")
+                                            .vertical_align(Align::Center)
+                                            .margin(Margin::symmetric(10.0, 7.0)),
+                                    );
+                                    if secondary_button(ui, tr("Browse…")).clicked() {
+                                        if let Some(path) = rfd::FileDialog::new()
+                                            .add_filter(
+                                                "Server jar / script",
+                                                &["jar", "bat", "cmd", "sh"],
+                                            )
+                                            .pick_file()
+                                        {
+                                            config.jar = path.display().to_string();
+                                        }
+                                    }
+                                    if secondary_button(ui, tr("Detect")).clicked() {
+                                        let folder = std::path::PathBuf::from(config.folder.trim());
+                                        if let Some(jar) = crate::server::detect_jar(&folder) {
+                                            config.jar = jar
+                                                .strip_prefix(&folder)
+                                                .unwrap_or(&jar)
+                                                .display()
+                                                .to_string();
+                                        } else {
+                                            app.notify_error(tr(
+                                                "No server jar found in the server folder",
+                                            ));
+                                        }
+                                    }
+                                });
+                                ui.add_space(10.0);
+
+                                field_label(ui, tr("Java path (optional)"));
+                                ui.horizontal(|ui| {
+                                    let width = (ui.available_width() - 110.0).max(160.0);
+                                    ui.add_sized(
+                                        [width, 34.0],
+                                        egui::TextEdit::singleline(&mut config.java_path)
+                                            .hint_text(tr("Auto-detect"))
+                                            .vertical_align(Align::Center)
+                                            .margin(Margin::symmetric(10.0, 7.0)),
+                                    );
+                                    if secondary_button(ui, tr("Browse…")).clicked() {
+                                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                            config.java_path = path.display().to_string();
+                                        }
+                                    }
+                                });
+                                ui.add_space(12.0);
+
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(tr("Memory"))
+                                            .font(theme::regular_font(11.5))
+                                            .color(theme::muted()),
+                                    );
+                                    ui.add(
+                                        egui::Slider::new(&mut config.memory_mb, 1024..=16384)
+                                            .step_by(512.0)
+                                            .suffix(" MB"),
+                                    );
+                                });
+                                ui.add_space(10.0);
+
+                                field_label(ui, tr("JVM arguments (optional)"));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut config.jvm_args)
+                                        .hint_text("-XX:+UseG1GC")
+                                        .desired_width(f32::INFINITY),
+                                );
+                                ui.add_space(10.0);
+
+                                field_label(ui, tr("Server arguments"));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut config.server_args)
+                                        .hint_text("nogui")
+                                        .desired_width(f32::INFINITY),
+                                );
+                                ui.add_space(14.0);
+                                ui.label(
+                                    RichText::new(tr(
+                                        "The Minecraft EULA is accepted automatically on the first start.",
+                                    ))
+                                    .font(theme::regular_font(10.5))
+                                    .color(theme::dim()),
+                                );
+                                ui.add_space(18.0);
+                            });
+                        });
+                    });
+            },
+        );
+
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), footer_h), Sense::hover());
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top() + 0.5,
+            Stroke::new(1.0, theme::border_soft()),
+        );
+        let save_rect = Rect::from_center_size(
+            pos2(rect.right() - 24.0 - 42.0, rect.center().y),
+            vec2(84.0, 36.0),
+        );
+        let cancel_rect = Rect::from_center_size(
+            pos2(save_rect.left() - 10.0 - 42.0, rect.center().y),
+            vec2(84.0, 36.0),
+        );
+        if accent_button_at(
+            ui,
+            save_rect,
+            tr("Save"),
+            true,
+            theme::accent(),
+            theme::on_accent(),
+            Some(("server_settings_save", inst_id.as_str())),
+        )
+        .clicked()
+        {
+            save = true;
+        }
+        if secondary_button_at(ui, cancel_rect, tr("Cancel")).clicked() {
+            cancel = true;
+        }
+    });
+
+    if close || cancel {
+        app.server_settings_open = false;
+        app.server_settings_draft = None;
+    } else if save {
+        app.save_server_config(&inst_id, config);
+    } else {
+        app.server_settings_draft = Some((inst_id, config));
+    }
 }
 
 fn instance_settings_overlay(app: &mut App, ctx: &egui::Context) {

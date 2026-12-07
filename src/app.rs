@@ -424,6 +424,8 @@ pub struct App {
     pub installs: Vec<InstallUi>,
     pub running: Option<RunningGame>,
     pub server: Option<crate::server::RunningServer>,
+    pub server_settings_open: bool,
+    pub server_settings_draft: Option<(String, crate::server::ServerConfig)>,
     pub server_restart: Option<String>,
     pub server_stop_at: Option<Instant>,
     pub server_command: String,
@@ -569,6 +571,8 @@ impl App {
             installs: Vec::new(),
             running: None,
             server: None,
+            server_settings_open: false,
+            server_settings_draft: None,
             server_restart: None,
             server_stop_at: None,
             server_command: String::new(),
@@ -617,6 +621,8 @@ impl App {
         self.content_delete = None;
         self.content_filter = ContentFilter::All;
         self.instance_draft = None;
+        self.server_settings_open = false;
+        self.server_settings_draft = None;
         self.world_delete_confirm = None;
         self.mod_search.clear();
         self.invalidate_content_cache();
@@ -674,6 +680,8 @@ impl App {
         self.content_version_picker = None;
         self.content_delete = None;
         self.instance_draft = None;
+        self.server_settings_open = false;
+        self.server_settings_draft = None;
         self.world_delete_confirm = None;
         self.invalidate_content_cache();
     }
@@ -2112,6 +2120,30 @@ impl App {
             server.kill();
             self.server_stop_at = None;
             self.notify(tr("Local server killed"));
+        }
+    }
+
+    pub fn open_server_settings(&mut self, id: &str) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        let config = crate::server::ServerConfig::load(&self.paths, &inst);
+        self.server_settings_draft = Some((id.to_owned(), config));
+        self.server_settings_open = true;
+    }
+
+    pub fn save_server_config(&mut self, id: &str, config: crate::server::ServerConfig) {
+        let Some(inst) = self.data.instance(id).cloned() else {
+            return;
+        };
+        match config.save(&self.paths, &inst) {
+            Ok(()) => {
+                self.server_settings_open = false;
+                self.server_settings_draft = None;
+                self.server_disk = None;
+                self.notify(tr("Server settings saved"));
+            }
+            Err(error) => self.notify_error(error),
         }
     }
 
