@@ -4691,7 +4691,7 @@ fn content_entry_row(
     delete.on_hover_text(tr("Delete"));
 
     let more_rect = Rect::from_center_size(
-        pos2(rect.right() - ACTION_RIGHT_OFFSET, rect.center().y),
+        pos2(rect.right() - ACTION_RIGHT_OFFSET - 12.0, rect.center().y),
         vec2(24.0, 24.0),
     );
     let more = ui.interact(
@@ -4704,17 +4704,19 @@ fn content_entry_row(
             .rect_filled(more_rect, Rounding::same(6.0), ASTRAL_CONTROL);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    paint_svg_in_painter(
-        app,
-        &ui.painter().with_clip_rect(more_rect),
-        more_rect.shrink(3.0),
-        SvgIcon::More,
-        if more.hovered() {
-            ASTRAL_WHITE
-        } else {
-            ASTRAL_ICON
-        },
-    );
+    let dot_painter = ui.painter().with_clip_rect(more_rect);
+    let dot_color = if more.hovered() {
+        ASTRAL_WHITE
+    } else {
+        ASTRAL_ICON
+    };
+    for offset in [-6.0f32, 0.0, 6.0] {
+        dot_painter.circle_filled(
+            pos2(more_rect.center().x.round(), more_rect.center().y + offset),
+            1.9,
+            dot_color,
+        );
+    }
     let more_popup_id = Id::new(("content_more_popup", key.as_str()));
     if more.clicked() {
         ui.memory_mut(|memory| memory.toggle_popup(more_popup_id));
