@@ -48,65 +48,39 @@ impl ContentFilter {
     pub const DISABLED: u8 = 16;
     const TYPES: u8 = Self::MODS | Self::SHADERS | Self::RESOURCE_PACKS;
     const STATES: u8 = Self::ENABLED | Self::DISABLED;
-    pub const ALL: Self = Self {
-        bits: Self::TYPES | Self::STATES,
-    };
+    pub const ALL: Self = Self { bits: 0 };
 
     pub fn is_all(self) -> bool {
-        self.bits == Self::ALL.bits
+        self.bits == 0
     }
 
     pub fn has(self, bit: u8) -> bool {
         self.bits & bit != 0
     }
 
-    pub fn chip_active(self, bit: u8) -> bool {
-        !self.is_all() && self.has(bit)
-    }
-
-    pub fn is_type(bit: u8) -> bool {
-        bit & Self::TYPES != 0
-    }
-
-    pub fn toggle_type(&mut self, bit: u8) {
-        let types = self.bits & Self::TYPES;
-        if types == Self::TYPES {
-            self.bits = (self.bits & !Self::TYPES) | bit;
-        } else if types == bit {
-            self.bits |= Self::TYPES;
-        } else if self.has(bit) {
-            self.bits &= !bit;
-            if self.bits & Self::TYPES == 0 {
-                self.bits |= Self::TYPES;
-            }
-        } else {
-            self.bits |= bit;
-        }
-    }
-
-    pub fn toggle_state(&mut self, bit: u8) {
-        let states = self.bits & Self::STATES;
-        if states == Self::STATES {
-            self.bits = (self.bits & !Self::STATES) | bit;
-        } else if states == bit {
-            self.bits |= Self::STATES;
-        } else {
-            self.bits |= bit;
-        }
+    pub fn toggle(&mut self, bit: u8) {
+        self.bits ^= bit;
     }
 
     pub fn matches(self, entry: &crate::modrinth::ContentEntry) -> bool {
         let types = self.bits & Self::TYPES;
-        let type_ok = match entry.project_type.as_str() {
-            "mod" | "" => types & Self::MODS != 0,
-            "shader" => types & Self::SHADERS != 0,
-            "resourcepack" => types & Self::RESOURCE_PACKS != 0,
-            _ => types == Self::TYPES,
-        };
-        let state_ok = if entry.enabled {
-            self.has(Self::ENABLED)
+        let type_ok = if types == 0 {
+            true
         } else {
-            self.has(Self::DISABLED)
+            match entry.project_type.as_str() {
+                "mod" | "" => types & Self::MODS != 0,
+                "shader" => types & Self::SHADERS != 0,
+                "resourcepack" => types & Self::RESOURCE_PACKS != 0,
+                _ => types == Self::TYPES,
+            }
+        };
+        let states = self.bits & Self::STATES;
+        let state_ok = if states == 0 {
+            true
+        } else if entry.enabled {
+            states & Self::ENABLED != 0
+        } else {
+            states & Self::DISABLED != 0
         };
         type_ok && state_ok
     }

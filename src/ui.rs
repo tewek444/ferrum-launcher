@@ -4323,12 +4323,8 @@ fn content_filters(app: &mut App, ui: &mut Ui) {
             (ContentFilter::DISABLED, tr("Disabled")),
         ];
         for (bit, label) in chips {
-            if content_filter_chip(ui, label, app.content_filter.chip_active(bit)).clicked() {
-                if ContentFilter::is_type(bit) {
-                    app.content_filter.toggle_type(bit);
-                } else {
-                    app.content_filter.toggle_state(bit);
-                }
+            if content_filter_chip(ui, label, app.content_filter.has(bit)).clicked() {
+                app.content_filter.toggle(bit);
             }
         }
     });
