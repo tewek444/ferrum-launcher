@@ -29,15 +29,87 @@ pub enum InstanceTab {
     Logs,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum ContentFilter {
-    #[default]
-    All,
-    Mods,
-    Shaders,
-    ResourcePacks,
-    Enabled,
-    Disabled,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ContentFilter {
+    bits: u8,
+}
+
+impl Default for ContentFilter {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+impl ContentFilter {
+    pub const MODS: u8 = 1;
+    pub const SHADERS: u8 = 2;
+    pub const RESOURCE_PACKS: u8 = 4;
+    pub const ENABLED: u8 = 8;
+    pub const DISABLED: u8 = 16;
+    const TYPES: u8 = Self::MODS | Self::SHADERS | Self::RESOURCE_PACKS;
+    const STATES: u8 = Self::ENABLED | Self::DISABLED;
+    pub const ALL: Self = Self {
+        bits: Self::TYPES | Self::STATES,
+    };
+
+    pub fn is_all(self) -> bool {
+        self.bits == Self::ALL.bits
+    }
+
+    pub fn has(self, bit: u8) -> bool {
+        self.bits & bit != 0
+    }
+
+    pub fn chip_active(self, bit: u8) -> bool {
+        !self.is_all() && self.has(bit)
+    }
+
+    pub fn is_type(bit: u8) -> bool {
+        bit & Self::TYPES != 0
+    }
+
+    pub fn toggle_type(&mut self, bit: u8) {
+        let types = self.bits & Self::TYPES;
+        if types == Self::TYPES {
+            self.bits = (self.bits & !Self::TYPES) | bit;
+        } else if types == bit {
+            self.bits |= Self::TYPES;
+        } else if self.has(bit) {
+            self.bits &= !bit;
+            if self.bits & Self::TYPES == 0 {
+                self.bits |= Self::TYPES;
+            }
+        } else {
+            self.bits |= bit;
+        }
+    }
+
+    pub fn toggle_state(&mut self, bit: u8) {
+        let states = self.bits & Self::STATES;
+        if states == Self::STATES {
+            self.bits = (self.bits & !Self::STATES) | bit;
+        } else if states == bit {
+            self.bits |= Self::STATES;
+        } else {
+            self.bits |= bit;
+        }
+    }
+
+    pub fn matches(self, entry: &crate::modrinth::ContentEntry) -> bool {
+        let types = self.bits & Self::TYPES;
+        let type_ok = match entry.project_type.as_str() {
+            "mod" | "" => types & Self::MODS != 0,
+            "shader" => types & Self::SHADERS != 0,
+            "resourcepack" => types & Self::RESOURCE_PACKS != 0,
+            _ => types == Self::TYPES,
+        };
+        let state_ok = if entry.enabled {
+            self.has(Self::ENABLED)
+        } else {
+            self.has(Self::DISABLED)
+        };
+        type_ok && state_ok
+    }
 }
 
 #[derive(Clone)]
@@ -81,19 +153,6 @@ impl ContentVersionPicker {
             })
             .unwrap_or(true);
         mc_ok && loader_ok
-    }
-}
-
-impl ContentFilter {
-    pub fn matches(self, entry: &crate::modrinth::ContentEntry) -> bool {
-        match self {
-            Self::All => true,
-            Self::Mods => entry.project_type == "mod" || entry.project_type.is_empty(),
-            Self::Shaders => entry.project_type == "shader",
-            Self::ResourcePacks => entry.project_type == "resourcepack",
-            Self::Enabled => entry.enabled,
-            Self::Disabled => !entry.enabled,
-        }
     }
 }
 
@@ -615,7 +674,7 @@ impl App {
             java,
             notice: None,
             mod_search: String::new(),
-            content_filter: ContentFilter::All,
+            content_filter: ContentFilter::ALL,
             content_selected: HashSet::new(),
             content_icons: HashMap::new(),
             content_icons_pending: HashSet::new(),
@@ -652,7 +711,7 @@ impl App {
         self.content_selected.clear();
         self.content_version_picker = None;
         self.content_delete = None;
-        self.content_filter = ContentFilter::All;
+        self.content_filter = ContentFilter::ALL;
         self.instance_draft = None;
         self.files_path.clear();
         self.files_selected = None;

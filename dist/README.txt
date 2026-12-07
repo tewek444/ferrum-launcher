@@ -1,4 +1,4 @@
-Ferrum Launcher 0.7.6
+Ferrum Launcher 0.7.7
 ===================
 
 Чистый Rust-лаунчер Minecraft с интерфейсом в духе AstralRinth / Modrinth App.
@@ -90,7 +90,7 @@ dist\FerrumLauncher.exe и dist\FerrumSetup.exe. Установщик — тот
 что и лаунчер: он включает мастер установки по имени файла (setup) или
 аргументу --setup, а при установке копирует себя как FerrumLauncher.exe.
 
-ОГРАНИЧЕНИЯ 0.7.6
+ОГРАНИЧЕНИЯ 0.7.7
 ---------------
 - CurseForge: поиск/страница проекта/установка реализованы, но нужен рабочий
   API-ключ CurseForge. Присланный ключ сервер отклоняет (HTTP 403).

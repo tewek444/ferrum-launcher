@@ -4183,7 +4183,7 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         painter.text(
             pos2(rect.center().x, rect.center().y + 12.0),
             Align2::CENTER_CENTER,
-            if query.is_empty() && app.content_filter == ContentFilter::All {
+            if query.is_empty() && app.content_filter.is_all() {
                 tr("No content installed yet")
             } else {
                 tr("Nothing matches your search")
@@ -4312,17 +4312,23 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
 fn content_filters(app: &mut App, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        let filters = [
-            (ContentFilter::All, tr("All")),
-            (ContentFilter::Mods, tr("Mods")),
-            (ContentFilter::Shaders, tr("Shaders")),
-            (ContentFilter::ResourcePacks, tr("Resource packs")),
-            (ContentFilter::Enabled, tr("Enabled")),
-            (ContentFilter::Disabled, tr("Disabled")),
+        if content_filter_chip(ui, tr("All"), app.content_filter.is_all()).clicked() {
+            app.content_filter = ContentFilter::ALL;
+        }
+        let chips = [
+            (ContentFilter::MODS, tr("Mods")),
+            (ContentFilter::SHADERS, tr("Shaders")),
+            (ContentFilter::RESOURCE_PACKS, tr("Resource packs")),
+            (ContentFilter::ENABLED, tr("Enabled")),
+            (ContentFilter::DISABLED, tr("Disabled")),
         ];
-        for (filter, label) in filters {
-            if content_filter_chip(ui, label, app.content_filter == filter).clicked() {
-                app.content_filter = filter;
+        for (bit, label) in chips {
+            if content_filter_chip(ui, label, app.content_filter.chip_active(bit)).clicked() {
+                if ContentFilter::is_type(bit) {
+                    app.content_filter.toggle_type(bit);
+                } else {
+                    app.content_filter.toggle_state(bit);
+                }
             }
         }
     });
