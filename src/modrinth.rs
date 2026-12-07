@@ -571,10 +571,10 @@ pub fn search_filtered(
     offset: u32,
     limit: u32,
 ) -> Result<SearchResponse, String> {
-    let mut facets = vec![
-        format!("project_type:{project_type}"),
-        format!("versions:{mc}"),
-    ];
+    let mut facets = vec![format!("project_type:{project_type}")];
+    if project_type == "mod" || project_type == "datapack" {
+        facets.push(format!("versions:{mc}"));
+    }
     if project_type == "mod" {
         if let Some(loader) = loader {
             facets.push(format!("categories:{loader}"));
@@ -621,15 +621,20 @@ pub fn versions(
     loader: Option<&str>,
     project_type: &str,
 ) -> Result<Vec<Version>, String> {
-    let mut url = format!(
-        "{API}/project/{project_id}/version?game_versions={}",
-        query_array(mc)
-    );
+    let mut params = Vec::new();
+    if project_type == "mod" || project_type == "datapack" {
+        params.push(format!("game_versions={}", query_array(mc)));
+    }
     if project_type == "mod" {
         if let Some(loader) = loader {
-            url.push_str(&format!("&loaders={}", query_array(loader)));
+            params.push(format!("loaders={}", query_array(loader)));
         }
     }
+    let url = if params.is_empty() {
+        format!("{API}/project/{project_id}/version")
+    } else {
+        format!("{API}/project/{project_id}/version?{}", params.join("&"))
+    };
     http.get_json(&url)
 }
 
