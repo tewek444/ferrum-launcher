@@ -5116,11 +5116,6 @@ fn server_console(app: &mut App, ui: &mut Ui, width: f32, height: f32, view: &Se
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(10.0), server_console_bg());
-    painter.rect_stroke(
-        rect,
-        Rounding::same(10.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
 
     let log_rect = Rect::from_min_max(
         rect.min + vec2(12.0, 10.0),
