@@ -3946,6 +3946,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                         if tab == InstanceTab::Content {
                             app.invalidate_content_cache();
                         }
+                        app.content_menu = None;
                         app.tab = tab;
                     }
                 }
@@ -4115,6 +4116,7 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     ui.add_space(5.0);
 
     let Some(cache) = app.content_cache.clone() else {
+        app.content_menu = None;
         return;
     };
     let entries = &cache.entries;
@@ -4158,6 +4160,7 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         }));
     }
     let Some(visible) = app.content_visible_cache.clone() else {
+        app.content_menu = None;
         return;
     };
 
@@ -4166,6 +4169,7 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
 
     if visible.indices.is_empty() {
+        app.content_menu = None;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
         let painter = ui.painter();
         painter.rect_filled(rect, Rounding::same(12.0), theme::card());
@@ -4298,6 +4302,8 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         Rounding::same(14.0),
         Stroke::new(1.0, ASTRAL_CONTROL),
     );
+
+    content_menu_overlay(app, ui, inst);
 
     if !selected.is_empty() {
         ui.add_space(64.0);
@@ -4700,41 +4706,26 @@ fn content_entry_row(
             dot_color,
         );
     }
-    let more_popup_id = Id::new(("content_more_popup", key.as_str()));
     if more.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(more_popup_id));
+        let open = app
+            .content_menu
+            .as_ref()
+            .map(|menu| menu.key == key && menu.instance_id == inst.id)
+            .unwrap_or(false);
+        app.content_menu = if open {
+            None
+        } else {
+            Some(crate::app::ContentMenuState {
+                instance_id: inst.id.clone(),
+                key: key.clone(),
+                entry: entry.clone(),
+                anchor: more_rect,
+                bounds: ui.clip_rect(),
+            })
+        };
     }
-    let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
-    egui::popup::popup_below_widget(
-        ui,
-        more_popup_id,
-        &more,
-        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.set_min_width(220.0);
-            if ui.button(tr("Show file")).clicked() {
-                let path = content_file_path(app, inst, entry);
-                crate::model::reveal_path(&path);
-                ui.close_menu();
-            }
-            if ui.button(tr("Copy name")).clicked() {
-                ui.ctx().copy_text(entry.title.clone());
-                app.notify(tr("Name copied"));
-                ui.close_menu();
-            }
-            if linked && ui.button(tr("Project page")).clicked() {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(installed_project_url(entry)));
-                ui.close_menu();
-            }
-            if linked && ui.button(tr("Developer page")).clicked() {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(installed_developer_url(entry)));
-                ui.close_menu();
-            }
-        },
-    );
 
+    let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
     let open_rect = Rect::from_min_max(
         pos2(rect.left() + 40.0, rect.top()),
         pos2(rect.right() - 140.0, rect.bottom()),
@@ -4752,6 +4743,140 @@ fn content_entry_row(
     }
 
     response.on_hover_text(entry.file_name.clone());
+}
+
+fn content_menu_overlay(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    let Some(menu) = app.content_menu.clone() else {
+        return;
+    };
+    if menu.instance_id != inst.id {
+        app.content_menu = None;
+        return;
+    }
+    let linked = !menu.entry.project_id.is_empty() && !menu.entry.project_id.starts_with("local:");
+    let bounds = menu.bounds;
+    let margin = 6.0;
+    let width = 228.0_f32.min((bounds.width() - margin * 2.0).max(160.0));
+    let row_height = 30.0;
+    let padding = 6.0;
+    let items = if linked { 4.0 } else { 2.0 };
+    let height = items * row_height + padding * 2.0;
+    let mut x = menu.anchor.right() - width;
+    let min_x = bounds.left() + margin;
+    let max_x = bounds.right() - width - margin;
+    x = if max_x >= min_x {
+        x.clamp(min_x, max_x)
+    } else {
+        min_x
+    };
+    let mut y = menu.anchor.bottom() + 6.0;
+    if y + height > bounds.bottom() - margin {
+        y = menu.anchor.top() - 6.0 - height;
+    }
+    let min_y = bounds.top() + margin;
+    if y < min_y {
+        y = min_y;
+    }
+
+    let mut action = None;
+    let area = egui::Area::new(Id::new("content_more_menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos2(x, y))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::none()
+                .fill(theme::panel())
+                .stroke(Stroke::new(1.0, theme::border()))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(Margin::same(padding))
+                .shadow(egui::epaint::Shadow {
+                    offset: vec2(0.0, 6.0),
+                    blur: 18.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(110),
+                })
+                .show(ui, |ui| {
+                    let item_width = width - padding * 2.0;
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    ui.set_width(item_width);
+                    if content_menu_item(ui, tr("Show file"), item_width).clicked() {
+                        action = Some(ContentMenuAction::ShowFile);
+                    }
+                    if content_menu_item(ui, tr("Copy name"), item_width).clicked() {
+                        action = Some(ContentMenuAction::CopyName);
+                    }
+                    if linked && content_menu_item(ui, tr("Project page"), item_width).clicked() {
+                        action = Some(ContentMenuAction::Project);
+                    }
+                    if linked && content_menu_item(ui, tr("Developer page"), item_width).clicked() {
+                        action = Some(ContentMenuAction::Developer);
+                    }
+                });
+        });
+    let menu_rect = area.response.rect;
+    let ctx = ui.ctx();
+    if ctx.input(|i| i.raw_scroll_delta != egui::Vec2::ZERO) {
+        app.content_menu = None;
+        return;
+    }
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.content_menu = None;
+        return;
+    }
+    if ctx.input(|i| i.pointer.any_pressed()) {
+        if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+            if !menu_rect.contains(pos) && !menu.anchor.contains(pos) {
+                app.content_menu = None;
+            }
+        }
+    }
+
+    let Some(action) = action else {
+        return;
+    };
+    app.content_menu = None;
+    match action {
+        ContentMenuAction::ShowFile => {
+            let path = content_file_path(app, inst, &menu.entry);
+            crate::model::reveal_path(&path);
+        }
+        ContentMenuAction::CopyName => {
+            ctx.copy_text(menu.entry.title.clone());
+            app.notify(tr("Name copied"));
+        }
+        ContentMenuAction::Project => {
+            ctx.open_url(egui::OpenUrl::new_tab(installed_project_url(&menu.entry)));
+        }
+        ContentMenuAction::Developer => {
+            ctx.open_url(egui::OpenUrl::new_tab(installed_developer_url(&menu.entry)));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ContentMenuAction {
+    ShowFile,
+    CopyName,
+    Project,
+    Developer,
+}
+
+fn content_menu_item(ui: &mut Ui, label: &str, width: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(7.0), theme::card_hover());
+    }
+    ui.painter().text(
+        pos2(rect.left() + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular_font(12.0),
+        theme::text(),
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
 fn content_file_path(

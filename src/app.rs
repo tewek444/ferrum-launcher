@@ -130,6 +130,15 @@ impl ContentVersionPicker {
     }
 }
 
+#[derive(Clone)]
+pub struct ContentMenuState {
+    pub instance_id: String,
+    pub key: String,
+    pub entry: crate::modrinth::ContentEntry,
+    pub anchor: egui::Rect,
+    pub bounds: egui::Rect,
+}
+
 pub struct ContentCache {
     pub instance_id: String,
     pub entries: Vec<crate::modrinth::ContentEntry>,
@@ -498,6 +507,7 @@ pub struct App {
     pub content_icons_pending: HashSet<String>,
     pub content_meta_pending: HashSet<String>,
     pub content_version_picker: Option<ContentVersionPicker>,
+    pub content_menu: Option<ContentMenuState>,
     pub content_delete: Option<ContentDeleteRequest>,
     pub content_cache: Option<Arc<ContentCache>>,
     pub content_visible_cache: Option<Arc<ContentVisibleCache>>,
@@ -654,6 +664,7 @@ impl App {
             content_icons_pending: HashSet::new(),
             content_meta_pending: HashSet::new(),
             content_version_picker: None,
+            content_menu: None,
             content_delete: None,
             content_cache: None,
             content_visible_cache: None,
@@ -683,6 +694,7 @@ impl App {
         self.instance_view_epoch = self.instance_view_epoch.wrapping_add(1);
         self.catalog = None;
         self.content_selected.clear();
+        self.content_menu = None;
         self.content_version_picker = None;
         self.content_delete = None;
         self.content_filter = ContentFilter::ALL;
@@ -752,6 +764,7 @@ impl App {
         self.account_menu = false;
         self.catalog = None;
         self.content_selected.clear();
+        self.content_menu = None;
         self.content_version_picker = None;
         self.content_delete = None;
         self.instance_draft = None;
