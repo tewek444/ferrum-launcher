@@ -112,6 +112,7 @@ enum SvgIcon {
     FolderOpen,
     ExternalLink,
     UserRound,
+    Puzzle,
 }
 
 impl SvgIcon {
@@ -140,6 +141,7 @@ impl SvgIcon {
             SvgIcon::FolderOpen => "folder-open",
             SvgIcon::ExternalLink => "external-link",
             SvgIcon::UserRound => "user-round",
+            SvgIcon::Puzzle => "puzzle",
         }
     }
 
@@ -193,6 +195,7 @@ impl SvgIcon {
             SvgIcon::FolderOpen => include_str!("assets/icons/ui/folder-open.svg"),
             SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
             SvgIcon::UserRound => include_str!("assets/icons/ui/user-round.svg"),
+            SvgIcon::Puzzle => include_str!("assets/icons/ui/puzzle.svg"),
         }
     }
 
@@ -221,6 +224,7 @@ impl SvgIcon {
             SvgIcon::FolderOpen => include_str!("assets/icons/ui/folder-open.svg"),
             SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
             SvgIcon::UserRound => include_str!("assets/icons/ui/user-round.svg"),
+            SvgIcon::Puzzle => include_str!("assets/icons/ui/puzzle.svg"),
         }
     }
 }
@@ -3907,6 +3911,12 @@ fn paint_instance_meta(
     }
 }
 
+#[derive(Clone, Copy)]
+enum TabIcon {
+    Drawn(Icon),
+    Svg(SvgIcon),
+}
+
 fn tabs(app: &mut App, ui: &mut Ui) {
     egui::Frame::none()
         .fill(ASTRAL_HEADER)
@@ -3916,11 +3926,19 @@ fn tabs(app: &mut App, ui: &mut Ui) {
             ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
             ui.horizontal(|ui| {
                 for (tab, label, icon) in [
-                    (InstanceTab::Content, tr("Content"), Icon::Leaf),
-                    (InstanceTab::Files, tr("Files"), Icon::Folder),
-                    (InstanceTab::Worlds, tr("Worlds"), Icon::Globe),
-                    (InstanceTab::Logs, tr("Logs"), Icon::Terminal),
-                    (InstanceTab::Server, tr("Local server"), Icon::Server),
+                    (
+                        InstanceTab::Content,
+                        tr("Content"),
+                        TabIcon::Svg(SvgIcon::Puzzle),
+                    ),
+                    (InstanceTab::Files, tr("Files"), TabIcon::Drawn(Icon::Folder)),
+                    (InstanceTab::Worlds, tr("Worlds"), TabIcon::Drawn(Icon::Globe)),
+                    (InstanceTab::Logs, tr("Logs"), TabIcon::Drawn(Icon::Terminal)),
+                    (
+                        InstanceTab::Server,
+                        tr("Local server"),
+                        TabIcon::Drawn(Icon::Server),
+                    ),
                 ] {
                     let active = app.tab == tab;
                     let font = theme::semi_font(13.0);
@@ -3948,16 +3966,18 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                         ui.painter()
                             .rect_filled(rect, Rounding::same(9.0), ASTRAL_CONTROL);
                     }
-                    paint_icon(
-                        ui.painter(),
-                        Rect::from_center_size(
-                            pos2(rect.left() + pad + 8.0, rect.center().y),
-                            vec2(16.0, 16.0),
-                        ),
-                        icon,
-                        icon_color,
-                        1.4,
+                    let icon_rect = Rect::from_center_size(
+                        pos2(rect.left() + pad + 8.0, rect.center().y),
+                        vec2(16.0, 16.0),
                     );
+                    match icon {
+                        TabIcon::Drawn(icon) => {
+                            paint_icon(ui.painter(), icon_rect, icon, icon_color, 1.4)
+                        }
+                        TabIcon::Svg(icon) => {
+                            paint_svg_icon(app, ui, icon_rect, icon, Some(icon_color))
+                        }
+                    }
                     ui.painter().text(
                         pos2(rect.left() + pad + 23.0, rect.center().y),
                         Align2::LEFT_CENTER,
@@ -11469,7 +11489,6 @@ enum Icon {
     Monitor,
     Refresh,
     Trash,
-    Leaf,
     Terminal,
     Server,
 }
@@ -11960,26 +11979,6 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, t
                 stroke,
             );
         }
-        Icon::Leaf => {
-            let a = c + vec2(-r * 0.62, r * 0.62);
-            let b = c + vec2(r * 0.62, -r * 0.62);
-            let upper = bezier_points(
-                a,
-                c + vec2(-r * 0.5, -r * 0.12),
-                c + vec2(r * 0.12, -r * 0.5),
-                b,
-            );
-            let lower = bezier_points(
-                b,
-                c + vec2(r * 0.5, r * 0.12),
-                c + vec2(-r * 0.12, r * 0.5),
-                a,
-            );
-            let mut outline = upper;
-            outline.extend(lower.into_iter().skip(1));
-            painter.add(Shape::line(outline, stroke));
-            painter.line_segment([a + (b - a) * 0.12, b - (b - a) * 0.12], stroke);
-        }
         Icon::Terminal => {
             let rect = Rect::from_center_size(c, vec2(r * 1.7, r * 1.5));
             painter.rect_stroke(rect, Rounding::same(2.5), stroke);
@@ -12012,28 +12011,6 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, t
             }
         }
     }
-}
-
-fn bezier_points(
-    p0: egui::Pos2,
-    p1: egui::Pos2,
-    p2: egui::Pos2,
-    p3: egui::Pos2,
-) -> Vec<egui::Pos2> {
-    (0..=14)
-        .map(|i| {
-            let t = i as f32 / 14.0;
-            let it = 1.0 - t;
-            let a = it * it * it;
-            let b = 3.0 * it * it * t;
-            let c = 3.0 * it * t * t;
-            let d = t * t * t;
-            pos2(
-                p0.x * a + p1.x * b + p2.x * c + p3.x * d,
-                p0.y * a + p1.y * b + p2.y * c + p3.y * d,
-            )
-        })
-        .collect()
 }
 
 fn paint_logo(painter: &egui::Painter, rect: Rect) {
@@ -12406,6 +12383,7 @@ mod icon_tests {
             SvgIcon::FolderOpen,
             SvgIcon::ExternalLink,
             SvgIcon::UserRound,
+            SvgIcon::Puzzle,
         ] {
             let source = icon.source().replace("currentColor", "#ffffff");
             let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default())
