@@ -6925,7 +6925,6 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 area.right() - LOG_FAB_HOLE - 1.0,
                 area.bottom() - LOG_FAB_HOLE - 1.0,
             );
-            let ring_outer = LOG_FAB_HOLE + gutter;
             let painter = ui.painter();
             painter.rect_filled(
                 Rect::from_min_max(
@@ -6955,10 +6954,7 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             // spill outside the console border.
             let bar_area = Rect::from_min_max(
                 pos2(area.left() + 10.0, area.top() + 10.0),
-                pos2(
-                    fab_center.x - ring_outer - 4.0,
-                    fab_center.y - ring_outer - 4.0,
-                ),
+                pos2(area.right() - 10.0, area.bottom() - 10.0),
             );
             let mut scroll = ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -6983,62 +6979,22 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             });
             app.logs_scroll_bottom = false;
 
-            // Draw the frame on top so it wraps the FAB with the same band
-            // thickness as the scrollbar rails.
+            // Keep the frame lines continuous; the button sits inside the
+            // console frame without any extra ring or glow.
             let painter = ui.painter();
-            let line_dx =
-                (fab_center.x - (area.right() - gutter)).clamp(-LOG_FAB_HOLE, LOG_FAB_HOLE);
-            let line_dy =
-                (fab_center.y - (area.bottom() - gutter)).clamp(-LOG_FAB_HOLE, LOG_FAB_HOLE);
-            let x_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dx * line_dx)
-                .max(0.0)
-                .sqrt();
-            let y_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dy * line_dy)
-                .max(0.0)
-                .sqrt();
-            let theta_start = std::f32::consts::FRAC_PI_2;
-            let theta_end = std::f32::consts::TAU;
-            let steps = 72usize;
-            let ring_painter = painter.with_clip_rect(Rect::from_min_max(
-                area.min + vec2(1.0, 1.0),
-                area.max - vec2(1.0, 1.0),
-            ));
-            let mut mesh = egui::Mesh::default();
-            for i in 0..steps {
-                let t0 = i as f32 / steps as f32;
-                let t1 = (i + 1) as f32 / steps as f32;
-                let a0 = theta_start + (theta_end - theta_start) * t0;
-                let a1 = theta_start + (theta_end - theta_start) * t1;
-                let d0 = vec2(a0.cos(), a0.sin());
-                let d1 = vec2(a1.cos(), a1.sin());
-                let base = mesh.vertices.len() as u32;
-                mesh.colored_vertex(fab_center + d0 * LOG_FAB_HOLE, band);
-                mesh.colored_vertex(fab_center + d0 * ring_outer, band);
-                mesh.colored_vertex(fab_center + d1 * LOG_FAB_HOLE, band);
-                mesh.colored_vertex(fab_center + d1 * ring_outer, band);
-                mesh.add_triangle(base, base + 1, base + 2);
-                mesh.add_triangle(base + 1, base + 3, base + 2);
-            }
-            ring_painter.add(egui::Shape::mesh(mesh));
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - gutter, fab_center.y - x_hit),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
                 ],
                 line,
             );
             painter.line_segment(
                 [
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(fab_center.x - y_hit, area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
                 ],
                 line,
-            );
-            painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
-            painter.circle_stroke(
-                fab_center,
-                LOG_FAB_HOLE,
-                Stroke::new(1.0, theme::border()),
             );
 
             logs_actions_overlay(app, ui, inst, fab_center, &log_text);
@@ -7149,7 +7105,7 @@ fn logs_actions_overlay(
                 fab_center,
                 fab_radius,
                 if hovered {
-                    theme::accent_hover()
+                    page_scroll_handle_hover()
                 } else {
                     page_scroll_handle()
                 },
@@ -7157,25 +7113,14 @@ fn logs_actions_overlay(
             painter.circle_stroke(
                 fab_center,
                 fab_radius,
-                Stroke::new(
-                    1.0,
-                    if hovered {
-                        theme::accent()
-                    } else {
-                        theme::border()
-                    },
-                ),
+                Stroke::new(1.0, theme::border()),
             );
             paint_svg_in_painter(
                 app,
                 painter,
                 Rect::from_center_size(fab_center, vec2(18.0, 18.0)),
                 if open { SvgIcon::X } else { SvgIcon::Plus },
-                if hovered {
-                    theme::on_accent()
-                } else {
-                    theme::text()
-                },
+                theme::text(),
             );
             if hovered {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
