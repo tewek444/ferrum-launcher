@@ -6982,19 +6982,20 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             });
             app.logs_scroll_bottom = false;
 
-            // Clear the track under the button, then run the inner frame
-            // lines all the way up to the button so they wrap it and join
-            // the bottom rail. No separate ring around the button.
+            // Carve the track out of the button socket, then run the inner
+            // frame lines along the button contour so they wrap it and join
+            // the bottom rail. There is no separate ring around the button.
             let painter = ui.painter();
-            painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
+            let reach = LOG_FAB_RADIUS + 1.0;
+            painter.circle_filled(
+                fab_center,
+                LOG_FAB_RADIUS + 1.5,
+                Color32::from_rgb(12, 12, 15),
+            );
             let dx = fab_center.x - (area.right() - gutter);
             let dy = fab_center.y - (area.bottom() - gutter);
-            let hit_x = (LOG_FAB_RADIUS * LOG_FAB_RADIUS - dx * dx)
-                .max(0.0)
-                .sqrt();
-            let hit_y = (LOG_FAB_RADIUS * LOG_FAB_RADIUS - dy * dy)
-                .max(0.0)
-                .sqrt();
+            let hit_x = (reach * reach - dx * dx).max(0.0).sqrt();
+            let hit_y = (reach * reach - dy * dy).max(0.0).sqrt();
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
@@ -7009,6 +7010,19 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 ],
                 line,
             );
+            let start = (-hit_x).atan2(-dx);
+            let mut end = (-dy).atan2(-hit_y);
+            if end < start {
+                end += std::f32::consts::TAU;
+            }
+            let steps = 64usize;
+            let mut arc = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let angle = start + (end - start) * t;
+                arc.push(fab_center + vec2(angle.cos(), angle.sin()) * reach);
+            }
+            painter.add(egui::Shape::line(arc, line));
 
             logs_actions_overlay(app, ui, inst, fab_center, &log_text);
         });
@@ -7122,11 +7136,6 @@ fn logs_actions_overlay(
                 } else {
                     page_scroll_handle()
                 },
-            );
-            painter.circle_stroke(
-                fab_center,
-                fab_radius,
-                Stroke::new(1.0, theme::border()),
             );
             paint_svg_in_painter(
                 app,
