@@ -6862,12 +6862,54 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         .inner_margin(Margin::same(0.0))
         .show(ui, |ui| {
             let base = ui.style().as_ref().clone();
-            let mut style = page_scroll_style(&base);
-            style.spacing.scroll.bar_inner_margin = 1.0;
-            style.spacing.scroll.bar_outer_margin = 1.0;
-            ui.set_style(style);
+            ui.set_style(page_scroll_style(&base));
             ui.set_width(ui.available_width());
             ui.set_min_height(height);
+
+            let area =
+                Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+            let gutter = ui.style().spacing.scroll.allocated_width();
+            let band = page_scroll_track();
+            let line = Stroke::new(1.0, theme::border());
+            let painter = ui.painter();
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(area.right() - gutter, area.top()),
+                    pos2(area.right(), area.bottom()),
+                ),
+                Rounding {
+                    ne: 9.0,
+                    se: 9.0,
+                    ..Default::default()
+                },
+                band,
+            );
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(area.left(), area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom()),
+                ),
+                Rounding {
+                    sw: 9.0,
+                    ..Default::default()
+                },
+                band,
+            );
+            painter.line_segment(
+                [
+                    pos2(area.right() - gutter, area.top()),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
+                ],
+                line,
+            );
+            painter.line_segment(
+                [
+                    pos2(area.left(), area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
+                ],
+                line,
+            );
+
             ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink([false, false])
