@@ -4,7 +4,7 @@ use crate::model::{format_bytes, offline_uuid, Instance, Loader, Paths};
 use crate::net::Http;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -2360,6 +2360,37 @@ pub fn tail_log(inst: &Instance, paths: &Paths, max_lines: usize) -> String {
     let Ok(file) = std::fs::File::open(&path) else {
         return "No log file yet. Launch the game first.".to_owned();
     };
+    let reader = BufReader::new(file);
+    let mut lines: Vec<String> = Vec::new();
+    for line in reader.lines().map_while(Result::ok) {
+        lines.push(line);
+        if lines.len() > max_lines {
+            lines.remove(0);
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn log_len(inst: &Instance, paths: &Paths) -> Option<u64> {
+    let path = paths.instance_dir(inst).join("logs").join("latest.log");
+    std::fs::metadata(path).ok().map(|meta| meta.len())
+}
+
+pub fn tail_log_from(
+    inst: &Instance,
+    paths: &Paths,
+    max_lines: usize,
+    from: u64,
+) -> String {
+    let path = paths.instance_dir(inst).join("logs").join("latest.log");
+    let Ok(mut file) = std::fs::File::open(&path) else {
+        return "No log file yet. Launch the game first.".to_owned();
+    };
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = if len < from { 0 } else { from };
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
+    }
     let reader = BufReader::new(file);
     let mut lines: Vec<String> = Vec::new();
     for line in reader.lines().map_while(Result::ok) {

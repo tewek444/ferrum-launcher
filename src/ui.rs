@@ -113,6 +113,10 @@ enum SvgIcon {
     ExternalLink,
     UserRound,
     Puzzle,
+    Plus,
+    X,
+    Eraser,
+    ArrowDown,
 }
 
 impl SvgIcon {
@@ -142,6 +146,10 @@ impl SvgIcon {
             SvgIcon::ExternalLink => "external-link",
             SvgIcon::UserRound => "user-round",
             SvgIcon::Puzzle => "puzzle",
+            SvgIcon::Plus => "plus",
+            SvgIcon::X => "x",
+            SvgIcon::Eraser => "eraser",
+            SvgIcon::ArrowDown => "arrow-down",
         }
     }
 
@@ -196,6 +204,10 @@ impl SvgIcon {
             SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
             SvgIcon::UserRound => include_str!("assets/icons/ui/user-round.svg"),
             SvgIcon::Puzzle => include_str!("assets/icons/ui/puzzle.svg"),
+            SvgIcon::Plus => include_str!("assets/icons/ui/plus.svg"),
+            SvgIcon::X => include_str!("assets/icons/ui/x.svg"),
+            SvgIcon::Eraser => include_str!("assets/icons/ui/eraser.svg"),
+            SvgIcon::ArrowDown => include_str!("assets/icons/ui/arrow-down.svg"),
         }
     }
 
@@ -225,6 +237,10 @@ impl SvgIcon {
             SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
             SvgIcon::UserRound => include_str!("assets/icons/ui/user-round.svg"),
             SvgIcon::Puzzle => include_str!("assets/icons/ui/puzzle.svg"),
+            SvgIcon::Plus => include_str!("assets/icons/ui/plus.svg"),
+            SvgIcon::X => include_str!("assets/icons/ui/x.svg"),
+            SvgIcon::Eraser => include_str!("assets/icons/ui/eraser.svg"),
+            SvgIcon::ArrowDown => include_str!("assets/icons/ui/arrow-down.svg"),
         }
     }
 }
@@ -3993,6 +4009,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                             app.invalidate_content_cache();
                         }
                         app.content_menu = None;
+                        app.logs_fab_open = false;
                         if app.tab != tab {
                             app.instance_scroll_reset = true;
                         }
@@ -6870,7 +6887,15 @@ fn server_console_bg() -> Color32 {
 fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
-    let log_text = mc::tail_log(inst, &app.paths, 400);
+    let clear_from = app
+        .logs_clear
+        .as_ref()
+        .filter(|(id, _)| id == &inst.id)
+        .map(|(_, at)| *at);
+    let log_text = match clear_from {
+        Some(from) => mc::tail_log_from(inst, &app.paths, 400, from),
+        None => mc::tail_log(inst, &app.paths, 400),
+    };
     let job = log_layout(&log_text);
 
     let top = ui.cursor().top();
@@ -6924,26 +6949,28 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 pos2(area.left() + 10.0, area.top() + 10.0),
                 pos2(area.right() - 10.0, area.bottom() - 10.0),
             );
-            ScrollArea::both()
+            let mut scroll = ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .scroll_bar_rect(bar_area)
                 .auto_shrink([false, false])
                 .max_height(height)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    egui::Frame::none()
-                        .inner_margin(Margin {
-                            left: 12.0,
-                            right: 12.0,
-                            top: 12.0,
-                            bottom: 12.0,
-                        })
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend),
-                            );
-                        });
-                });
+                .stick_to_bottom(true);
+            if app.logs_scroll_bottom {
+                scroll = scroll.vertical_scroll_offset(f32::INFINITY);
+            }
+            scroll.show(ui, |ui| {
+                egui::Frame::none()
+                    .inner_margin(Margin {
+                        left: 12.0,
+                        right: 12.0,
+                        top: 12.0,
+                        bottom: 12.0,
+                    })
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                    });
+            });
+            app.logs_scroll_bottom = false;
 
             // Draw the inner border on top so the text is visually cut at the
             // frame instead of overlapping it.
@@ -6962,7 +6989,191 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 ],
                 line,
             );
+
+            logs_actions_overlay(app, ui, inst, area, gutter, &log_text);
         });
+}
+
+fn logs_actions_overlay(
+    app: &mut App,
+    ui: &Ui,
+    inst: &Instance,
+    area: Rect,
+    gutter: f32,
+    log_text: &str,
+) {
+    let ctx = ui.ctx().clone();
+    let fab_radius = 24.0;
+    let margin = 16.0;
+    let fab_center = pos2(
+        area.right() - gutter - margin - fab_radius,
+        area.bottom() - gutter - margin - fab_radius,
+    );
+    let open = app.logs_fab_open;
+    let anim = ctx.animate_bool_with_time(
+        Id::new(("logs_fab_anim", inst.id.as_str())),
+        open,
+        0.22,
+    );
+    let actions = [
+        (SvgIcon::Copy, tr("Copy log"), 180.0_f32, "copy"),
+        (SvgIcon::FolderOpen, tr("Show log file"), 210.0, "reveal"),
+        (SvgIcon::Eraser, tr("Clear console"), 240.0, "clear"),
+        (SvgIcon::ArrowDown, tr("Scroll to bottom"), 270.0, "bottom"),
+    ];
+    let box_size = 156.0;
+    let origin = fab_center - vec2(box_size, box_size);
+    let area_size = vec2(box_size + fab_radius + 8.0, box_size + fab_radius + 8.0);
+    let mut clicked: Option<&str> = None;
+    let mut fab_clicked = false;
+    let mut hit_rects: Vec<Rect> = Vec::new();
+
+    egui::Area::new(Id::new(("logs_fab_area", inst.id.as_str())))
+        .order(egui::Order::Foreground)
+        .fixed_pos(origin)
+        .show(&ctx, |ui| {
+            ui.set_min_size(area_size);
+            for (index, (icon, label, angle, id)) in actions.iter().enumerate() {
+                let local = ((anim - index as f32 * 0.13) / 0.61).clamp(0.0, 1.0);
+                let reveal = local * local * (3.0 - 2.0 * local);
+                if reveal <= 0.01 {
+                    continue;
+                }
+                let radians = angle.to_radians();
+                let direction = vec2(radians.cos(), radians.sin());
+                let center = fab_center + direction * (30.0 + reveal * 56.0);
+                let scale = 0.65 + 0.35 * reveal;
+                let radius = 20.0 * scale;
+                let rect = Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
+                let response = ui
+                    .interact(
+                        rect,
+                        Id::new(("logs_fab_action", inst.id.as_str(), *id)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(*label);
+                let hovered = response.hovered();
+                let fill = if hovered { theme::accent() } else { theme::card() };
+                let border = if hovered {
+                    theme::accent()
+                } else {
+                    theme::border()
+                };
+                let icon_color = if hovered {
+                    theme::on_accent()
+                } else {
+                    theme::text()
+                };
+                let painter = ui.painter();
+                painter.circle_filled(center, radius, fill.gamma_multiply(reveal));
+                painter.circle_stroke(
+                    center,
+                    radius,
+                    Stroke::new(1.0, border.gamma_multiply(reveal)),
+                );
+                paint_svg_in_painter(
+                    app,
+                    painter,
+                    Rect::from_center_size(center, vec2(18.0 * scale, 18.0 * scale)),
+                    *icon,
+                    icon_color.gamma_multiply(reveal),
+                );
+                if hovered {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if response.clicked() {
+                    clicked = Some(*id);
+                }
+                hit_rects.push(rect);
+            }
+
+            let fab_rect =
+                Rect::from_center_size(fab_center, vec2(fab_radius * 2.0, fab_radius * 2.0));
+            let fab = ui
+                .interact(
+                    fab_rect,
+                    Id::new(("logs_fab", inst.id.as_str())),
+                    Sense::click(),
+                )
+                .on_hover_text(if open { tr("Close") } else { tr("Console actions") });
+            let hovered = fab.hovered();
+            let painter = ui.painter();
+            painter.circle_filled(
+                fab_center,
+                fab_radius,
+                if hovered {
+                    theme::accent_hover()
+                } else {
+                    theme::accent()
+                },
+            );
+            painter.circle_stroke(
+                fab_center,
+                fab_radius,
+                Stroke::new(1.0, theme::accent().gamma_multiply(0.55)),
+            );
+            paint_svg_in_painter(
+                app,
+                painter,
+                Rect::from_center_size(fab_center, vec2(22.0, 22.0)),
+                if open { SvgIcon::X } else { SvgIcon::Plus },
+                theme::on_accent(),
+            );
+            if hovered {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if fab.clicked() {
+                fab_clicked = true;
+            }
+            hit_rects.push(fab_rect);
+        });
+
+    if fab_clicked {
+        app.logs_fab_open = !open;
+    }
+
+    if let Some(action) = clicked {
+        app.logs_fab_open = false;
+        match action {
+            "copy" => {
+                ctx.copy_text(log_text.to_owned());
+                app.notify(tr("Log copied to clipboard"));
+            }
+            "reveal" => {
+                let path = app
+                    .paths
+                    .instance_dir(inst)
+                    .join("logs")
+                    .join("latest.log");
+                if path.exists() {
+                    crate::model::reveal_path(&path);
+                } else {
+                    open_folder(&app.paths.instance_logs(inst));
+                }
+            }
+            "clear" => {
+                app.logs_clear =
+                    mc::log_len(inst, &app.paths).map(|len| (inst.id.clone(), len));
+                app.logs_scroll_bottom = true;
+            }
+            "bottom" => {
+                app.logs_scroll_bottom = true;
+            }
+            _ => {}
+        }
+    }
+
+    if app.logs_fab_open {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.logs_fab_open = false;
+        } else if ctx.input(|i| i.pointer.any_pressed()) {
+            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                if !hit_rects.iter().any(|rect| rect.contains(pos)) {
+                    app.logs_fab_open = false;
+                }
+            }
+        }
+    }
 }
 
 fn log_layout(log_text: &str) -> egui::text::LayoutJob {
@@ -12384,6 +12595,10 @@ mod icon_tests {
             SvgIcon::ExternalLink,
             SvgIcon::UserRound,
             SvgIcon::Puzzle,
+            SvgIcon::Plus,
+            SvgIcon::X,
+            SvgIcon::Eraser,
+            SvgIcon::ArrowDown,
         ] {
             let source = icon.source().replace("currentColor", "#ffffff");
             let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default())

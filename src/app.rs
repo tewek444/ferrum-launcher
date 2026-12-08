@@ -498,6 +498,9 @@ pub struct App {
     pub server_disk: Option<(String, u64, u64, Instant)>,
     pub address_copied_at: Option<Instant>,
     pub server_logs_cache: Option<(String, Vec<String>)>,
+    pub logs_fab_open: bool,
+    pub logs_clear: Option<(String, u64)>,
+    pub logs_scroll_bottom: bool,
     pub java: Option<JavaInfo>,
     pub notice: Option<Notice>,
     pub mod_search: String,
@@ -655,6 +658,9 @@ impl App {
             server_disk: None,
             address_copied_at: None,
             server_logs_cache: None,
+            logs_fab_open: false,
+            logs_clear: None,
+            logs_scroll_bottom: false,
             java,
             notice: None,
             mod_search: String::new(),
@@ -712,6 +718,9 @@ impl App {
         self.server_settings_open = false;
         self.server_settings_draft = None;
         self.world_delete_confirm = None;
+        self.logs_fab_open = false;
+        self.logs_clear = None;
+        self.logs_scroll_bottom = false;
         self.mod_search.clear();
         self.invalidate_content_cache();
     }
@@ -781,6 +790,9 @@ impl App {
         self.server_settings_open = false;
         self.server_settings_draft = None;
         self.world_delete_confirm = None;
+        self.logs_fab_open = false;
+        self.logs_clear = None;
+        self.logs_scroll_bottom = false;
         self.invalidate_content_cache();
     }
 

@@ -167,6 +167,10 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Copy log", "Копировать лог"),
             ("Log copied to clipboard", "Лог скопирован в буфер"),
             ("Open logs folder", "Открыть папку логов"),
+            ("Show log file", "Показать файл лога"),
+            ("Clear console", "Очистить консоль"),
+            ("Scroll to bottom", "Вниз"),
+            ("Console actions", "Действия консоли"),
             (
                 "Sharing is not implemented yet",
                 "Шаринг пока не реализован",
