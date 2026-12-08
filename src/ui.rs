@@ -109,6 +109,9 @@ enum SvgIcon {
     ArrowUp,
     More,
     Restart,
+    FolderOpen,
+    ExternalLink,
+    UserRound,
 }
 
 impl SvgIcon {
@@ -134,6 +137,9 @@ impl SvgIcon {
             SvgIcon::ArrowUp => "arrow-up",
             SvgIcon::More => "more",
             SvgIcon::Restart => "restart",
+            SvgIcon::FolderOpen => "folder-open",
+            SvgIcon::ExternalLink => "external-link",
+            SvgIcon::UserRound => "user-round",
         }
     }
 
@@ -184,6 +190,9 @@ impl SvgIcon {
             SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
             SvgIcon::More => include_str!("assets/icons/ui/ellipsis-vertical.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
+            SvgIcon::FolderOpen => include_str!("assets/icons/ui/folder-open.svg"),
+            SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
+            SvgIcon::UserRound => include_str!("assets/icons/ui/user-round.svg"),
         }
     }
 
@@ -209,6 +218,9 @@ impl SvgIcon {
             SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
             SvgIcon::More => include_str!("assets/icons/ui/ellipsis-vertical.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
+            SvgIcon::FolderOpen => include_str!("assets/icons/ui/folder-open.svg"),
+            SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
+            SvgIcon::UserRound => include_str!("assets/icons/ui/user-round.svg"),
         }
     }
 }
@@ -4798,16 +4810,44 @@ fn content_menu_overlay(app: &mut App, ui: &mut Ui, inst: &Instance) {
                     let item_width = width - padding * 2.0;
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(item_width);
-                    if content_menu_item(ui, tr("Show file"), item_width).clicked() {
+                    if content_menu_item(
+                        app,
+                        ui,
+                        tr("Show file"),
+                        SvgIcon::FolderOpen,
+                        item_width,
+                    )
+                    .clicked()
+                    {
                         action = Some(ContentMenuAction::ShowFile);
                     }
-                    if content_menu_item(ui, tr("Copy name"), item_width).clicked() {
+                    if content_menu_item(app, ui, tr("Copy name"), SvgIcon::Copy, item_width)
+                        .clicked()
+                    {
                         action = Some(ContentMenuAction::CopyName);
                     }
-                    if linked && content_menu_item(ui, tr("Project page"), item_width).clicked() {
+                    if linked
+                        && content_menu_item(
+                            app,
+                            ui,
+                            tr("Project page"),
+                            SvgIcon::ExternalLink,
+                            item_width,
+                        )
+                        .clicked()
+                    {
                         action = Some(ContentMenuAction::Project);
                     }
-                    if linked && content_menu_item(ui, tr("Developer page"), item_width).clicked() {
+                    if linked
+                        && content_menu_item(
+                            app,
+                            ui,
+                            tr("Developer page"),
+                            SvgIcon::UserRound,
+                            item_width,
+                        )
+                        .clicked()
+                    {
                         action = Some(ContentMenuAction::Developer);
                     }
                 });
@@ -4860,14 +4900,33 @@ enum ContentMenuAction {
     Developer,
 }
 
-fn content_menu_item(ui: &mut Ui, label: &str, width: f32) -> Response {
+fn content_menu_item(
+    app: &mut App,
+    ui: &mut Ui,
+    label: &str,
+    icon: SvgIcon,
+    width: f32,
+) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
     if resp.hovered() {
         ui.painter()
             .rect_filled(rect, Rounding::same(7.0), theme::card_hover());
     }
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0));
+    paint_svg_icon(
+        app,
+        ui,
+        icon_rect,
+        icon,
+        Some(if resp.hovered() {
+            theme::text()
+        } else {
+            theme::muted()
+        }),
+    );
     ui.painter().text(
-        pos2(rect.left() + 12.0, rect.center().y),
+        pos2(rect.left() + 36.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         theme::regular_font(12.0),
@@ -12247,6 +12306,9 @@ mod icon_tests {
             SvgIcon::NeoForge,
             SvgIcon::Quilt,
             SvgIcon::Gamepad,
+            SvgIcon::FolderOpen,
+            SvgIcon::ExternalLink,
+            SvgIcon::UserRound,
         ] {
             let source = icon.source().replace("currentColor", "#ffffff");
             let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default())
