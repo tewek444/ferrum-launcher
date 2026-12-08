@@ -517,6 +517,7 @@ pub struct App {
     pub titlebar_dark: bool,
     pub window_centered: bool,
     pub instance_view_epoch: u64,
+    pub instance_scroll_reset: bool,
     pub tray_restore: Arc<AtomicBool>,
     pub tray_quit: Arc<AtomicBool>,
     #[cfg(windows)]
@@ -674,6 +675,7 @@ impl App {
             titlebar_dark: false,
             window_centered: false,
             instance_view_epoch: 0,
+            instance_scroll_reset: false,
             tray_restore: Arc::new(AtomicBool::new(false)),
             tray_quit: Arc::new(AtomicBool::new(false)),
             #[cfg(windows)]
@@ -692,6 +694,7 @@ impl App {
 
     fn reset_instance_view(&mut self) {
         self.instance_view_epoch = self.instance_view_epoch.wrapping_add(1);
+        self.instance_scroll_reset = false;
         self.catalog = None;
         self.content_selected.clear();
         self.content_menu = None;

@@ -3613,6 +3613,11 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
             .unwrap_or_default(),
         app.instance_view_epoch,
     );
+    if app.instance_scroll_reset {
+        let id = ui.make_persistent_id(Id::new(&scroll_id));
+        egui::scroll_area::State::default().store(ui.ctx(), id);
+        app.instance_scroll_reset = false;
+    }
     ScrollArea::vertical()
         .id_salt(scroll_id)
         .auto_shrink([false, false])
@@ -3959,6 +3964,9 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                             app.invalidate_content_cache();
                         }
                         app.content_menu = None;
+                        if app.tab != tab {
+                            app.instance_scroll_reset = true;
+                        }
                         app.tab = tab;
                     }
                 }
