@@ -6925,7 +6925,6 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 area.right() - LOG_FAB_HOLE - 1.0,
                 area.bottom() - LOG_FAB_HOLE - 1.0,
             );
-            let ring_outer = LOG_FAB_HOLE + gutter;
             let painter = ui.painter();
             painter.rect_filled(
                 Rect::from_min_max(
@@ -6956,8 +6955,8 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             let bar_area = Rect::from_min_max(
                 pos2(area.left() + 10.0, area.top() + 10.0),
                 pos2(
-                    fab_center.x - ring_outer - 4.0,
-                    fab_center.y - ring_outer - 4.0,
+                    fab_center.x - LOG_FAB_HOLE - 2.0,
+                    fab_center.y - LOG_FAB_HOLE - 2.0,
                 ),
             );
             let mut scroll = ScrollArea::both()
@@ -6983,38 +6982,32 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             });
             app.logs_scroll_bottom = false;
 
-            // Keep the frame lines continuous around the FAB socket, without
-            // filling the socket with a band halo.
+            // Clear the track under the button, then run the inner frame
+            // lines all the way up to the button so they wrap it and join
+            // the bottom rail. No separate ring around the button.
             let painter = ui.painter();
-            let line_dx =
-                (fab_center.x - (area.right() - gutter)).clamp(-LOG_FAB_HOLE, LOG_FAB_HOLE);
-            let line_dy =
-                (fab_center.y - (area.bottom() - gutter)).clamp(-LOG_FAB_HOLE, LOG_FAB_HOLE);
-            let x_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dx * line_dx)
+            painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
+            let dx = fab_center.x - (area.right() - gutter);
+            let dy = fab_center.y - (area.bottom() - gutter);
+            let hit_x = (LOG_FAB_RADIUS * LOG_FAB_RADIUS - dx * dx)
                 .max(0.0)
                 .sqrt();
-            let y_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dy * line_dy)
+            let hit_y = (LOG_FAB_RADIUS * LOG_FAB_RADIUS - dy * dy)
                 .max(0.0)
                 .sqrt();
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - gutter, fab_center.y - x_hit),
+                    pos2(area.right() - gutter, fab_center.y - hit_x),
                 ],
                 line,
             );
             painter.line_segment(
                 [
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(fab_center.x - y_hit, area.bottom() - gutter),
+                    pos2(fab_center.x - hit_y, area.bottom() - gutter),
                 ],
                 line,
-            );
-            painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
-            painter.circle_stroke(
-                fab_center,
-                LOG_FAB_HOLE,
-                Stroke::new(1.0, theme::border()),
             );
 
             logs_actions_overlay(app, ui, inst, fab_center, &log_text);
