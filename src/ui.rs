@@ -6924,11 +6924,11 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.rect_filled(
                 Rect::from_min_max(
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - 1.0, area.bottom() - LOG_FAB_CORNER),
+                    pos2(area.right() - 1.0, area.bottom() - 1.0),
                 ),
                 Rounding {
                     ne: 9.0,
-                    se: 5.0,
+                    se: 9.0,
                     ..Default::default()
                 },
                 band,
@@ -6936,11 +6936,10 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.rect_filled(
                 Rect::from_min_max(
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(area.right() - LOG_FAB_CORNER, area.bottom() - 1.0),
+                    pos2(area.right() - gutter, area.bottom() - 1.0),
                 ),
                 Rounding {
                     sw: 9.0,
-                    se: 5.0,
                     ..Default::default()
                 },
                 band,
@@ -6984,16 +6983,34 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - gutter, area.bottom() - LOG_FAB_CORNER),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
                 ],
                 line,
             );
             painter.line_segment(
                 [
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(area.right() - LOG_FAB_CORNER, area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
                 ],
                 line,
+            );
+
+            // Punch a circular socket out of the frame so it wraps the FAB
+            // exactly like it wraps the scrollbar handles.
+            let hole_center = pos2(
+                area.right() - LOG_FAB_CORNER / 2.0,
+                area.bottom() - LOG_FAB_CORNER / 2.0,
+            );
+            let hole_radius = 21.0;
+            painter.circle_filled(
+                hole_center,
+                hole_radius,
+                Color32::from_rgb(12, 12, 15),
+            );
+            painter.circle_stroke(
+                hole_center,
+                hole_radius,
+                Stroke::new(1.0, theme::border()),
             );
 
             logs_actions_overlay(app, ui, inst, area, &log_text);
@@ -7110,20 +7127,31 @@ fn logs_actions_overlay(
                 if hovered {
                     theme::accent_hover()
                 } else {
-                    theme::accent()
+                    page_scroll_handle()
                 },
             );
             painter.circle_stroke(
                 fab_center,
                 fab_radius,
-                Stroke::new(1.0, theme::accent().gamma_multiply(0.55)),
+                Stroke::new(
+                    1.0,
+                    if hovered {
+                        theme::accent()
+                    } else {
+                        theme::border()
+                    },
+                ),
             );
             paint_svg_in_painter(
                 app,
                 painter,
                 Rect::from_center_size(fab_center, vec2(18.0, 18.0)),
                 if open { SvgIcon::X } else { SvgIcon::Plus },
-                theme::on_accent(),
+                if hovered {
+                    theme::on_accent()
+                } else {
+                    theme::text()
+                },
             );
             if hovered {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
