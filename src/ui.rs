@@ -6955,7 +6955,10 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             // spill outside the console border.
             let bar_area = Rect::from_min_max(
                 pos2(area.left() + 10.0, area.top() + 10.0),
-                pos2(area.right() - 10.0, area.bottom() - 10.0),
+                pos2(
+                    fab_center.x - ring_outer - 4.0,
+                    fab_center.y - ring_outer - 4.0,
+                ),
             );
             let mut scroll = ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -6993,15 +6996,19 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             let y_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dy * line_dy)
                 .max(0.0)
                 .sqrt();
-            let theta_h = line_dy.atan2(-y_hit);
-            let theta_end = (-x_hit).atan2(line_dx) + std::f32::consts::TAU;
-            let steps = 48usize;
+            let theta_start = std::f32::consts::FRAC_PI_2;
+            let theta_end = std::f32::consts::TAU;
+            let steps = 72usize;
+            let ring_painter = painter.with_clip_rect(Rect::from_min_max(
+                area.min + vec2(1.0, 1.0),
+                area.max - vec2(1.0, 1.0),
+            ));
             let mut mesh = egui::Mesh::default();
             for i in 0..steps {
                 let t0 = i as f32 / steps as f32;
                 let t1 = (i + 1) as f32 / steps as f32;
-                let a0 = theta_h + (theta_end - theta_h) * t0;
-                let a1 = theta_h + (theta_end - theta_h) * t1;
+                let a0 = theta_start + (theta_end - theta_start) * t0;
+                let a1 = theta_start + (theta_end - theta_start) * t1;
                 let d0 = vec2(a0.cos(), a0.sin());
                 let d1 = vec2(a1.cos(), a1.sin());
                 let base = mesh.vertices.len() as u32;
@@ -7012,7 +7019,7 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 mesh.add_triangle(base, base + 1, base + 2);
                 mesh.add_triangle(base + 1, base + 3, base + 2);
             }
-            painter.add(egui::Shape::mesh(mesh));
+            ring_painter.add(egui::Shape::mesh(mesh));
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
@@ -7027,13 +7034,6 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 ],
                 line,
             );
-            let mut arc = Vec::with_capacity(steps + 1);
-            for i in 0..=steps {
-                let t = i as f32 / steps as f32;
-                let angle = theta_h + (theta_end - theta_h) * t;
-                arc.push(fab_center + vec2(angle.cos(), angle.sin()) * LOG_FAB_HOLE);
-            }
-            painter.add(egui::Shape::line(arc, line));
             painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
             painter.circle_stroke(
                 fab_center,
