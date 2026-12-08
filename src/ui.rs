@@ -6922,10 +6922,10 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             let band = page_scroll_track();
             let line = Stroke::new(1.0, theme::border());
             let fab_center = pos2(
-                area.right() - LOG_FAB_HOLE - gutter,
-                area.bottom() - LOG_FAB_HOLE - gutter,
+                area.right() - LOG_FAB_HOLE - 1.0,
+                area.bottom() - LOG_FAB_HOLE - 1.0,
             );
-            let ring_outer = LOG_FAB_HOLE + gutter - 1.0;
+            let ring_outer = LOG_FAB_HOLE + gutter;
             let painter = ui.painter();
             painter.rect_filled(
                 Rect::from_min_max(
@@ -6955,10 +6955,7 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             // spill outside the console border.
             let bar_area = Rect::from_min_max(
                 pos2(area.left() + 10.0, area.top() + 10.0),
-                pos2(
-                    fab_center.x - ring_outer - 4.0,
-                    fab_center.y - ring_outer - 4.0,
-                ),
+                pos2(area.right() - 10.0, area.bottom() - 10.0),
             );
             let mut scroll = ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -6986,11 +6983,25 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             // Draw the frame on top so it wraps the FAB with the same band
             // thickness as the scrollbar rails.
             let painter = ui.painter();
-            let segments = 72;
+            let line_dx =
+                (fab_center.x - (area.right() - gutter)).clamp(-LOG_FAB_HOLE, LOG_FAB_HOLE);
+            let line_dy =
+                (fab_center.y - (area.bottom() - gutter)).clamp(-LOG_FAB_HOLE, LOG_FAB_HOLE);
+            let x_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dx * line_dx)
+                .max(0.0)
+                .sqrt();
+            let y_hit = (LOG_FAB_HOLE * LOG_FAB_HOLE - line_dy * line_dy)
+                .max(0.0)
+                .sqrt();
+            let theta_h = line_dy.atan2(-y_hit);
+            let theta_end = (-x_hit).atan2(line_dx) + std::f32::consts::TAU;
+            let steps = 48usize;
             let mut mesh = egui::Mesh::default();
-            for i in 0..segments {
-                let a0 = i as f32 / segments as f32 * std::f32::consts::TAU;
-                let a1 = (i + 1) as f32 / segments as f32 * std::f32::consts::TAU;
+            for i in 0..steps {
+                let t0 = i as f32 / steps as f32;
+                let t1 = (i + 1) as f32 / steps as f32;
+                let a0 = theta_h + (theta_end - theta_h) * t0;
+                let a1 = theta_h + (theta_end - theta_h) * t1;
                 let d0 = vec2(a0.cos(), a0.sin());
                 let d1 = vec2(a1.cos(), a1.sin());
                 let base = mesh.vertices.len() as u32;
@@ -7005,17 +7016,24 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - gutter, fab_center.y),
+                    pos2(area.right() - gutter, fab_center.y - x_hit),
                 ],
                 line,
             );
             painter.line_segment(
                 [
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(fab_center.x, area.bottom() - gutter),
+                    pos2(fab_center.x - y_hit, area.bottom() - gutter),
                 ],
                 line,
             );
+            let mut arc = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let angle = theta_h + (theta_end - theta_h) * t;
+                arc.push(fab_center + vec2(angle.cos(), angle.sin()) * LOG_FAB_HOLE);
+            }
+            painter.add(egui::Shape::line(arc, line));
             painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
             painter.circle_stroke(
                 fab_center,
