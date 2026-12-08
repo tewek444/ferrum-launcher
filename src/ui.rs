@@ -7084,23 +7084,18 @@ fn logs_actions_overlay(
                     )
                     .on_hover_text(*label);
                 let hovered = response.hovered();
-                let fill = if hovered { theme::accent() } else { theme::card() };
-                let border = if hovered {
-                    theme::accent()
+                let fill = if hovered {
+                    theme::card_hover()
                 } else {
-                    theme::border()
+                    theme::card()
                 };
-                let icon_color = if hovered {
-                    theme::on_accent()
-                } else {
-                    theme::text()
-                };
+                let icon_color = theme::text();
                 let painter = ui.painter();
                 painter.circle_filled(center, radius, fill.gamma_multiply(reveal));
                 painter.circle_stroke(
                     center,
                     radius,
-                    Stroke::new(1.0, border.gamma_multiply(reveal)),
+                    Stroke::new(1.0, theme::border().gamma_multiply(reveal)),
                 );
                 paint_svg_in_painter(
                     app,
