@@ -322,7 +322,7 @@ fn page_scroll_style(base: &egui::Style) -> egui::Style {
     style.spacing.scroll.bar_width = 8.0;
     style.spacing.scroll.handle_min_length = 28.0;
     style.spacing.scroll.bar_inner_margin = 3.0;
-    style.spacing.scroll.bar_outer_margin = 2.0;
+    style.spacing.scroll.bar_outer_margin = 3.0;
     style.spacing.scroll.dormant_handle_opacity = 1.0;
     style.spacing.scroll.active_handle_opacity = 1.0;
     style.spacing.scroll.interact_handle_opacity = 1.0;
@@ -6866,13 +6866,38 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             ui.set_style(page_scroll_style(&base));
             ui.set_width(ui.available_width());
             ui.set_min_height(inner_h);
+            let area = Rect::from_min_size(
+                ui.cursor().min,
+                vec2(ui.available_width(), inner_h),
+            );
+            let gutter = ui.style().spacing.scroll.allocated_width();
             ScrollArea::both()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink([false, false])
                 .max_height(inner_h)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                 });
+            let painter = ui.painter();
+            let stroke = Stroke::new(1.0, theme::border_soft());
+            let frame_rounding = Rounding::same(5.0);
+            painter.rect_stroke(
+                Rect::from_min_max(
+                    pos2(area.right() - gutter, area.top()),
+                    pos2(area.right(), area.bottom() - gutter),
+                ),
+                frame_rounding,
+                stroke,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(
+                    pos2(area.left(), area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom()),
+                ),
+                frame_rounding,
+                stroke,
+            );
         });
 }
 
