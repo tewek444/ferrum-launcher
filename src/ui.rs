@@ -6862,7 +6862,9 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         .inner_margin(Margin::same(0.0))
         .show(ui, |ui| {
             let base = ui.style().as_ref().clone();
-            ui.set_style(page_scroll_style(&base));
+            let mut style = page_scroll_style(&base);
+            style.visuals.clip_rect_margin = 0.0;
+            ui.set_style(style);
             ui.set_width(ui.available_width());
             ui.set_min_height(height);
 
@@ -6874,8 +6876,8 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             let painter = ui.painter();
             painter.rect_filled(
                 Rect::from_min_max(
-                    pos2(area.right() - gutter, area.top()),
-                    pos2(area.right(), area.bottom()),
+                    pos2(area.right() - gutter, area.top() + 1.0),
+                    pos2(area.right() - 1.0, area.bottom() - 1.0),
                 ),
                 Rounding {
                     ne: 9.0,
@@ -6886,8 +6888,8 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             );
             painter.rect_filled(
                 Rect::from_min_max(
-                    pos2(area.left(), area.bottom() - gutter),
-                    pos2(area.right() - gutter, area.bottom()),
+                    pos2(area.left() + 1.0, area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom() - 1.0),
                 ),
                 Rounding {
                     sw: 9.0,
@@ -6895,23 +6897,16 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                 },
                 band,
             );
-            painter.line_segment(
-                [
-                    pos2(area.right() - gutter, area.top()),
-                    pos2(area.right() - gutter, area.bottom() - gutter),
-                ],
-                line,
-            );
-            painter.line_segment(
-                [
-                    pos2(area.left(), area.bottom() - gutter),
-                    pos2(area.right() - gutter, area.bottom() - gutter),
-                ],
-                line,
-            );
 
+            // Keep the handles away from the rounded corners so they never
+            // spill outside the console border.
+            let bar_area = Rect::from_min_max(
+                pos2(area.left() + 10.0, area.top() + 10.0),
+                pos2(area.right() - 10.0, area.bottom() - 10.0),
+            );
             ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                .scroll_bar_rect(bar_area)
                 .auto_shrink([false, false])
                 .max_height(height)
                 .stick_to_bottom(true)
@@ -6929,6 +6924,24 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                             );
                         });
                 });
+
+            // Draw the inner border on top so the text is visually cut at the
+            // frame instead of overlapping it.
+            let painter = ui.painter();
+            painter.line_segment(
+                [
+                    pos2(area.right() - gutter, area.top() + 1.0),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
+                ],
+                line,
+            );
+            painter.line_segment(
+                [
+                    pos2(area.left() + 1.0, area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom() - gutter),
+                ],
+                line,
+            );
         });
 }
 
