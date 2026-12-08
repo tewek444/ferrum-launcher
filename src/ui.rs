@@ -6855,49 +6855,38 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
 
     let top = ui.cursor().top();
     let height = (page_bottom - 24.0 - top).max(120.0);
-    let inner_h = (height - 24.0).max(96.0);
     egui::Frame::none()
         .fill(Color32::from_rgb(12, 12, 15))
         .stroke(Stroke::new(1.0, theme::border_soft()))
         .rounding(Rounding::same(10.0))
-        .inner_margin(Margin::same(12.0))
+        .inner_margin(Margin::same(0.0))
         .show(ui, |ui| {
             let base = ui.style().as_ref().clone();
-            ui.set_style(page_scroll_style(&base));
+            let mut style = page_scroll_style(&base);
+            style.spacing.scroll.bar_inner_margin = 1.0;
+            style.spacing.scroll.bar_outer_margin = 1.0;
+            ui.set_style(style);
             ui.set_width(ui.available_width());
-            ui.set_min_height(inner_h);
-            let area = Rect::from_min_size(
-                ui.cursor().min,
-                vec2(ui.available_width(), inner_h),
-            );
-            let gutter = ui.style().spacing.scroll.allocated_width();
+            ui.set_min_height(height);
             ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink([false, false])
-                .max_height(inner_h)
+                .max_height(height)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                    egui::Frame::none()
+                        .inner_margin(Margin {
+                            left: 12.0,
+                            right: 12.0,
+                            top: 12.0,
+                            bottom: 12.0,
+                        })
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend),
+                            );
+                        });
                 });
-            let painter = ui.painter();
-            let stroke = Stroke::new(1.0, theme::border_soft());
-            let frame_rounding = Rounding::same(5.0);
-            painter.rect_stroke(
-                Rect::from_min_max(
-                    pos2(area.right() - gutter, area.top()),
-                    pos2(area.right(), area.bottom() - gutter),
-                ),
-                frame_rounding,
-                stroke,
-            );
-            painter.rect_stroke(
-                Rect::from_min_max(
-                    pos2(area.left(), area.bottom() - gutter),
-                    pos2(area.right() - gutter, area.bottom()),
-                ),
-                frame_rounding,
-                stroke,
-            );
         });
 }
 
