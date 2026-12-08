@@ -323,6 +323,12 @@ fn page_scroll_style(base: &egui::Style) -> egui::Style {
     style.spacing.scroll.handle_min_length = 28.0;
     style.spacing.scroll.bar_inner_margin = 3.0;
     style.spacing.scroll.bar_outer_margin = 2.0;
+    style.spacing.scroll.dormant_handle_opacity = 1.0;
+    style.spacing.scroll.active_handle_opacity = 1.0;
+    style.spacing.scroll.interact_handle_opacity = 1.0;
+    style.spacing.scroll.dormant_background_opacity = 1.0;
+    style.spacing.scroll.active_background_opacity = 1.0;
+    style.spacing.scroll.interact_background_opacity = 1.0;
     style.visuals.extreme_bg_color = page_scroll_track();
     style.visuals.widgets.inactive.bg_fill = page_scroll_handle();
     style.visuals.widgets.hovered.bg_fill = page_scroll_handle_hover();
@@ -6856,6 +6862,8 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         .rounding(Rounding::same(10.0))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
+            let base = ui.style().as_ref().clone();
+            ui.set_style(page_scroll_style(&base));
             ui.set_width(ui.available_width());
             ui.set_min_height(inner_h);
             ScrollArea::both()
