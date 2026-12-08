@@ -6884,6 +6884,8 @@ fn server_console_bg() -> Color32 {
     }
 }
 
+const LOG_FAB_CORNER: f32 = 44.0;
+
 fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
@@ -6922,11 +6924,11 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.rect_filled(
                 Rect::from_min_max(
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - 1.0, area.bottom() - 1.0),
+                    pos2(area.right() - 1.0, area.bottom() - LOG_FAB_CORNER),
                 ),
                 Rounding {
                     ne: 9.0,
-                    se: 9.0,
+                    se: 5.0,
                     ..Default::default()
                 },
                 band,
@@ -6934,10 +6936,11 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.rect_filled(
                 Rect::from_min_max(
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(area.right() - gutter, area.bottom() - 1.0),
+                    pos2(area.right() - LOG_FAB_CORNER, area.bottom() - 1.0),
                 ),
                 Rounding {
                     sw: 9.0,
+                    se: 5.0,
                     ..Default::default()
                 },
                 band,
@@ -6947,7 +6950,10 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             // spill outside the console border.
             let bar_area = Rect::from_min_max(
                 pos2(area.left() + 10.0, area.top() + 10.0),
-                pos2(area.right() - 10.0, area.bottom() - 10.0),
+                pos2(
+                    area.right() - LOG_FAB_CORNER - 4.0,
+                    area.bottom() - LOG_FAB_CORNER - 4.0,
+                ),
             );
             let mut scroll = ScrollArea::both()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -6978,19 +6984,19 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - gutter, area.bottom() - gutter),
+                    pos2(area.right() - gutter, area.bottom() - LOG_FAB_CORNER),
                 ],
                 line,
             );
             painter.line_segment(
                 [
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(area.right() - gutter, area.bottom() - gutter),
+                    pos2(area.right() - LOG_FAB_CORNER, area.bottom() - gutter),
                 ],
                 line,
             );
 
-            logs_actions_overlay(app, ui, inst, area, gutter, &log_text);
+            logs_actions_overlay(app, ui, inst, area, &log_text);
         });
 }
 
@@ -6999,15 +7005,13 @@ fn logs_actions_overlay(
     ui: &Ui,
     inst: &Instance,
     area: Rect,
-    gutter: f32,
     log_text: &str,
 ) {
     let ctx = ui.ctx().clone();
-    let fab_radius = 24.0;
-    let margin = 16.0;
+    let fab_radius = 18.0;
     let fab_center = pos2(
-        area.right() - gutter - margin - fab_radius,
-        area.bottom() - gutter - margin - fab_radius,
+        area.right() - LOG_FAB_CORNER / 2.0,
+        area.bottom() - LOG_FAB_CORNER / 2.0,
     );
     let open = app.logs_fab_open;
     let anim = ctx.animate_bool_with_time(
@@ -7024,6 +7028,8 @@ fn logs_actions_overlay(
     let box_size = 156.0;
     let origin = fab_center - vec2(box_size, box_size);
     let area_size = vec2(box_size + fab_radius + 8.0, box_size + fab_radius + 8.0);
+    // Keep the fan clear of both scrollbar rails.
+    let fan_center = fab_center - vec2(12.0, 12.0);
     let mut clicked: Option<&str> = None;
     let mut fab_clicked = false;
     let mut hit_rects: Vec<Rect> = Vec::new();
@@ -7041,9 +7047,9 @@ fn logs_actions_overlay(
                 }
                 let radians = angle.to_radians();
                 let direction = vec2(radians.cos(), radians.sin());
-                let center = fab_center + direction * (30.0 + reveal * 56.0);
+                let center = fan_center + direction * (24.0 + reveal * 52.0);
                 let scale = 0.65 + 0.35 * reveal;
-                let radius = 20.0 * scale;
+                let radius = 17.0 * scale;
                 let rect = Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
                 let response = ui
                     .interact(
@@ -7074,7 +7080,7 @@ fn logs_actions_overlay(
                 paint_svg_in_painter(
                     app,
                     painter,
-                    Rect::from_center_size(center, vec2(18.0 * scale, 18.0 * scale)),
+                    Rect::from_center_size(center, vec2(16.0 * scale, 16.0 * scale)),
                     *icon,
                     icon_color.gamma_multiply(reveal),
                 );
@@ -7115,7 +7121,7 @@ fn logs_actions_overlay(
             paint_svg_in_painter(
                 app,
                 painter,
-                Rect::from_center_size(fab_center, vec2(22.0, 22.0)),
+                Rect::from_center_size(fab_center, vec2(18.0, 18.0)),
                 if open { SvgIcon::X } else { SvgIcon::Plus },
                 theme::on_accent(),
             );
