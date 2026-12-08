@@ -6884,7 +6884,8 @@ fn server_console_bg() -> Color32 {
     }
 }
 
-const LOG_FAB_CORNER: f32 = 44.0;
+const LOG_FAB_RADIUS: f32 = 18.0;
+const LOG_FAB_HOLE: f32 = 21.0;
 
 fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     ui.ctx()
@@ -6920,6 +6921,11 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             let gutter = ui.style().spacing.scroll.allocated_width();
             let band = page_scroll_track();
             let line = Stroke::new(1.0, theme::border());
+            let fab_center = pos2(
+                area.right() - LOG_FAB_HOLE - gutter,
+                area.bottom() - LOG_FAB_HOLE - gutter,
+            );
+            let ring_outer = LOG_FAB_HOLE + gutter - 1.0;
             let painter = ui.painter();
             painter.rect_filled(
                 Rect::from_min_max(
@@ -6950,8 +6956,8 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             let bar_area = Rect::from_min_max(
                 pos2(area.left() + 10.0, area.top() + 10.0),
                 pos2(
-                    area.right() - LOG_FAB_CORNER - 4.0,
-                    area.bottom() - LOG_FAB_CORNER - 4.0,
+                    fab_center.x - ring_outer - 4.0,
+                    fab_center.y - ring_outer - 4.0,
                 ),
             );
             let mut scroll = ScrollArea::both()
@@ -6977,43 +6983,47 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             });
             app.logs_scroll_bottom = false;
 
-            // Draw the inner border on top so the text is visually cut at the
-            // frame instead of overlapping it.
+            // Draw the frame on top so it wraps the FAB with the same band
+            // thickness as the scrollbar rails.
             let painter = ui.painter();
+            let segments = 72;
+            let mut mesh = egui::Mesh::default();
+            for i in 0..segments {
+                let a0 = i as f32 / segments as f32 * std::f32::consts::TAU;
+                let a1 = (i + 1) as f32 / segments as f32 * std::f32::consts::TAU;
+                let d0 = vec2(a0.cos(), a0.sin());
+                let d1 = vec2(a1.cos(), a1.sin());
+                let base = mesh.vertices.len() as u32;
+                mesh.colored_vertex(fab_center + d0 * LOG_FAB_HOLE, band);
+                mesh.colored_vertex(fab_center + d0 * ring_outer, band);
+                mesh.colored_vertex(fab_center + d1 * LOG_FAB_HOLE, band);
+                mesh.colored_vertex(fab_center + d1 * ring_outer, band);
+                mesh.add_triangle(base, base + 1, base + 2);
+                mesh.add_triangle(base + 1, base + 3, base + 2);
+            }
+            painter.add(egui::Shape::mesh(mesh));
             painter.line_segment(
                 [
                     pos2(area.right() - gutter, area.top() + 1.0),
-                    pos2(area.right() - gutter, area.bottom() - gutter),
+                    pos2(area.right() - gutter, fab_center.y),
                 ],
                 line,
             );
             painter.line_segment(
                 [
                     pos2(area.left() + 1.0, area.bottom() - gutter),
-                    pos2(area.right() - gutter, area.bottom() - gutter),
+                    pos2(fab_center.x, area.bottom() - gutter),
                 ],
                 line,
             );
-
-            // Punch a circular socket out of the frame so it wraps the FAB
-            // exactly like it wraps the scrollbar handles.
-            let hole_center = pos2(
-                area.right() - LOG_FAB_CORNER / 2.0,
-                area.bottom() - LOG_FAB_CORNER / 2.0,
-            );
-            let hole_radius = 21.0;
-            painter.circle_filled(
-                hole_center,
-                hole_radius,
-                Color32::from_rgb(12, 12, 15),
-            );
+            painter.circle_filled(fab_center, LOG_FAB_HOLE, Color32::from_rgb(12, 12, 15));
             painter.circle_stroke(
-                hole_center,
-                hole_radius,
+                fab_center,
+                LOG_FAB_HOLE,
                 Stroke::new(1.0, theme::border()),
             );
 
-            logs_actions_overlay(app, ui, inst, area, &log_text);
+            logs_actions_overlay(app, ui, inst, fab_center, &log_text);
         });
 }
 
@@ -7021,15 +7031,11 @@ fn logs_actions_overlay(
     app: &mut App,
     ui: &Ui,
     inst: &Instance,
-    area: Rect,
+    fab_center: egui::Pos2,
     log_text: &str,
 ) {
     let ctx = ui.ctx().clone();
-    let fab_radius = 18.0;
-    let fab_center = pos2(
-        area.right() - LOG_FAB_CORNER / 2.0,
-        area.bottom() - LOG_FAB_CORNER / 2.0,
-    );
+    let fab_radius = LOG_FAB_RADIUS;
     let open = app.logs_fab_open;
     let anim = ctx.animate_bool_with_time(
         Id::new(("logs_fab_anim", inst.id.as_str())),
@@ -7046,7 +7052,7 @@ fn logs_actions_overlay(
     let origin = fab_center - vec2(box_size, box_size);
     let area_size = vec2(box_size + fab_radius + 8.0, box_size + fab_radius + 8.0);
     // Keep the fan clear of both scrollbar rails.
-    let fan_center = fab_center - vec2(12.0, 12.0);
+    let fan_center = fab_center;
     let mut clicked: Option<&str> = None;
     let mut fab_clicked = false;
     let mut hit_rects: Vec<Rect> = Vec::new();
