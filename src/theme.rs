@@ -264,8 +264,45 @@ fn load_first_font(
     false
 }
 
+fn load_embedded_font(
+    defs: &mut FontDefinitions,
+    family: FontFamily,
+    key: &str,
+    bytes: &'static [u8],
+    front: bool,
+) {
+    defs.font_data
+        .insert(key.to_owned(), FontData::from_static(bytes));
+    if front {
+        defs.families
+            .entry(family)
+            .or_default()
+            .insert(0, key.to_owned());
+    } else {
+        defs.families
+            .entry(family)
+            .or_default()
+            .push(key.to_owned());
+    }
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
+
+    load_embedded_font(
+        &mut defs,
+        FontFamily::Proportional,
+        "inter-regular",
+        include_bytes!("assets/fonts/Inter-Regular.ttf"),
+        true,
+    );
+    load_embedded_font(
+        &mut defs,
+        FontFamily::Monospace,
+        "jetbrains-mono",
+        include_bytes!("assets/fonts/JetBrainsMono-Regular.ttf"),
+        true,
+    );
 
     #[cfg(target_os = "windows")]
     {
@@ -274,14 +311,14 @@ pub fn install_fonts(ctx: &egui::Context) {
             FontFamily::Proportional,
             "segoe-ui",
             &["C:/Windows/Fonts/segoeui.ttf"],
-            true,
+            false,
         );
         load_first_font(
             &mut defs,
             FontFamily::Monospace,
             "consolas",
             &["C:/Windows/Fonts/consola.ttf"],
-            true,
+            false,
         );
     }
     #[cfg(target_os = "linux")]
@@ -296,7 +333,7 @@ pub fn install_fonts(ctx: &egui::Context) {
                 "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
                 "/usr/share/fonts/noto/NotoSans-Regular.ttf",
             ],
-            true,
+            false,
         );
         load_first_font(
             &mut defs,
@@ -307,7 +344,7 @@ pub fn install_fonts(ctx: &egui::Context) {
                 "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
                 "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
             ],
-            true,
+            false,
         );
     }
 
@@ -320,13 +357,20 @@ pub fn install_fonts(ctx: &egui::Context) {
         .unwrap_or_default();
 
     let bold_family = FontFamily::Name("bold".into());
+    load_embedded_font(
+        &mut defs,
+        bold_family.clone(),
+        "inter-bold",
+        include_bytes!("assets/fonts/Inter-Bold.ttf"),
+        true,
+    );
     #[cfg(target_os = "windows")]
     load_first_font(
         &mut defs,
         bold_family.clone(),
         "segoe-ui-bold",
         &["C:/Windows/Fonts/segoeuib.ttf"],
-        true,
+        false,
     );
     #[cfg(target_os = "linux")]
     load_first_font(
@@ -338,7 +382,7 @@ pub fn install_fonts(ctx: &egui::Context) {
             "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         ],
-        true,
+        false,
     );
     for fallback in &proportional_fallbacks {
         defs.families
@@ -348,13 +392,20 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
 
     let semibold_family = FontFamily::Name("semibold".into());
+    load_embedded_font(
+        &mut defs,
+        semibold_family.clone(),
+        "inter-semibold",
+        include_bytes!("assets/fonts/Inter-SemiBold.ttf"),
+        true,
+    );
     #[cfg(target_os = "windows")]
     load_first_font(
         &mut defs,
         semibold_family.clone(),
         "segoe-ui-semibold",
         &["C:/Windows/Fonts/seguisb.ttf"],
-        true,
+        false,
     );
     #[cfg(target_os = "linux")]
     load_first_font(
@@ -365,7 +416,7 @@ pub fn install_fonts(ctx: &egui::Context) {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         ],
-        true,
+        false,
     );
     for fallback in &proportional_fallbacks {
         defs.families
