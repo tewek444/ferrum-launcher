@@ -6884,7 +6884,8 @@ fn server_console_bg() -> Color32 {
     }
 }
 
-const LOG_FAB_RADIUS: f32 = 18.0;
+const LOG_FAB_RADIUS: f32 = 14.0;
+const LOG_FAB_SOCKET: f32 = 19.0;
 const LOG_FAB_HOLE: f32 = 21.0;
 
 fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
@@ -6986,10 +6987,10 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
             // frame lines along the button contour so they wrap it and join
             // the bottom rail. There is no separate ring around the button.
             let painter = ui.painter();
-            let reach = LOG_FAB_RADIUS + 1.0;
+            let reach = LOG_FAB_SOCKET;
             painter.circle_filled(
                 fab_center,
-                LOG_FAB_RADIUS + 1.5,
+                LOG_FAB_SOCKET + 0.5,
                 Color32::from_rgb(12, 12, 15),
             );
             let dx = fab_center.x - (area.right() - gutter);
@@ -7140,7 +7141,7 @@ fn logs_actions_overlay(
             paint_svg_in_painter(
                 app,
                 painter,
-                Rect::from_center_size(fab_center, vec2(18.0, 18.0)),
+                Rect::from_center_size(fab_center, vec2(14.0, 14.0)),
                 if open { SvgIcon::X } else { SvgIcon::Plus },
                 theme::text(),
             );
