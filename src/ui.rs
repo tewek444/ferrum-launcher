@@ -4768,7 +4768,26 @@ fn content_menu_overlay(app: &mut App, ui: &mut Ui, inst: &Instance) {
     let linked = !menu.entry.project_id.is_empty() && !menu.entry.project_id.starts_with("local:");
     let bounds = menu.bounds;
     let margin = 6.0;
-    let width = 228.0_f32.min((bounds.width() - margin * 2.0).max(160.0));
+    let font = theme::regular_font(12.0);
+    let mut labels = vec![tr("Show file"), tr("Copy name")];
+    if linked {
+        labels.push(tr("Project page"));
+        labels.push(tr("Developer page"));
+    }
+    let text_width = labels
+        .into_iter()
+        .map(|label| {
+            ui.fonts(|fonts| {
+                fonts
+                    .layout_no_wrap(label.to_owned(), font.clone(), theme::text())
+                    .size()
+                    .x
+            })
+        })
+        .fold(0.0_f32, f32::max);
+    let width = (text_width + 60.0)
+        .clamp(176.0, 228.0)
+        .min((bounds.width() - margin * 2.0).max(160.0));
     let row_height = 30.0;
     let padding = 6.0;
     let items = if linked { 4.0 } else { 2.0 };
