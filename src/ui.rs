@@ -3598,7 +3598,10 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
     }
 
     let normal_style: egui::Style = ui.style().as_ref().clone();
-    if app.tab == InstanceTab::Server || app.tab == InstanceTab::Files {
+    if app.tab == InstanceTab::Server
+        || app.tab == InstanceTab::Files
+        || app.tab == InstanceTab::Logs
+    {
         ui.set_style(normal_style.clone());
         instance_page_body(app, ui);
         ui.set_style(normal_style);
@@ -3762,7 +3765,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 InstanceTab::Files => files_tab(app, ui, &inst, page_bottom),
                 InstanceTab::Worlds => worlds_tab(app, ui, &inst),
                 InstanceTab::Server => server_tab(app, ui, &inst, page_bottom),
-                InstanceTab::Logs => logs_tab(app, ui, &inst),
+                InstanceTab::Logs => logs_tab(app, ui, &inst, page_bottom),
             }
             if app.tab != InstanceTab::Server {
                 ui.add_space(24.0);
@@ -6838,26 +6841,15 @@ fn server_console_bg() -> Color32 {
     }
 }
 
-fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
     let log_text = mc::tail_log(inst, &app.paths, 400);
-    ui.horizontal(|ui| {
-        if ui.button(tr("Refresh")).clicked() {
-            app.log_refresh = app.log_refresh.wrapping_add(1);
-            ui.ctx().request_repaint();
-        }
-        if ui.button(tr("Copy log")).clicked() {
-            ui.ctx().copy_text(log_text.clone());
-            app.notify(tr("Log copied to clipboard"));
-        }
-        if ui.button(tr("Open logs folder")).clicked() {
-            open_folder(&app.paths.instance_logs(inst));
-        }
-    });
-    ui.add_space(8.0);
-
     let job = log_layout(&log_text);
+
+    let top = ui.cursor().top();
+    let height = (page_bottom - 24.0 - top).max(120.0);
+    let inner_h = (height - 24.0).max(96.0);
     egui::Frame::none()
         .fill(Color32::from_rgb(12, 12, 15))
         .stroke(Stroke::new(1.0, theme::border_soft()))
@@ -6865,10 +6857,11 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_max_height(420.0);
+            ui.set_min_height(inner_h);
             ScrollArea::both()
                 .auto_shrink([false, false])
-                .max_height(396.0)
+                .max_height(inner_h)
+                .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                 });
