@@ -292,7 +292,6 @@ pub struct ContentDeleteRequest {
 }
 
 pub struct ContentBusy {
-    pub instance_id: String,
     pub title: String,
     pub done: bool,
     pub error: Option<String>,
@@ -340,15 +339,12 @@ impl Default for CreateForm {
 pub struct InstallUi {
     pub instance_id: String,
     pub instance_name: String,
-    pub mc: String,
-    pub loader: Loader,
     pub phase: String,
     pub current: u64,
     pub total: u64,
     pub error: Option<String>,
     pub done: bool,
     pub launch_after: bool,
-    pub started: Instant,
     pub done_at: Option<Instant>,
 }
 
@@ -357,15 +353,12 @@ impl InstallUi {
         Self {
             instance_id: inst.id.clone(),
             instance_name: inst.name.clone(),
-            mc: inst.mc.clone(),
-            loader: inst.loader,
             phase: "Preparing".to_owned(),
             current: 0,
             total: 0,
             error: None,
             done: false,
             launch_after,
-            started: Instant::now(),
             done_at: None,
         }
     }
@@ -432,7 +425,6 @@ pub enum Event {
         path: String,
     },
     ContentDone {
-        instance_id: String,
         result: Result<String, String>,
     },
     ContentIcon {
@@ -446,6 +438,18 @@ pub enum Event {
         seq: u64,
         result: Result<Vec<crate::modrinth::Version>, String>,
     },
+    GameLaunched {
+        id: String,
+        seq: u64,
+        world: bool,
+        outcome: LaunchOutcome,
+    },
+}
+
+pub enum LaunchOutcome {
+    Started(std::process::Child),
+    NeedsInstall,
+    Failed(String),
 }
 
 pub struct App {
@@ -485,9 +489,10 @@ pub struct App {
     pub world_delete_confirm: Option<(String, String)>,
     pub catalog: Option<CatalogState>,
     pub content_busy: Option<ContentBusy>,
-    pub pending_modpack_install: Option<String>,
     pub installs: Vec<InstallUi>,
     pub running: Option<RunningGame>,
+    pub launching: Option<String>,
+    pub launch_seq: u64,
     pub server: Option<crate::server::RunningServer>,
     pub server_settings_open: bool,
     pub server_settings_draft: Option<(String, crate::server::ServerConfig)>,
@@ -645,9 +650,10 @@ impl App {
             world_delete_confirm: None,
             catalog: None,
             content_busy: None,
-            pending_modpack_install: None,
             installs: Vec::new(),
             running: None,
+            launching: None,
+            launch_seq: 0,
             server: None,
             server_settings_open: false,
             server_settings_draft: None,
@@ -1410,11 +1416,6 @@ impl App {
         });
     }
 
-    pub fn toggle_mod(&mut self, id: &str, file: &str, enable: bool) {
-        if let Some(inst) = self.data.instance(id).cloned() {
-            mc::toggle_mod(&inst, &self.paths, file, enable);
-        }
-    }
 
     pub fn open_catalog(&mut self, id: &str) {
         if self.data.instance(id).is_none() {
@@ -1663,7 +1664,6 @@ impl App {
         let key = self.data.curseforge_api_key.clone();
         let is_cf = hit.project_id.starts_with("cf:");
         self.content_busy = Some(ContentBusy {
-            instance_id,
             title: format!("Installing {title}"),
             done: false,
             error: None,
@@ -1700,10 +1700,7 @@ impl App {
                     loader.as_deref(),
                 )
             };
-            let _ = tx.send(Event::ContentDone {
-                instance_id: inst.id.clone(),
-                result,
-            });
+            let _ = tx.send(Event::ContentDone { result });
         });
     }
 
@@ -1729,7 +1726,6 @@ impl App {
         let key = self.data.curseforge_api_key.clone();
         let is_cf = version_id.starts_with("cf:");
         self.content_busy = Some(ContentBusy {
-            instance_id: inst.id.clone(),
             title: format!("Installing {title}"),
             done: false,
             error: None,
@@ -1765,10 +1761,7 @@ impl App {
                     crate::modrinth::modrinth_loader(inst.loader),
                 )
             };
-            let _ = tx.send(Event::ContentDone {
-                instance_id: inst.id.clone(),
-                result,
-            });
+            let _ = tx.send(Event::ContentDone { result });
         });
     }
 
@@ -1895,102 +1888,7 @@ impl App {
         self.catalog_search();
     }
 
-    pub fn install_modpack(&mut self, hit: crate::modrinth::SearchHit) {
-        if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
-            return;
-        }
-        let versions = match crate::modrinth::versions_all(&self.http, &hit.project_id) {
-            Ok(versions) => versions,
-            Err(error) => {
-                self.notify_error(format!("Could not load modpack versions: {error}"));
-                return;
-            }
-        };
-        let Some(version) = versions.into_iter().next() else {
-            self.notify_error("Modpack has no versions");
-            return;
-        };
-        let loader = version
-            .loaders
-            .iter()
-            .find_map(|loader| match loader.as_str() {
-                "forge" => Some(Loader::Forge),
-                "neoforge" => Some(Loader::NeoForge),
-                "fabric" => Some(Loader::Fabric),
-                "quilt" => Some(Loader::Quilt),
-                _ => None,
-            })
-            .unwrap_or(Loader::Fabric);
-        let mc = version
-            .game_versions
-            .first()
-            .cloned()
-            .or_else(|| {
-                self.catalog
-                    .as_ref()
-                    .and_then(|catalog| self.data.instance(&catalog.instance_id))
-                    .map(|inst| inst.mc.clone())
-            })
-            .unwrap_or_else(|| "1.20.1".to_owned());
-        let mut inst = Instance::new(hit.title.clone(), mc, loader, "stable".to_owned());
-        self.apply_default_options(&inst);
-        let instance_id = inst.id.clone();
-        self.data.instances.push(inst.clone());
-        self.save();
-        self.content_busy = Some(ContentBusy {
-            instance_id: instance_id.clone(),
-            title: format!("Installing modpack {}", hit.title),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
-        self.pending_modpack_install = Some(instance_id.clone());
-        self.previous_page = None;
-        self.selected = Some(instance_id.clone());
-        self.page = Page::Instance;
-        self.tab = InstanceTab::Content;
-        self.reset_instance_view();
-        let http = self.http.clone();
-        let paths = self.paths.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = crate::modrinth::install_modpack_files(&http, &paths, &inst, &version);
-            let _ = tx.send(Event::ContentDone {
-                instance_id,
-                result,
-            });
-        });
-    }
 
-    pub fn update_content(&mut self, id: &str) {
-        if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
-            return;
-        }
-        let Some(inst) = self.data.instance(id).cloned() else {
-            return;
-        };
-        let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
-        self.content_busy = Some(ContentBusy {
-            instance_id: id.to_owned(),
-            title: "Checking content updates".to_owned(),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
-        let http = self.http.clone();
-        let paths = self.paths.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = crate::modrinth::update_all(&http, &paths, &inst, loader.as_deref())
-                .map(|count| format!("Updated {count} project(s)"));
-            let _ = tx.send(Event::ContentDone {
-                instance_id: inst.id.clone(),
-                result,
-            });
-        });
-    }
 
     pub fn open_content_version_picker(&mut self, id: &str, entry: &crate::modrinth::ContentEntry) {
         if entry.project_id.is_empty() || entry.project_id.starts_with("local:") {
@@ -2045,7 +1943,6 @@ impl App {
         self.content_version_picker = None;
         let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
         self.content_busy = Some(ContentBusy {
-            instance_id: inst.id.clone(),
             title: format!("Switching {} to {}", picker.title, version.version_number),
             done: false,
             error: None,
@@ -2066,42 +1963,10 @@ impl App {
                 &picker.project_type,
                 loader.as_deref(),
             );
-            let _ = tx.send(Event::ContentDone {
-                instance_id: inst.id.clone(),
-                result,
-            });
+            let _ = tx.send(Event::ContentDone { result });
         });
     }
 
-    pub fn update_content_entry(&mut self, id: &str, project_id: &str) {
-        if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
-            return;
-        }
-        let Some(inst) = self.data.instance(id).cloned() else {
-            return;
-        };
-        let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
-        self.content_busy = Some(ContentBusy {
-            instance_id: id.to_owned(),
-            title: "Updating content".to_owned(),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
-        let http = self.http.clone();
-        let paths = self.paths.clone();
-        let tx = self.tx.clone();
-        let project_id = project_id.to_owned();
-        std::thread::spawn(move || {
-            let result =
-                crate::modrinth::update_entry(&http, &paths, &inst, &project_id, loader.as_deref());
-            let _ = tx.send(Event::ContentDone {
-                instance_id: inst.id.clone(),
-                result,
-            });
-        });
-    }
 
     pub fn toggle_content_entry(&mut self, id: &str, project_id: &str, enabled: bool) {
         let Some(inst) = self.data.instance(id).cloned() else {
@@ -2167,10 +2032,6 @@ impl App {
             .find(|install| install.instance_id == id)
     }
 
-    pub fn dismiss_install(&mut self, id: &str) {
-        self.installs.retain(|install| install.instance_id != id);
-        self.save_jobs();
-    }
 
     fn jobs_path(&self) -> std::path::PathBuf {
         self.paths.root.join("jobs.json")
@@ -2254,7 +2115,6 @@ impl App {
                             current,
                             total,
                         },
-                        InstallMsg::Detail(_) => return,
                     };
                     if let Ok(tx) = tx.lock() {
                         let _ = tx.send(event);
@@ -2526,20 +2386,14 @@ impl App {
     }
 
     fn start_game_inner(&mut self, id: &str, extra_game_args: &[String]) {
-        if self.running.is_some() {
+        if self.running.is_some() || self.launching.is_some() {
             self.notify("A game is already running");
             return;
         }
         let Some(inst) = self.data.instance(id).cloned() else {
             return;
         };
-        if !mc::is_installed(&inst, &self.paths)
-            || mc::detect_java(
-                mc::required_java_for(&self.paths, &inst.mc),
-                inst.java_path.as_deref().or(self.data.java_path.as_deref()),
-            )
-            .is_none()
-        {
+        if !mc::is_installed(&inst, &self.paths) {
             if extra_game_args.is_empty() {
                 self.start_install(id, true);
             } else {
@@ -2547,34 +2401,47 @@ impl App {
             }
             return;
         }
-        match mc::launch_with_args(
-            &inst,
-            &self.paths,
-            &self.data.account,
-            self.data.memory_mb,
-            self.data.java_path.as_deref(),
-            extra_game_args,
-        ) {
-            Ok(child) => {
-                if let Some(instance) = self.data.instance_mut(id) {
-                    instance.last_played = Some(now_secs());
-                }
-                self.save();
-                self.running = Some(RunningGame {
-                    instance_id: id.to_owned(),
-                    child,
-                    started: Instant::now(),
-                });
-                self.notify(format!("Launching {}", inst.name));
-            }
-            Err(error) => {
-                log_error(&self.paths.root, &format!("launch {id}: {error}"));
-                self.notify_error(format!("Launch failed: {error}"));
-            }
-        }
+
+        self.launch_seq = self.launch_seq.wrapping_add(1);
+        let seq = self.launch_seq;
+        self.launching = Some(id.to_owned());
+
+        let tx = self.tx.clone();
+        let paths = self.paths.clone();
+        let account = self.data.account.clone();
+        let memory = self.data.memory_mb;
+        let java_override = self.data.java_path.clone();
+        let extra = extra_game_args.to_vec();
+        let world = !extra.is_empty();
+        let instance_id = id.to_owned();
+        std::thread::spawn(move || {
+            let required = mc::required_java_for(&paths, &inst.mc);
+            let override_path = inst.java_path.as_deref().or(java_override.as_deref());
+            let outcome = match mc::detect_java(required, override_path) {
+                None => LaunchOutcome::NeedsInstall,
+                Some(java) => match mc::launch_with_java(
+                    &inst, &paths, &account, memory, &java, &extra,
+                ) {
+                    Ok(child) => LaunchOutcome::Started(child),
+                    Err(error) => LaunchOutcome::Failed(error),
+                },
+            };
+            let _ = tx.send(Event::GameLaunched {
+                id: instance_id,
+                seq,
+                world,
+                outcome,
+            });
+        });
     }
 
     pub fn stop_game(&mut self) {
+        if self.launching.is_some() {
+            self.launching = None;
+            self.launch_seq = self.launch_seq.wrapping_add(1);
+            self.notify(tr("Launch canceled"));
+            return;
+        }
         let Some(mut running) = self.running.take() else {
             return;
         };
@@ -2810,10 +2677,53 @@ impl App {
                         }
                     }
                 }
-                Event::ContentDone {
-                    instance_id,
-                    result,
+                Event::GameLaunched {
+                    id,
+                    seq,
+                    world,
+                    outcome,
                 } => {
+                    if self.launching.as_deref() == Some(id.as_str()) && seq == self.launch_seq {
+                        self.launching = None;
+                        match outcome {
+                            LaunchOutcome::Started(child) => {
+                                if let Some(instance) = self.data.instance_mut(&id) {
+                                    instance.last_played = Some(now_secs());
+                                }
+                                self.save();
+                                let name = self
+                                    .data
+                                    .instance(&id)
+                                    .map(|instance| instance.name.clone())
+                                    .unwrap_or_else(|| id.clone());
+                                self.running = Some(RunningGame {
+                                    instance_id: id,
+                                    child,
+                                    started: Instant::now(),
+                                });
+                                self.notify(format!("Launching {name}"));
+                            }
+                            LaunchOutcome::NeedsInstall => {
+                                if world {
+                                    self.notify(
+                                        "Install the instance once, then use Play on a world",
+                                    );
+                                } else {
+                                    self.start_install(&id, true);
+                                }
+                            }
+                            LaunchOutcome::Failed(error) => {
+                                log_error(&self.paths.root, &format!("launch {id}: {error}"));
+                                self.notify_error(format!("Launch failed: {error}"));
+                            }
+                        }
+                    } else if let LaunchOutcome::Started(mut child) = outcome {
+                        // Launch was canceled while the process was starting.
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+                Event::ContentDone { result, .. } => {
                     self.invalidate_content_cache();
                     match result {
                         Ok(message) => {
@@ -2822,21 +2732,11 @@ impl App {
                                 busy.title = message.clone();
                             }
                             self.notify(message);
-                            if self.pending_modpack_install.as_deref() == Some(instance_id.as_str())
-                            {
-                                self.pending_modpack_install = None;
-                                self.open_instance(&instance_id);
-                                self.start_install(&instance_id, false);
-                            }
                         }
                         Err(error) => {
                             if let Some(busy) = self.content_busy.as_mut() {
                                 busy.done = true;
                                 busy.error = Some(error.clone());
-                            }
-                            if self.pending_modpack_install.as_deref() == Some(instance_id.as_str())
-                            {
-                                self.pending_modpack_install = None;
                             }
                             self.notify_error(error);
                         }

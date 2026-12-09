@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 
 use crate::model::{Instance, Loader, Paths};
 use crate::modrinth::{self, ContentEntry, SearchHit, SearchResponse};
@@ -12,12 +11,6 @@ const API: &str = "https://api.curseforge.com/v1";
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 struct CfPagination {
-    #[serde(default)]
-    index: u32,
-    #[serde(default)]
-    page_size: u32,
-    #[serde(default)]
-    result_count: u32,
     #[serde(default)]
     total_count: u32,
 }
@@ -47,13 +40,9 @@ struct CfMod {
     #[serde(default)]
     logo: Option<CfLogo>,
     #[serde(default)]
-    links: CfLinks,
-    #[serde(default)]
     categories: Vec<CfCategory>,
     #[serde(default)]
     authors: Vec<CfAuthor>,
-    #[serde(default, deserialize_with = "null_string")]
-    date_created: String,
     #[serde(default, deserialize_with = "null_string")]
     date_modified: String,
     #[serde(default, deserialize_with = "null_string")]
@@ -71,24 +60,11 @@ struct CfLogo {
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-struct CfLinks {
-    #[serde(default, deserialize_with = "null_string")]
-    website_url: String,
-    #[serde(default, deserialize_with = "null_string")]
-    source_url: String,
-    #[serde(default, deserialize_with = "null_string")]
-    issues_url: String,
-}
-
-#[derive(Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
 struct CfCategory {
     #[serde(default)]
     id: u64,
     #[serde(default, deserialize_with = "null_string")]
     name: String,
-    #[serde(default, deserialize_with = "null_string")]
-    slug: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -339,21 +315,12 @@ pub fn project(
     Ok(modrinth::Project {
         id: project_id.to_owned(),
         title: item.name,
-        slug: item.slug,
         icon_url: icon,
         project_type: project_type.to_owned(),
         description: plain_text(&item.summary),
         body: plain_text(&item.description),
         categories: item.categories.into_iter().map(|c| c.name).collect(),
         downloads: item.download_count,
-        followers: 0,
-        issues_url: (!item.links.issues_url.is_empty()).then_some(item.links.issues_url),
-        source_url: (!item.links.source_url.is_empty()).then_some(item.links.source_url),
-        wiki_url: None,
-        updated: item.date_modified,
-        published: item.date_created,
-        loaders: Vec::new(),
-        game_versions: Vec::new(),
     })
 }
 

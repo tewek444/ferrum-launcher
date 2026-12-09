@@ -159,7 +159,6 @@ fn cli_java() -> i32 {
                 let _ = std::io::stdout().flush();
             }
         }
-        InstallMsg::Detail(line) => println!("{line}"),
     };
     match mc::ensure_java_runtime(&http, &paths, major, None, &emit) {
         Ok(java) => {
@@ -208,7 +207,6 @@ fn cli_test() -> i32 {
                     let _ = std::io::stdout().flush();
                 }
             }
-            InstallMsg::Detail(detail) => println!("{detail}"),
         };
         match mc::install(&http, &paths, &inst, data.java_path.as_deref(), &emit) {
             Ok(version) => println!("\ninstalled version: {version}"),

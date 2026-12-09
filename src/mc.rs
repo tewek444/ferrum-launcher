@@ -1,6 +1,5 @@
-#![allow(dead_code)]
 
-use crate::model::{format_bytes, offline_uuid, Instance, Loader, Paths};
+use crate::model::{offline_uuid, Instance, Loader, Paths};
 use crate::net::Http;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -22,7 +21,6 @@ const MAX_PARALLEL: usize = 8;
 pub enum InstallMsg {
     Phase(String),
     Progress { current: u64, total: u64 },
-    Detail(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -71,8 +69,6 @@ pub struct AssetIndex {
     pub sha1: Option<String>,
     #[serde(default)]
     pub size: Option<u64>,
-    #[serde(default)]
-    pub total_size: Option<u64>,
     #[serde(default)]
     pub url: Option<String>,
 }
@@ -131,8 +127,6 @@ pub struct Rule {
 pub struct OsRule {
     #[serde(default)]
     pub name: Option<String>,
-    #[serde(default)]
-    pub version: Option<String>,
     #[serde(default)]
     pub arch: Option<String>,
 }
@@ -2198,7 +2192,17 @@ pub fn launch_with_args(
     let java = detect_java(required, java_override).ok_or_else(|| {
         format!("Java {required}+ not found. Install Java or set the path in Settings.")
     })?;
+    launch_with_java(inst, paths, account, memory_mb, &java, extra_game_args)
+}
 
+pub fn launch_with_java(
+    inst: &Instance,
+    paths: &Paths,
+    account: &str,
+    memory_mb: u32,
+    java: &JavaInfo,
+    extra_game_args: &[String],
+) -> Result<Child, String> {
     if let Some(hook) = inst
         .hook_pre_launch
         .as_deref()
@@ -2361,23 +2365,6 @@ pub fn scan_mods(inst: &Instance, paths: &Paths) -> Vec<(String, bool)> {
     out
 }
 
-pub fn toggle_mod(inst: &Instance, paths: &Paths, file_name: &str, enable: bool) {
-    let dir = paths.instance_dir(inst).join("mods");
-    let (from, to) = if enable {
-        (
-            dir.join(format!("{file_name}.disabled")),
-            dir.join(file_name),
-        )
-    } else {
-        (
-            dir.join(file_name),
-            dir.join(format!("{file_name}.disabled")),
-        )
-    };
-    if from.exists() {
-        let _ = std::fs::rename(from, to);
-    }
-}
 
 pub fn tail_log(inst: &Instance, paths: &Paths, max_lines: usize) -> String {
     let path = paths.instance_dir(inst).join("logs").join("latest.log");
@@ -2440,35 +2427,8 @@ pub fn world_list(inst: &Instance, paths: &Paths) -> Vec<String> {
     out
 }
 
-pub fn dir_size(path: &Path) -> u64 {
-    let mut total = 0;
-    if let Ok(entries) = std::fs::read_dir(path) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                total += dir_size(&p);
-            } else if let Ok(meta) = entry.metadata() {
-                total += meta.len();
-            }
-        }
-    }
-    total
-}
 
-pub fn summary(inst: &Instance, paths: &Paths) -> String {
-    let dir = paths.instance_dir(inst);
-    if !dir.exists() {
-        return "Not installed yet".to_owned();
-    }
-    format!("{} on disk", format_bytes(dir_size(&dir)))
-}
 
-pub fn format_progress(current: u64, total: u64) -> String {
-    if total == 0 {
-        return String::new();
-    }
-    format!("{} / {}", format_bytes(current), format_bytes(total))
-}
 
 // Suppress unused import warning for Read used by zip copy signature.
 #[allow(unused)]

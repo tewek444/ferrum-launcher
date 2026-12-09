@@ -422,7 +422,6 @@ mod single_instance {
 #[cfg(windows)]
 pub use single_instance::{
     acquire as acquire_single_instance, focus_existing as focus_existing_window,
-    SingleInstanceGuard,
 };
 
 #[cfg(not(windows))]

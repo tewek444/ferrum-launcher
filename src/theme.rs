@@ -198,6 +198,14 @@ pub fn red() -> Color32 {
     }
 }
 
+pub fn stop() -> Color32 {
+    Color32::from_rgb(222, 58, 58)
+}
+
+pub fn stop_hover() -> Color32 {
+    Color32::from_rgb(240, 82, 82)
+}
+
 pub fn yellow() -> Color32 {
     if is_light() {
         Color32::from_rgb(170, 120, 0)

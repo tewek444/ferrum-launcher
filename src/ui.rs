@@ -96,18 +96,13 @@ enum SvgIcon {
     Gamepad,
     Wifi,
     Clock,
-    Cpu,
-    MemoryStick,
     HardDrive,
-    Download,
-    Upload,
     CloudDownload,
     CloudUpload,
     Copy,
     Check,
     Pencil,
     ArrowUp,
-    More,
     Restart,
     FolderOpen,
     ExternalLink,
@@ -129,18 +124,13 @@ impl SvgIcon {
             SvgIcon::Gamepad => "gamepad",
             SvgIcon::Wifi => "wifi",
             SvgIcon::Clock => "clock",
-            SvgIcon::Cpu => "cpu",
-            SvgIcon::MemoryStick => "memory-stick",
             SvgIcon::HardDrive => "hard-drive",
-            SvgIcon::Download => "download",
-            SvgIcon::Upload => "upload",
             SvgIcon::CloudDownload => "cloud-download",
             SvgIcon::CloudUpload => "cloud-upload",
             SvgIcon::Copy => "copy",
             SvgIcon::Check => "check",
             SvgIcon::Pencil => "pencil",
             SvgIcon::ArrowUp => "arrow-up",
-            SvgIcon::More => "more",
             SvgIcon::Restart => "restart",
             SvgIcon::FolderOpen => "folder-open",
             SvgIcon::ExternalLink => "external-link",
@@ -187,18 +177,13 @@ impl SvgIcon {
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
-            SvgIcon::Cpu => include_str!("assets/icons/ui/cpu.svg"),
-            SvgIcon::MemoryStick => include_str!("assets/icons/ui/memory-stick.svg"),
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
-            SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
-            SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
             SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
-            SvgIcon::More => include_str!("assets/icons/ui/ellipsis-vertical.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
             SvgIcon::FolderOpen => include_str!("assets/icons/ui/folder-open.svg"),
             SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
@@ -220,18 +205,13 @@ impl SvgIcon {
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
-            SvgIcon::Cpu => include_str!("assets/icons/ui/cpu.svg"),
-            SvgIcon::MemoryStick => include_str!("assets/icons/ui/memory-stick.svg"),
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
-            SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
-            SvgIcon::Upload => include_str!("assets/icons/ui/upload.svg"),
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
             SvgIcon::Check => include_str!("assets/icons/ui/check.svg"),
             SvgIcon::Pencil => include_str!("assets/icons/ui/pencil.svg"),
             SvgIcon::ArrowUp => include_str!("assets/icons/ui/arrow-up.svg"),
-            SvgIcon::More => include_str!("assets/icons/ui/ellipsis-vertical.svg"),
             SvgIcon::Restart => include_str!("assets/icons/ui/rotate-cw.svg"),
             SvgIcon::FolderOpen => include_str!("assets/icons/ui/folder-open.svg"),
             SvgIcon::ExternalLink => include_str!("assets/icons/ui/external-link.svg"),
@@ -1321,7 +1301,8 @@ fn instance_card(app: &mut App, ui: &mut Ui, inst: &Instance) {
         .running
         .as_ref()
         .map(|r| r.instance_id == inst.id)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || app.launching.as_deref() == Some(inst.id.as_str());
     let installing = app.install_for(&inst.id).is_some();
 
     let play_w = 96.0;
@@ -1376,7 +1357,7 @@ fn instance_card(app: &mut App, ui: &mut Ui, inst: &Instance) {
         label,
         enabled,
         if running {
-            theme::red()
+            theme::stop()
         } else {
             theme::accent()
         },
@@ -2041,76 +2022,6 @@ fn placeholder_banner(ui: &mut Ui, caption: &str, height: f32) {
     );
 }
 
-#[allow(dead_code)]
-fn news_card(ui: &mut Ui, title: &str, date: &str, c1: Color32, c2: Color32, url: &str) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::click());
-    let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(12.0), c2);
-    let clip = painter.with_clip_rect(rect.shrink(1.0));
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(rect.left_top(), c1);
-    mesh.colored_vertex(rect.right_top(), c1.gamma_multiply(0.7));
-    mesh.colored_vertex(rect.right_bottom(), c2);
-    mesh.colored_vertex(rect.left_bottom(), c2);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    clip.add(Shape::mesh(mesh));
-
-    clip.circle_stroke(
-        pos2(rect.right() - 34.0, rect.top() + 44.0),
-        34.0,
-        Stroke::new(14.0, Color32::from_white_alpha(10)),
-    );
-    clip.circle_filled(
-        pos2(rect.left() + 30.0, rect.bottom() - 24.0),
-        26.0,
-        Color32::from_white_alpha(8),
-    );
-
-    painter.rect_stroke(
-        rect,
-        Rounding::same(12.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
-
-    let badge = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(46.0, 18.0));
-    painter.rect_filled(badge, Rounding::same(9.0), Color32::from_rgb(20, 60, 38));
-    painter.text(
-        badge.center(),
-        Align2::CENTER_CENTER,
-        tr("NEWS"),
-        theme::semi_font(9.5),
-        theme::accent(),
-    );
-
-    let galley = painter.layout(
-        title.to_owned(),
-        theme::semi_font(14.5),
-        theme::text(),
-        rect.width() - 28.0,
-    );
-    let title_y = rect.bottom() - 40.0 - galley.size().y;
-    painter.galley(pos2(rect.left() + 14.0, title_y), galley, theme::text());
-    painter.text(
-        pos2(rect.left() + 14.0, rect.bottom() - 20.0),
-        Align2::LEFT_CENTER,
-        date,
-        theme::regular_font(10.5),
-        theme::muted(),
-    );
-
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        painter.rect_stroke(
-            rect,
-            Rounding::same(12.0),
-            Stroke::new(1.0, theme::border()),
-        );
-    }
-    if resp.clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Instance page
@@ -3672,7 +3583,8 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 .running
                 .as_ref()
                 .map(|r| r.instance_id == inst.id)
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || app.launching.as_deref() == Some(inst.id.as_str());
             let installing = app.install_for(&inst.id).is_some();
 
             let (header_rect, _) =
@@ -3690,7 +3602,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 vec2(button_w, 34.0),
             );
             let (label, fill, fg, enabled) = if running {
-                (tr("■  Stop"), theme::red(), Color32::WHITE, true)
+                (tr("■  Stop"), theme::stop(), Color32::WHITE, true)
             } else if installing {
                 (
                     tr("Installing…"),
@@ -6056,59 +5968,6 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
     }
 }
 
-#[allow(dead_code)]
-fn server_action_button(
-    ui: &mut Ui,
-    label: &str,
-    width: f32,
-    fill: Color32,
-    fg: Color32,
-    border: bool,
-    enabled: bool,
-    salt: &str,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        vec2(width, 34.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let fill = if !enabled {
-        theme::card_active()
-    } else if resp.hovered() {
-        if fill == theme::accent() {
-            theme::accent_hover()
-        } else if fill == theme::red() {
-            Color32::from_rgb(255, 120, 120)
-        } else if fill == theme::card() {
-            theme::card_hover()
-        } else {
-            fill
-        }
-    } else {
-        fill
-    };
-    let fg = if enabled { fg } else { theme::muted() };
-    if border {
-        rounded_border(ui.painter(), rect, 9.0, fill, theme::border());
-    } else {
-        ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
-    }
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        theme::semi_font(13.0),
-        fg,
-    );
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let _ = salt;
-    resp
-}
 
 fn server_console(app: &mut App, ui: &mut Ui, width: f32, height: f32, view: &ServerView) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -6337,12 +6196,12 @@ fn server_controls(
         )
     } else if app.server_stop_at.is_some() {
         if waiting >= 5.0 {
-            (tr("Kill"), theme::red(), Color32::WHITE, true)
+            (tr("Kill"), theme::stop(), Color32::WHITE, true)
         } else {
             (tr("Stopping…"), theme::card_active(), theme::muted(), false)
         }
     } else {
-        (tr("Stop"), theme::red(), Color32::WHITE, true)
+        (tr("Stop"), theme::stop(), Color32::WHITE, true)
     };
     if server_small_button(
         ui,
@@ -6865,15 +6724,6 @@ fn format_uptime(secs: u64) -> String {
     )
 }
 
-fn translate_gamemode(value: &str) -> String {
-    match value.to_ascii_lowercase().as_str() {
-        "survival" => tr("Survival").to_owned(),
-        "creative" => tr("Creative").to_owned(),
-        "adventure" => tr("Adventure").to_owned(),
-        "spectator" => tr("Spectator").to_owned(),
-        _ => value.to_owned(),
-    }
-}
 
 fn server_console_bg() -> Color32 {
     if theme::is_light() {
@@ -7239,40 +7089,6 @@ fn log_layout(log_text: &str) -> egui::text::LayoutJob {
     job
 }
 
-fn share_tab(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(12.0), theme::card());
-    painter.rect_stroke(
-        rect,
-        Rounding::same(12.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
-    paint_icon(
-        painter,
-        Rect::from_center_size(
-            pos2(rect.center().x, rect.center().y - 26.0),
-            vec2(30.0, 30.0),
-        ),
-        Icon::Share,
-        theme::muted(),
-        1.5,
-    );
-    painter.text(
-        pos2(rect.center().x, rect.center().y + 12.0),
-        Align2::CENTER_CENTER,
-        tr("Sharing is not implemented yet"),
-        theme::semi_font(15.0),
-        theme::text(),
-    );
-    painter.text(
-        pos2(rect.center().x, rect.center().y + 34.0),
-        Align2::CENTER_CENTER,
-        tr("This is a 0.1 MVP — content sync comes later"),
-        theme::regular_font(12.0),
-        theme::muted(),
-    );
-}
 
 // ---------------------------------------------------------------------------
 // Modal windows (Astral-like)
@@ -10699,143 +10515,6 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
     action
 }
 
-fn _legacy_create_page(app: &mut App, ui: &mut Ui) {
-    ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(PAD);
-            ui.horizontal(|ui| {
-                ui.add_space(PAD);
-                ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - PAD).min(640.0).max(200.0));
-                    ui.label(
-                        RichText::new(tr("Create instance"))
-                            .font(theme::bold_font(28.0))
-                            .color(theme::text()),
-                    );
-                    ui.label(
-                        RichText::new(tr(
-                            "Pick a version and loader. Minecraft is installed on first launch.",
-                        ))
-                        .font(theme::regular_font(13.0))
-                        .color(theme::muted()),
-                    );
-                    ui.add_space(18.0);
-
-                    egui::Frame::none()
-                        .fill(theme::panel())
-                        .rounding(Rounding::same(12.0))
-                        .stroke(Stroke::new(1.0, theme::border_soft()))
-                        .inner_margin(Margin::same(22.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            field_label(ui, "NAME");
-                            ui.add_sized(
-                                [ui.available_width(), 36.0],
-                                egui::TextEdit::singleline(&mut app.create.name)
-                                    .hint_text(tr("My Minecraft instance"))
-                                    .vertical_align(Align::Center)
-                                    .margin(Margin::symmetric(10.0, 8.0)),
-                            );
-                            ui.add_space(16.0);
-
-                            field_label(ui, "MINECRAFT VERSION");
-                            let before = app.create.mc.clone();
-                            egui::ComboBox::from_id_salt("mc_version")
-                                .selected_text(app.create.mc.clone())
-                                .width(220.0)
-                                .show_ui(ui, |ui| {
-                                    for version in ["1.20.1", "1.21.1"] {
-                                        ui.selectable_value(
-                                            &mut app.create.mc,
-                                            version.to_owned(),
-                                            version,
-                                        );
-                                    }
-                                });
-                            if app.create.mc != before {
-                                app.on_mc_changed();
-                            }
-                            ui.add_space(16.0);
-
-                            field_label(ui, "LOADER");
-                            ui.horizontal(|ui| {
-                                for loader in Loader::all() {
-                                    let selected = app.create.loader == loader;
-                                    let galley = ui.fonts(|f| {
-                                        f.layout_no_wrap(
-                                            loader.name().to_owned(),
-                                            theme::semi_font(12.5),
-                                            if selected {
-                                                theme::on_accent()
-                                            } else {
-                                                theme::text()
-                                            },
-                                        )
-                                    });
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        vec2(galley.size().x + 32.0, 34.0),
-                                        Sense::click(),
-                                    );
-                                    let fill = if selected {
-                                        theme::accent()
-                                    } else if resp.hovered() {
-                                        theme::card_hover()
-                                    } else {
-                                        theme::card()
-                                    };
-                                    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
-                                    ui.painter().galley(
-                                        pos2(
-                                            rect.center().x - galley.size().x / 2.0,
-                                            rect.center().y - galley.size().y / 2.0,
-                                        ),
-                                        galley,
-                                        theme::text(),
-                                    );
-                                    if resp.clicked() {
-                                        app.create.loader = loader;
-                                        app.create.loader_version = if loader == Loader::Forge
-                                            && app.create.mc == "1.20.1"
-                                        {
-                                            "47.4.29".to_owned()
-                                        } else {
-                                            String::new()
-                                        };
-                                    }
-                                }
-                            });
-                            ui.add_space(16.0);
-
-                            if app.create.loader != Loader::Vanilla {
-                                field_label(
-                                    ui,
-                                    match app.create.loader {
-                                        Loader::Forge => "FORGE VERSION",
-                                        Loader::NeoForge => "NEOFORGE VERSION",
-                                        Loader::Quilt => "QUILT LOADER VERSION",
-                                        _ => "FABRIC LOADER VERSION",
-                                    },
-                                );
-                                ui.add_sized(
-                                    [ui.available_width(), 36.0],
-                                    egui::TextEdit::singleline(&mut app.create.loader_version)
-                                        .hint_text("auto (recommended / latest stable)"),
-                                );
-                                ui.add_space(16.0);
-                            }
-
-                            let can_create = !app.create.name.trim().is_empty();
-                            if accent_button(ui, tr("Create instance"), can_create).clicked() {
-                                app.create_instance();
-                            }
-                        });
-
-                    ui.add_space(22.0);
-                });
-            });
-        });
-}
 
 fn field_label(ui: &mut Ui, text: &str) {
     ui.label(
@@ -10846,453 +10525,13 @@ fn field_label(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
 }
 
-fn settings_page(app: &mut App, ui: &mut Ui) {
-    ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(PAD);
-            ui.horizontal(|ui| {
-                ui.add_space(PAD);
-                ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - PAD).min(680.0).max(200.0));
-                    ui.label(
-                        RichText::new(tr("Settings"))
-                            .font(theme::bold_font(28.0))
-                            .color(theme::text()),
-                    );
-                    ui.add_space(16.0);
 
-                    settings_section(ui, "Account (offline mode)", app, |ui, app| {
-                        ui.horizontal(|ui| {
-                            ui.add_sized(
-                                [260.0, 34.0],
-                                egui::TextEdit::singleline(&mut app.account_buf)
-                                    .hint_text(tr("3–16 chars: a-z, 0-9, _"))
-                .vertical_align(Align::Center)
-                .margin(Margin::symmetric(10.0, 8.0)),
-                            );
-                            if accent_button(ui, tr("Save nickname"), is_valid_username(app.account_buf.trim()))
-                                .clicked()
-                            {
-                                app.save_account();
-                            }
-                        });
-                        ui.label(
-                            RichText::new(format!(
-                                "Current: {} • UUID {}",
-                                app.data.account,
-                                crate::model::offline_uuid(&app.data.account)
-                            ))
-                            .font(theme::mono_font(10.5))
-                            .color(theme::dim()),
-                        );
-                        ui.label(
-                            RichText::new("No online sign-in: the launcher uses a local username and an offline UUID.")
-                                .font(theme::regular_font(11.0))
-                                .color(theme::muted()),
-                        );
-                    });
-
-                    settings_section(ui, "Java & performance", app, |ui, app| {
-                        let mut memory = app.data.memory_mb;
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Memory")
-                                    .font(theme::regular_font(12.5))
-                                    .color(theme::text()),
-                            );
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut memory, 1024..=16384)
-                                        .step_by(512.0)
-                                        .suffix(" MB"),
-                                )
-                                .changed()
-                            {
-                                app.data.memory_mb = memory;
-                                app.save();
-                            }
-                        });
-
-                        ui.add_space(8.0);
-                        match &app.java {
-                            Some(java) => {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Java {} • {}",
-                                        java.major,
-                                        java.path.display()
-                                    ))
-                                    .font(theme::mono_font(10.5))
-                                    .color(theme::muted()),
-                                );
-                            }
-                            None => {
-                                ui.label(
-                                    RichText::new("Java 17+ was not found. Install a JDK/JRE.")
-                                        .font(theme::regular_font(12.0))
-                                        .color(theme::red()),
-                                );
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Rescan Java").clicked() {
-                                app.rescan_java();
-                            }
-                            if let Some(java) = &app.java {
-                                if java.major < 21
-                                    && app
-                                        .data
-                                        .instances
-                                        .iter()
-                                        .any(|i| i.mc.starts_with("1.21"))
-                                {
-                                    ui.label(
-                                        RichText::new("Minecraft 1.21 needs Java 21+")
-                                            .font(theme::regular_font(11.0))
-                                            .color(theme::yellow()),
-                                    );
-                                }
-                            }
-                        });
-                    });
-
-                    settings_section(ui, "Data", app, |ui, app| {
-                        ui.label(
-                            RichText::new(app.paths.root.display().to_string())
-                                .font(theme::mono_font(10.5))
-                                .color(theme::muted()),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui.button(tr("Open data folder")).clicked() {
-                                open_folder(&app.paths.root);
-                            }
-                            if ui.button(tr("Open instances")).clicked() {
-                                open_folder(&app.paths.instances);
-                            }
-                            if ui.button(tr("Open logs")).clicked() {
-                                open_folder(&app.paths.root.join("launcher_logs"));
-                            }
-                        });
-                        ui.label(
-                            RichText::new(format!(
-                                "{} versions • {} asset objects",
-                                app.paths
-                                    .versions
-                                    .read_dir()
-                                    .map(|d| d.flatten().count())
-                                    .unwrap_or(0),
-                                app.paths
-                                    .assets
-                                    .join("objects")
-                                    .read_dir()
-                                    .map(|d| d.flatten().count())
-                                    .unwrap_or(0)
-                            ))
-                            .font(theme::regular_font(11.0))
-                            .color(theme::dim()),
-                        );
-                    });
-
-                    settings_section(ui, "About", app, |ui, _app| {
-                        ui.label(
-                            RichText::new("Ferrum Launcher")
-                                .font(theme::semi_font(16.0))
-                                .color(theme::text()),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "Version {} • written in Rust with egui/eframe • no WebView, no Electron",
-                                env!("CARGO_PKG_VERSION")
-                            ))
-                            .font(theme::regular_font(11.5))
-                            .color(theme::muted()),
-                        );
-                        ui.label(
-                            RichText::new("Minecraft is a trademark of Mojang Studios. Not affiliated.")
-                                .font(theme::regular_font(10.5))
-                                .color(theme::dim()),
-                        );
-                    });
-
-                    ui.add_space(24.0);
-                });
-            });
-        });
-}
-
-fn settings_section(ui: &mut Ui, title: &str, app: &mut App, add: impl FnOnce(&mut Ui, &mut App)) {
-    egui::Frame::none()
-        .fill(theme::panel())
-        .rounding(Rounding::same(12.0))
-        .stroke(Stroke::new(1.0, theme::border_soft()))
-        .inner_margin(Margin::same(20.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(title)
-                    .font(theme::semi_font(16.0))
-                    .color(theme::text()),
-            );
-            ui.add_space(10.0);
-            add(ui, app);
-        });
-    ui.add_space(12.0);
-}
 
 // ---------------------------------------------------------------------------
 // Toasts
 // ---------------------------------------------------------------------------
 
-fn catalog_overlay(app: &mut App, ctx: &egui::Context) {
-    let Some(catalog) = app.catalog.clone() else {
-        return;
-    };
-    let mut query = catalog.query.clone();
-    let mut do_search = false;
-    let mut close = false;
-    let mut new_type: Option<String> = None;
 
-    modal_overlay(app, ctx, 860.0, 660.0, |ui, app| {
-        if modal_header(
-            app,
-            ui,
-            tr("Browse content"),
-            Some(HeaderIcon::Vector(Icon::Search)),
-        ) {
-            close = true;
-            return;
-        }
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.add_space(24.0);
-            for (kind, label) in [
-                ("mod", tr("Mods")),
-                ("resourcepack", tr("Resource packs")),
-                ("shader", tr("Shaders")),
-                ("modpack", tr("Modpacks")),
-            ] {
-                if chip(ui, label, catalog.project_type == kind).clicked() {
-                    new_type = Some(kind.to_owned());
-                }
-            }
-        });
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(24.0);
-            let width = (ui.available_width() - 24.0 - 110.0).max(160.0);
-            let response = ui.add_sized(
-                [width, 36.0],
-                egui::TextEdit::singleline(&mut query)
-                    .hint_text(tr("Search Modrinth…"))
-                    .vertical_align(Align::Center)
-                    .margin(Margin::symmetric(10.0, 8.0)),
-            );
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                do_search = true;
-            }
-            if accent_button(ui, tr("Search"), true).clicked() {
-                do_search = true;
-            }
-        });
-        ui.add_space(12.0);
-        ui.separator();
-        ui.add_space(8.0);
-
-        if catalog.loading {
-            ui.horizontal(|ui| {
-                ui.add_space(24.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                paint_spinner(
-                    ui.painter(),
-                    rect,
-                    ui.input(|i| i.time) as f32,
-                    theme::accent(),
-                );
-                ui.label(
-                    RichText::new(tr("Searching Modrinth…"))
-                        .font(theme::regular_font(12.0))
-                        .color(theme::muted()),
-                );
-            });
-        } else if let Some(error) = &catalog.error {
-            ui.horizontal(|ui| {
-                ui.add_space(24.0);
-                ui.label(
-                    RichText::new(error)
-                        .font(theme::regular_font(12.0))
-                        .color(theme::red()),
-                );
-            });
-        }
-
-        let installed: HashSet<String> = app
-            .data
-            .instance(&catalog.instance_id)
-            .map(|inst| {
-                modrinth::read_entries(&app.paths, inst)
-                    .into_iter()
-                    .map(|entry| entry.project_id)
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .max_height(410.0)
-            .show(ui, |ui| {
-                if catalog.results.is_empty() && !catalog.loading {
-                    ui.horizontal(|ui| {
-                        ui.add_space(24.0);
-                        ui.label(
-                            RichText::new(tr("No results. Try a different query or content type."))
-                                .font(theme::regular_font(12.0))
-                                .color(theme::muted()),
-                        );
-                    });
-                }
-                for hit in &catalog.results {
-                    catalog_result_card(
-                        ui,
-                        app,
-                        hit,
-                        installed.contains(&hit.project_id),
-                        app.content_busy.is_some(),
-                    );
-                }
-            });
-
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(24.0);
-            let mc = app
-                .data
-                .instance(&catalog.instance_id)
-                .map(|inst| inst.mc.clone())
-                .unwrap_or_default();
-            ui.label(
-                RichText::new(format!(
-                    "Installs the latest compatible version for {mc} plus required dependencies."
-                ))
-                .font(theme::regular_font(10.5))
-                .color(theme::dim()),
-            );
-        });
-    });
-
-    if close {
-        app.catalog = None;
-        return;
-    }
-    if let Some(kind) = new_type {
-        if let Some(catalog) = app.catalog.as_mut() {
-            catalog.project_type = kind;
-            catalog.results.clear();
-            catalog.query = query.clone();
-        }
-        app.catalog_search();
-        return;
-    }
-    if do_search {
-        if let Some(catalog) = app.catalog.as_mut() {
-            catalog.query = query;
-        }
-        app.catalog_search();
-    }
-}
-
-fn catalog_result_card(
-    ui: &mut Ui,
-    app: &mut App,
-    hit: &crate::modrinth::SearchHit,
-    installed: bool,
-    busy: bool,
-) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 92.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(10.0), theme::card());
-    painter.rect_stroke(
-        rect,
-        Rounding::same(10.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
-    let icon = Rect::from_min_size(rect.min + vec2(16.0, 22.0), vec2(48.0, 48.0));
-    let color = Color32::from_rgb(
-        35 + (hit.title.len() as u8 % 30),
-        55 + (hit.title.len() as u8 % 40),
-        55 + (hit.title.len() as u8 % 35),
-    );
-    painter.rect_filled(icon, Rounding::same(10.0), color);
-    painter.text(
-        icon.center(),
-        Align2::CENTER_CENTER,
-        hit.title
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_uppercase()
-            .to_string(),
-        theme::bold_font(22.0),
-        theme::text(),
-    );
-    painter.text(
-        pos2(icon.right() + 14.0, rect.top() + 28.0),
-        Align2::LEFT_CENTER,
-        &hit.title,
-        theme::semi_font(14.0),
-        theme::text(),
-    );
-    painter.text(
-        pos2(icon.right() + 14.0, rect.top() + 47.0),
-        Align2::LEFT_CENTER,
-        format!(
-            "{}  •  {} {}",
-            hit.author,
-            format_downloads(hit.downloads),
-            tr("downloads")
-        ),
-        theme::regular_font(10.5),
-        theme::muted(),
-    );
-    let desc = painter.layout(
-        hit.description.clone(),
-        theme::regular_font(10.5),
-        theme::muted(),
-        rect.width() - 240.0,
-    );
-    painter.galley(
-        pos2(icon.right() + 14.0, rect.top() + 58.0),
-        desc,
-        theme::muted(),
-    );
-
-    let button = Rect::from_center_size(
-        pos2(rect.right() - 78.0, rect.center().y),
-        vec2(112.0, 34.0),
-    );
-    let label = if installed {
-        tr("Installed")
-    } else {
-        tr("Install")
-    };
-    let response = accent_button_at(
-        ui,
-        button,
-        label,
-        !installed && !busy,
-        theme::accent(),
-        theme::on_accent(),
-        Some(("catalog_install", hit.project_id.as_str())),
-    );
-    if response.clicked() {
-        if hit.project_type == "modpack" {
-            app.install_modpack(hit.clone());
-        } else {
-            app.install_catalog_project(hit.clone());
-        }
-    }
-}
 
 fn format_downloads(value: u64) -> String {
     if value >= 1_000_000 {
@@ -11304,261 +10543,8 @@ fn format_downloads(value: u64) -> String {
     }
 }
 
-fn content_toast(app: &mut App, ctx: &egui::Context) {
-    let Some(busy) = &app.content_busy else {
-        return;
-    };
-    egui::Area::new(Id::new("content_toast"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
-        .order(egui::Order::Foreground)
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.set_width(300.0);
-            egui::Frame::none()
-                .fill(theme::panel())
-                .stroke(Stroke::new(1.0, theme::border()))
-                .rounding(Rounding::same(12.0))
-                .inner_margin(Margin::same(14.0))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                        if busy.done {
-                            paint_icon(
-                                ui.painter(),
-                                rect.shrink(2.0),
-                                if busy.error.is_some() {
-                                    Icon::Close
-                                } else {
-                                    Icon::Check
-                                },
-                                if busy.error.is_some() {
-                                    theme::red()
-                                } else {
-                                    theme::accent()
-                                },
-                                1.8,
-                            );
-                        } else {
-                            paint_spinner(
-                                ui.painter(),
-                                rect,
-                                ui.input(|i| i.time) as f32,
-                                theme::accent(),
-                            );
-                        }
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(&busy.title)
-                                .font(theme::semi_font(12.5))
-                                .color(if busy.error.is_some() {
-                                    theme::red()
-                                } else {
-                                    theme::text()
-                                }),
-                        );
-                    });
-                });
-        });
-}
 
-fn install_toast(app: &mut App, ctx: &egui::Context) {
-    let cube_icon = astral_icon_texture(app, ctx, AstralIcon::CubeWire);
-    let Some(install) = app
-        .installs
-        .iter()
-        .find(|install| !install.done && install.error.is_none())
-        .or_else(|| app.installs.iter().find(|install| install.error.is_some()))
-        .or_else(|| app.installs.first())
-    else {
-        return;
-    };
-    let close_id = install.instance_id.clone();
-    let extra = app.installs.len().saturating_sub(1);
-    let mut close = false;
-    egui::Area::new(Id::new("install_toast"))
-        .anchor(Align2::RIGHT_TOP, vec2(-16.0, 60.0))
-        .order(egui::Order::Foreground)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_width(320.0);
-            egui::Frame::none()
-                .fill(theme::panel())
-                .stroke(Stroke::new(1.0, theme::border()))
-                .rounding(Rounding::same(12.0))
-                .inner_margin(Margin::same(14.0))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (thumb, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
-                        ui.painter().rect_filled(thumb, Rounding::same(8.0), ASTRAL_SURFACE_4);
-                        if let Some(texture) = cube_icon {
-                            egui::Image::new(egui::load::SizedTexture::new(
-                                texture,
-                                vec2(24.0, 24.0),
-                            ))
-                            .tint(ASTRAL_PRIMARY)
-                            .paint_at(
-                                ui,
-                                Rect::from_center_size(thumb.center(), vec2(24.0, 24.0)),
-                            );
-                        }
-                        ui.add_space(4.0);
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(&install.instance_name)
-                                    .font(theme::semi_font(13.5))
-                                    .color(theme::text()),
-                            );
-                            let status = if let Some(error) = &install.error {
-                                let _ = error;
-                                "Installation failed".to_owned()
-                            } else if install.done {
-                                tr("Installed").to_owned()
-                            } else {
-                                format!(
-                                    "{} • {:.0}s",
-                                    install.phase,
-                                    install.started.elapsed().as_secs_f32()
-                                )
-                            };
-                            ui.label(RichText::new(status).font(theme::regular_font(11.0)).color(
-                                if install.error.is_some() {
-                                    theme::red()
-                                } else if install.done {
-                                    theme::accent()
-                                } else {
-                                    theme::muted()
-                                },
-                            ));
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                            if install.error.is_some() || install.done {
-                                let (rect, resp) =
-                                    ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                                if resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        Rounding::same(6.0),
-                                        theme::card_hover(),
-                                    );
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                paint_icon(
-                                    ui.painter(),
-                                    rect.shrink(6.0),
-                                    Icon::Close,
-                                    theme::muted(),
-                                    1.5,
-                                );
-                                if resp.clicked() {
-                                    close = true;
-                                }
-                            } else {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                                let t = ui.input(|i| i.time) as f32;
-                                paint_spinner(ui.painter(), rect, t, theme::accent());
-                            }
-                        });
-                    });
 
-                    if let Some(error) = &install.error {
-                        ui.add_space(8.0);
-                        let short: String = error.lines().take(5).collect::<Vec<_>>().join("\n");
-                        ui.label(
-                            RichText::new(short)
-                                .font(theme::mono_font(10.5))
-                                .color(theme::red()),
-                        );
-                    } else {
-                        ui.add_space(9.0);
-                        let frac = if install.done {
-                            1.0
-                        } else {
-                            install.progress_fraction()
-                        };
-                        progress_bar(
-                            ui,
-                            frac,
-                            if install.done {
-                                theme::accent()
-                            } else {
-                                theme::accent()
-                            },
-                        );
-                        if install.total > 0 {
-                            ui.add_space(5.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(if install.done {
-                                        install.phase.clone()
-                                    } else {
-                                        tr("Downloading Minecraft").to_owned()
-                                    })
-                                    .font(theme::regular_font(10.5))
-                                    .color(theme::muted()),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(crate::mc::format_progress(
-                                            install.current.min(install.total),
-                                            install.total,
-                                        ))
-                                        .font(theme::mono_font(10.5))
-                                        .color(theme::muted()),
-                                    );
-                                });
-                            });
-                        }
-                    }
-                    if extra > 0 {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!("{}: {extra}", tr("More installations")))
-                                .font(theme::regular_font(10.0))
-                                .color(theme::dim()),
-                        );
-                    }
-                });
-        });
-    if close {
-        app.dismiss_install(&close_id);
-    }
-}
-
-fn notice_toast(app: &mut App, ctx: &egui::Context) {
-    let Some(notice) = &app.notice else {
-        return;
-    };
-    egui::Area::new(Id::new("notice_toast"))
-        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -18.0))
-        .order(egui::Order::Foreground)
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::none()
-                .fill(theme::panel())
-                .stroke(Stroke::new(
-                    1.0,
-                    if notice.error {
-                        theme::red()
-                    } else {
-                        theme::border()
-                    },
-                ))
-                .rounding(Rounding::same(10.0))
-                .inner_margin(Margin::symmetric(14.0, 9.0))
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(&notice.text)
-                            .font(theme::regular_font(12.5))
-                            .color(if notice.error {
-                                theme::red()
-                            } else {
-                                theme::text()
-                            }),
-                    );
-                });
-        });
-}
 
 // ---------------------------------------------------------------------------
 // Widgets & painting helpers
@@ -11633,6 +10619,8 @@ fn accent_button_at(
     } else if resp.hovered() {
         if fill == theme::accent() {
             theme::accent_hover()
+        } else if fill == theme::stop() {
+            theme::stop_hover()
         } else if fill == theme::red() {
             Color32::from_rgb(255, 120, 120)
         } else {
@@ -11712,18 +10700,6 @@ fn content_switch_at(ui: &mut Ui, rect: Rect, on: bool, salt: (&str, &str)) -> R
     resp
 }
 
-fn progress_bar(ui: &mut Ui, fraction: f32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, Rounding::same(3.0), theme::card_active());
-    if fraction > 0.0 {
-        let filled = Rect::from_min_size(
-            rect.min,
-            vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()),
-        );
-        ui.painter().rect_filled(filled, Rounding::same(3.0), color);
-    }
-}
 
 fn paint_spinner(painter: &egui::Painter, rect: Rect, time: f32, color: Color32) {
     let center = rect.center();
@@ -11746,11 +10722,8 @@ fn paint_spinner(painter: &egui::Painter, rect: Rect, time: f32, color: Color32)
 
 #[derive(Clone, Copy)]
 enum Icon {
-    Home,
     Compass,
-    Layers,
     Grid,
-    Library,
     Plus,
     Search,
     Back,
@@ -11767,15 +10740,15 @@ enum Icon {
     Cube,
     Box,
     Import,
-    Check,
+    Download,
     Upload,
+    Check,
     Shield,
     Cup,
     Sliders,
     Archive,
     Globe,
     Palette,
-    Download,
     Heart,
     Clock,
     Monitor,
@@ -11792,34 +10765,6 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, t
     let stroke = Stroke::new(thickness, color);
 
     match icon {
-        Icon::Home => {
-            let pts = vec![
-                c + vec2(-r, -r * 0.12),
-                c + vec2(0.0, -r),
-                c + vec2(r, -r * 0.12),
-            ];
-            painter.add(Shape::line(pts, stroke));
-            painter.line_segment(
-                [
-                    c + vec2(-r * 0.72, -r * 0.05),
-                    c + vec2(-r * 0.72, r * 0.86),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [c + vec2(r * 0.72, -r * 0.05), c + vec2(r * 0.72, r * 0.86)],
-                stroke,
-            );
-            painter.line_segment(
-                [c + vec2(-r * 0.72, r * 0.86), c + vec2(r * 0.72, r * 0.86)],
-                stroke,
-            );
-            painter.rect_stroke(
-                Rect::from_center_size(c + vec2(0.0, r * 0.45), vec2(r * 0.5, r * 0.82)),
-                Rounding::same(2.0),
-                stroke,
-            );
-        }
         Icon::Compass => {
             painter.circle_stroke(c, r * 0.9, stroke);
             painter.add(Shape::line(
@@ -11834,21 +10779,6 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, t
             ));
             painter.circle_filled(c, r * 0.1, color);
         }
-        Icon::Layers => {
-            for i in 0..3 {
-                let y = c.y - r * 0.55 + i as f32 * r * 0.55;
-                painter.add(Shape::line(
-                    vec![
-                        pos2(c.x - r * 0.85, y),
-                        pos2(c.x, y - r * 0.32),
-                        pos2(c.x + r * 0.85, y),
-                        pos2(c.x, y + r * 0.32),
-                        pos2(c.x - r * 0.85, y),
-                    ],
-                    stroke,
-                ));
-            }
-        }
         Icon::Grid => {
             let w = r * 0.72;
             for dx in [-1.0f32, 1.0] {
@@ -11860,18 +10790,6 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, t
                         stroke,
                     );
                 }
-            }
-        }
-        Icon::Library => {
-            let heights = [0.7, 1.0, 0.55, 0.85];
-            let bar_width = s * 0.12;
-            for (index, height) in heights.iter().enumerate() {
-                let x = c.x + (index as f32 - 1.5) * s * 0.22;
-                painter.rect_filled(
-                    Rect::from_center_size(pos2(x, c.y), vec2(bar_width, s * 0.5 * height)),
-                    Rounding::same(bar_width * 0.5),
-                    color,
-                );
             }
         }
         Icon::ChevronRight => {

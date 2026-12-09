@@ -492,6 +492,7 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("minutes", "минут"),
             ("hours", "часов"),
             ("Launching", "Запуск"),
+            ("Launch canceled", "Запуск отменён"),
             (
                 "Instance created — press Play to install it",
                 "Инстанс создан — нажми Play, чтобы установить",

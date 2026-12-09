@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 
 use crate::model::{Instance, Loader, Paths};
 use crate::net::Http;
@@ -115,8 +114,6 @@ pub struct Project {
     #[serde(default)]
     pub title: String,
     #[serde(default)]
-    pub slug: String,
-    #[serde(default)]
     pub icon_url: Option<String>,
     #[serde(default)]
     pub project_type: String,
@@ -128,22 +125,6 @@ pub struct Project {
     pub categories: Vec<String>,
     #[serde(default)]
     pub downloads: u64,
-    #[serde(default)]
-    pub followers: u64,
-    #[serde(default)]
-    pub issues_url: Option<String>,
-    #[serde(default)]
-    pub source_url: Option<String>,
-    #[serde(default)]
-    pub wiki_url: Option<String>,
-    #[serde(default)]
-    pub updated: String,
-    #[serde(default)]
-    pub published: String,
-    #[serde(default)]
-    pub loaders: Vec<String>,
-    #[serde(default)]
-    pub game_versions: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -831,125 +812,8 @@ fn install_version(
     Ok(())
 }
 
-pub fn latest_for_entry(
-    http: &Http,
-    inst: &Instance,
-    entry: &ContentEntry,
-    loader: Option<&str>,
-) -> Result<Version, String> {
-    latest_version(
-        http,
-        &entry.project_id,
-        &inst.mc,
-        loader,
-        &entry.project_type,
-    )
-}
 
-pub fn update_all(
-    http: &Http,
-    paths: &Paths,
-    inst: &Instance,
-    loader: Option<&str>,
-) -> Result<usize, String> {
-    let mut entries = read_entries(paths, inst);
-    let mut updated = 0;
-    for entry in entries.clone() {
-        if entry.project_id.is_empty() || entry.project_id.starts_with("local:") {
-            continue;
-        }
-        let Ok(latest) = latest_for_entry(http, inst, &entry, loader) else {
-            continue;
-        };
-        if latest.id == entry.version_id {
-            continue;
-        }
-        let Some(file) = primary_file(&latest) else {
-            continue;
-        };
-        let file_name = safe_file_name(&file.filename);
-        let target_dir = paths
-            .instance_dir(inst)
-            .join(content_dir(&entry.project_type));
-        std::fs::create_dir_all(&target_dir).ok();
-        let target = target_dir.join(&file_name);
-        http.download(
-            &file.url,
-            &target,
-            file.hashes.sha1.as_deref(),
-            if file.size > 0 { Some(file.size) } else { None },
-            &mut |_| {},
-        )?;
-        if let Some(current) = entries
-            .iter_mut()
-            .find(|item| item.project_id == entry.project_id)
-        {
-            if current.file_name != file_name {
-                let _ = std::fs::remove_file(target_dir.join(&current.file_name));
-            }
-            current.version_id = latest.id;
-            current.version_number = latest.version_number;
-            current.file_name = file_name;
-            current.enabled = true;
-        }
-        updated += 1;
-    }
-    write_entries(paths, inst, &entries)?;
-    Ok(updated)
-}
 
-pub fn update_entry(
-    http: &Http,
-    paths: &Paths,
-    inst: &Instance,
-    project_id: &str,
-    loader: Option<&str>,
-) -> Result<String, String> {
-    let mut entries = read_entries(paths, inst);
-    let Some(entry) = entries
-        .iter()
-        .find(|entry| entry.project_id == project_id)
-        .cloned()
-    else {
-        return Err("This content has no project metadata".to_owned());
-    };
-    if project_id.is_empty() || project_id.starts_with("local:") {
-        return Err("This file was added manually and has no update source".to_owned());
-    }
-    let latest = latest_for_entry(http, inst, &entry, loader)?;
-    if latest.id == entry.version_id {
-        return Ok(format!("{} is up to date", entry.title));
-    }
-    let file = primary_file(&latest).ok_or_else(|| "Update has no downloadable file".to_owned())?;
-    let file_name = safe_file_name(&file.filename);
-    let target_dir = paths
-        .instance_dir(inst)
-        .join(content_dir(&entry.project_type));
-    std::fs::create_dir_all(&target_dir).map_err(|error| error.to_string())?;
-    let target = target_dir.join(&file_name);
-    http.download(
-        &file.url,
-        &target,
-        file.hashes.sha1.as_deref(),
-        if file.size > 0 { Some(file.size) } else { None },
-        &mut |_| {},
-    )?;
-    if let Some(current) = entries
-        .iter_mut()
-        .find(|item| item.project_id == project_id)
-    {
-        if current.file_name != file_name {
-            let _ = std::fs::remove_file(target_dir.join(&current.file_name));
-        }
-        current.version_id = latest.id;
-        current.version_number = latest.version_number;
-        current.file_name = file_name;
-        current.enabled = true;
-        current.meta_checked = true;
-    }
-    write_entries(paths, inst, &entries)?;
-    Ok(format!("Updated {}", entry.title))
-}
 
 pub fn set_enabled(
     paths: &Paths,
@@ -980,145 +844,9 @@ pub fn set_enabled(
     write_entries(paths, inst, &entries)
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
-struct MrpackIndex {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    files: Vec<MrpackFile>,
-    #[serde(default)]
-    dependencies: std::collections::HashMap<String, String>,
-}
 
-#[derive(Deserialize, Clone, Debug, Default)]
-struct MrpackFile {
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    downloads: Vec<String>,
-    #[serde(default)]
-    hashes: std::collections::HashMap<String, String>,
-    #[serde(default)]
-    file_size: u64,
-    #[serde(default)]
-    env: std::collections::HashMap<String, String>,
-}
 
-fn safe_relative(path: &str) -> Option<PathBuf> {
-    let path = Path::new(path);
-    if path.is_absolute() {
-        return None;
-    }
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::Normal(part) => out.push(part),
-            std::path::Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    Some(out)
-}
 
-pub fn install_modpack_files(
-    http: &Http,
-    paths: &Paths,
-    inst: &Instance,
-    version: &Version,
-) -> Result<String, String> {
-    let file = primary_file(version).ok_or_else(|| "Modpack has no file".to_owned())?;
-    let pack_dir = paths.meta.join("modpacks");
-    std::fs::create_dir_all(&pack_dir).map_err(|e| e.to_string())?;
-    let pack_path = pack_dir.join(format!("{}-{}", version.id, safe_file_name(&file.filename)));
-    http.download(
-        &file.url,
-        &pack_path,
-        file.hashes.sha1.as_deref(),
-        if file.size > 0 { Some(file.size) } else { None },
-        &mut |_| {},
-    )?;
-
-    let instance_dir = paths.instance_dir(inst);
-    std::fs::create_dir_all(&instance_dir).map_err(|e| e.to_string())?;
-    let archive_file = std::fs::File::open(&pack_path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(archive_file).map_err(|e| e.to_string())?;
-    let mut index: Option<MrpackIndex> = None;
-    let mut overrides: Vec<(String, usize)> = Vec::new();
-    for index_value in 0..archive.len() {
-        let entry = archive.by_index(index_value).map_err(|e| e.to_string())?;
-        let name = entry.name().to_owned();
-        if name.ends_with("modrinth.index.json") {
-            let mut text = String::new();
-            let mut entry = entry;
-            use std::io::Read;
-            entry.read_to_string(&mut text).map_err(|e| e.to_string())?;
-            index = serde_json::from_str(&text).ok();
-        } else if name.starts_with("overrides/") || name.starts_with("client-overrides/") {
-            overrides.push((name, index_value));
-        }
-    }
-    let index = index.ok_or_else(|| "Invalid modpack: no modrinth.index.json".to_owned())?;
-
-    for (name, index_value) in overrides {
-        let mut entry = archive.by_index(index_value).map_err(|e| e.to_string())?;
-        if entry.is_dir() {
-            continue;
-        }
-        let relative = name
-            .strip_prefix("overrides/")
-            .or_else(|| name.strip_prefix("client-overrides/"))
-            .unwrap_or(&name);
-        let Some(relative) = safe_relative(relative) else {
-            continue;
-        };
-        let target = instance_dir.join(relative);
-        if let Some(parent) = target.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-    }
-
-    let mut downloaded = 0usize;
-    for file in &index.files {
-        if file
-            .env
-            .get("client")
-            .map(|value| value == "unsupported")
-            .unwrap_or(false)
-        {
-            continue;
-        }
-        let Some(relative) = safe_relative(&file.path) else {
-            continue;
-        };
-        let Some(url) = file.downloads.first() else {
-            continue;
-        };
-        let target = instance_dir.join(relative);
-        if let Some(parent) = target.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let sha1 = file.hashes.get("sha1").map(String::as_str);
-        http.download(
-            url,
-            &target,
-            sha1,
-            if file.file_size > 0 {
-                Some(file.file_size)
-            } else {
-                None
-            },
-            &mut |_| {},
-        )?;
-        downloaded += 1;
-    }
-
-    Ok(format!(
-        "Modpack files installed ({} files) — starting loader installation",
-        downloaded
-    ))
-}
 
 pub fn delete_entry(paths: &Paths, inst: &Instance, project_id: &str) -> Result<(), String> {
     let mut entries = read_entries(paths, inst);
