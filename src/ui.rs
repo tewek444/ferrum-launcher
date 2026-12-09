@@ -9711,6 +9711,111 @@ fn settings_defaults(app: &mut App, ui: &mut Ui) {
         app.data.memory_mb = memory;
         app.save();
     }
+
+    ui.add_space(18.0);
+    field_label(ui, tr("Options for new instances"));
+    ui.label(
+        RichText::new(tr("Copied into every new instance as options.txt."))
+            .font(theme::regular_font(11.0))
+            .color(theme::muted()),
+    );
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        for (mode, label) in [
+            (DefaultOptionsMode::None, tr("Default")),
+            (DefaultOptionsMode::File, tr("From file")),
+            (DefaultOptionsMode::Instance, tr("From instance")),
+        ] {
+            if chip(ui, label, app.data.default_options_mode == mode).clicked() {
+                app.data.default_options_mode = mode;
+                app.save();
+            }
+        }
+    });
+
+    match app.data.default_options_mode {
+        DefaultOptionsMode::None => {}
+        DefaultOptionsMode::File => {
+            ui.add_space(10.0);
+            let path = app.data.default_options_path.clone();
+            let exists = path
+                .as_deref()
+                .map(|path| std::path::Path::new(path).is_file())
+                .unwrap_or(false);
+            let label = match path.as_deref() {
+                Some(path) if exists => std::path::Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.to_owned()),
+                Some(_) => tr("File not found").to_owned(),
+                None => tr("No file selected").to_owned(),
+            };
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(label)
+                        .font(theme::mono_font(10.5))
+                        .color(if path.is_some() && !exists {
+                            theme::red()
+                        } else {
+                            theme::muted()
+                        }),
+                );
+                if ui.button(tr("Choose options.txt")).clicked() {
+                    if let Some(picked) = rfd::FileDialog::new()
+                        .add_filter("options.txt", &["txt"])
+                        .pick_file()
+                    {
+                        app.data.default_options_path = Some(picked.display().to_string());
+                        app.save();
+                    }
+                }
+            });
+        }
+        DefaultOptionsMode::Instance => {
+            ui.add_space(10.0);
+            let choices: Vec<(String, String)> = app
+                .data
+                .instances
+                .iter()
+                .map(|inst| (inst.id.clone(), inst.name.clone()))
+                .collect();
+            let selected_name = app
+                .data
+                .default_options_instance
+                .as_ref()
+                .and_then(|id| app.data.instance(id))
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| tr("Select instance").to_owned());
+            let mut selected = app.data.default_options_instance.clone();
+            egui::ComboBox::from_id_salt("default_options_instance")
+                .selected_text(selected_name)
+                .width(280.0)
+                .show_ui(ui, |ui| {
+                    for (id, name) in choices {
+                        ui.selectable_value(&mut selected, Some(id), name);
+                    }
+                });
+            if selected != app.data.default_options_instance {
+                app.data.default_options_instance = selected;
+                app.save();
+            }
+            if let Some(inst) = app
+                .data
+                .default_options_instance
+                .as_ref()
+                .and_then(|id| app.data.instance(id))
+            {
+                if !app.paths.instance_dir(inst).join("options.txt").exists() {
+                    ui.label(
+                        RichText::new(tr("This instance has no options.txt yet"))
+                            .font(theme::regular_font(10.5))
+                            .color(theme::muted()),
+                    );
+                }
+            }
+        }
+    }
 }
 fn settings_resources(app: &mut App, ui: &mut Ui) {
     settings_title(
@@ -10850,123 +10955,6 @@ fn settings_page(app: &mut App, ui: &mut Ui) {
                                 }
                             }
                         });
-                    });
-
-                    settings_section(ui, "Default instance settings", app, |ui, app| {
-                        ui.label(
-                            RichText::new(tr(
-                                "Copied into every new instance as options.txt.",
-                            ))
-                            .font(theme::regular_font(11.5))
-                            .color(theme::muted()),
-                        );
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
-                            for (mode, label) in [
-                                (DefaultOptionsMode::None, tr("Default")),
-                                (DefaultOptionsMode::File, tr("From file")),
-                                (DefaultOptionsMode::Instance, tr("From instance")),
-                            ] {
-                                if chip(ui, label, app.data.default_options_mode == mode)
-                                    .clicked()
-                                {
-                                    app.data.default_options_mode = mode;
-                                    app.save();
-                                }
-                            }
-                        });
-
-                        match app.data.default_options_mode {
-                            DefaultOptionsMode::None => {}
-                            DefaultOptionsMode::File => {
-                                ui.add_space(10.0);
-                                let path = app.data.default_options_path.clone();
-                                let exists = path
-                                    .as_deref()
-                                    .map(|path| std::path::Path::new(path).is_file())
-                                    .unwrap_or(false);
-                                let label = match path.as_deref() {
-                                    Some(path) if exists => std::path::Path::new(path)
-                                        .file_name()
-                                        .map(|name| name.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| path.to_owned()),
-                                    Some(_) => tr("File not found").to_owned(),
-                                    None => tr("No file selected").to_owned(),
-                                };
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(label)
-                                            .font(theme::mono_font(10.5))
-                                            .color(if path.is_some() && !exists {
-                                                theme::red()
-                                            } else {
-                                                theme::muted()
-                                            }),
-                                    );
-                                    if ui.button(tr("Choose options.txt")).clicked() {
-                                        if let Some(picked) = rfd::FileDialog::new()
-                                            .add_filter("options.txt", &["txt"])
-                                            .pick_file()
-                                        {
-                                            app.data.default_options_path =
-                                                Some(picked.display().to_string());
-                                            app.save();
-                                        }
-                                    }
-                                });
-                            }
-                            DefaultOptionsMode::Instance => {
-                                ui.add_space(10.0);
-                                let choices: Vec<(String, String)> = app
-                                    .data
-                                    .instances
-                                    .iter()
-                                    .map(|inst| (inst.id.clone(), inst.name.clone()))
-                                    .collect();
-                                let selected_name = app
-                                    .data
-                                    .default_options_instance
-                                    .as_ref()
-                                    .and_then(|id| app.data.instance(id))
-                                    .map(|inst| inst.name.clone())
-                                    .unwrap_or_else(|| tr("Select instance").to_owned());
-                                let mut selected = app.data.default_options_instance.clone();
-                                egui::ComboBox::from_id_salt("default_options_instance")
-                                    .selected_text(selected_name)
-                                    .width(280.0)
-                                    .show_ui(ui, |ui| {
-                                        for (id, name) in choices {
-                                            ui.selectable_value(&mut selected, Some(id), name);
-                                        }
-                                    });
-                                if selected != app.data.default_options_instance {
-                                    app.data.default_options_instance = selected;
-                                    app.save();
-                                }
-                                if let Some(inst) = app
-                                    .data
-                                    .default_options_instance
-                                    .as_ref()
-                                    .and_then(|id| app.data.instance(id))
-                                {
-                                    if !app
-                                        .paths
-                                        .instance_dir(inst)
-                                        .join("options.txt")
-                                        .exists()
-                                    {
-                                        ui.label(
-                                            RichText::new(tr(
-                                                "This instance has no options.txt yet",
-                                            ))
-                                            .font(theme::regular_font(10.5))
-                                            .color(theme::muted()),
-                                        );
-                                    }
-                                }
-                            }
-                        }
                     });
 
                     settings_section(ui, "Data", app, |ui, app| {

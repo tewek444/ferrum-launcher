@@ -362,6 +362,7 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
                 "Copied into every new instance as options.txt.",
                 "Копируется в каждый новый инстанс как options.txt.",
             ),
+            ("Options for new instances", "Настройки для новых инстансов"),
             ("Default", "По умолчанию"),
             ("From file", "Из файла"),
             ("From instance", "Из инстанса"),
