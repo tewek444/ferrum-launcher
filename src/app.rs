@@ -2508,7 +2508,7 @@ impl App {
         };
         if !mc::is_installed(&inst, &self.paths)
             || mc::detect_java(
-                mc::required_java(&inst.mc),
+                mc::required_java_for(&self.paths, &inst.mc),
                 inst.java_path.as_deref().or(self.data.java_path.as_deref()),
             )
             .is_none()

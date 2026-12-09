@@ -408,7 +408,7 @@ pub fn start(
         command
     } else {
         let java = if config.java_path.trim().is_empty() {
-            mc::detect_java(mc::required_java(&inst.mc), None)
+            mc::detect_java(mc::required_java_for(paths, &inst.mc), None)
                 .ok_or_else(|| "No suitable Java runtime found for the server.".to_owned())?
         } else {
             let path = PathBuf::from(config.java_path.trim());

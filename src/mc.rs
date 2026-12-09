@@ -1681,6 +1681,28 @@ fn extract_zip(zip_path: &Path, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Java major required by the version manifest, when it is available.
+fn manifest_java_major(http: &Http, paths: &Paths, mc: &str) -> Option<u32> {
+    load_or_fetch_version(http, paths, mc)
+        .ok()
+        .and_then(|version| version.java_version)
+        .map(|java| java.major_version)
+        .filter(|major| *major > 0)
+}
+
+fn installed_java_major(paths: &Paths, mc: &str) -> Option<u32> {
+    read_version_json(paths, mc)
+        .ok()
+        .and_then(|version| version.java_version)
+        .map(|java| java.major_version)
+        .filter(|major| *major > 0)
+}
+
+/// Java major from the installed manifest, with the version heuristic as fallback.
+pub fn required_java_for(paths: &Paths, mc: &str) -> u32 {
+    installed_java_major(paths, mc).unwrap_or_else(|| required_java(mc))
+}
+
 /// Finds a usable Java runtime, downloading an Adoptium JRE when needed.
 pub fn ensure_java_runtime<F>(
     http: &Http,
@@ -1776,7 +1798,8 @@ pub fn install<F>(
 where
     F: Fn(InstallMsg) + Sync,
 {
-    let required = required_java(&inst.mc);
+    let required = manifest_java_major(http, paths, &inst.mc)
+        .unwrap_or_else(|| required_java(&inst.mc));
     emit(InstallMsg::Phase(format!("Preparing Java {required}+")));
     let java = ensure_java_runtime(http, paths, required, java_override, emit)?;
 
@@ -2169,7 +2192,8 @@ pub fn launch_with_args(
     java_override: Option<&str>,
     extra_game_args: &[String],
 ) -> Result<Child, String> {
-    let required = required_java(&inst.mc);
+    let required = installed_java_major(paths, &inst.mc)
+        .unwrap_or_else(|| required_java(&inst.mc));
     let java_override = inst.java_path.as_deref().or(java_override);
     let java = detect_java(required, java_override).ok_or_else(|| {
         format!("Java {required}+ not found. Install Java or set the path in Settings.")
