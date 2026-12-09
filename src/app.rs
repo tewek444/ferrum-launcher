@@ -1,6 +1,8 @@
 use crate::i18n::tr;
 use crate::mc::{self, InstallMsg, JavaInfo};
-use crate::model::{is_valid_username, now_secs, Data, Instance, Loader, Paths};
+use crate::model::{
+    is_valid_username, now_secs, Data, DefaultOptionsMode, Instance, Loader, Paths,
+};
 use crate::net::Http;
 use crate::theme;
 use serde::{Deserialize, Serialize};
@@ -215,7 +217,6 @@ pub struct CreateForm {
     pub loader: Loader,
     pub loader_version: String,
     pub version_mode: VersionMode,
-    pub icon_seed: Option<u64>,
     pub icon_path: Option<String>,
     pub icon_picker: bool,
     pub error: Option<String>,
@@ -304,7 +305,6 @@ pub struct InstanceSettingsDraft {
     pub name: String,
     pub group: String,
     pub icon_path: Option<String>,
-    pub icon_seed: Option<u64>,
     pub memory_override: bool,
     pub memory_mb: u32,
     pub java_override: bool,
@@ -329,7 +329,6 @@ impl Default for CreateForm {
             loader: Loader::Fabric,
             loader_version: String::new(),
             version_mode: VersionMode::Stable,
-            icon_seed: None,
             icon_path: None,
             icon_picker: false,
             error: None,
@@ -809,7 +808,6 @@ impl App {
         self.create_step = CreateStep::Choose;
         self.create.icon_picker = false;
         self.create.icon_path = None;
-        self.create.icon_seed = None;
         self.create.name.clear();
         self.create.loader = Loader::Fabric;
         self.create.version_mode = VersionMode::Stable;
@@ -938,7 +936,6 @@ impl App {
             name: inst.name.clone(),
             group: inst.group.clone().unwrap_or_default(),
             icon_path: inst.icon_path.clone(),
-            icon_seed: inst.icon_seed,
             memory_override: inst.memory_mb.is_some(),
             memory_mb: inst.memory_mb.unwrap_or(self.data.memory_mb),
             java_override: inst.java_path.is_some(),
@@ -982,7 +979,6 @@ impl App {
             inst.name = name;
             inst.group = non_empty(draft.group);
             inst.icon_path = draft.icon_path;
-            inst.icon_seed = draft.icon_seed;
             inst.memory_mb = if draft.memory_override {
                 Some(draft.memory_mb.max(1024))
             } else {
@@ -1287,6 +1283,34 @@ impl App {
         self.save();
     }
 
+    fn apply_default_options(&self, inst: &Instance) {
+        let text = match self.data.default_options_mode {
+            DefaultOptionsMode::File => self
+                .data
+                .default_options_path
+                .as_ref()
+                .and_then(|path| std::fs::read_to_string(path).ok()),
+            DefaultOptionsMode::Instance => self
+                .data
+                .default_options_instance
+                .as_ref()
+                .and_then(|id| self.data.instance(id))
+                .and_then(|source| {
+                    std::fs::read_to_string(
+                        self.paths.instance_dir(source).join("options.txt"),
+                    )
+                    .ok()
+                }),
+            DefaultOptionsMode::None => None,
+        };
+        if let Some(text) = text {
+            let dir = self.paths.instance_dir(inst);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                let _ = std::fs::write(dir.join("options.txt"), text);
+            }
+        }
+    }
+
     pub fn create_name_hint(&self) -> String {
         let mc = self.create.mc.trim();
         if mc.is_empty() {
@@ -1335,8 +1359,8 @@ impl App {
             self.create.loader,
             loader_version,
         );
-        inst.icon_seed = self.create.icon_seed;
         inst.icon_path = self.create.icon_path.clone();
+        self.apply_default_options(&inst);
         let id = inst.id.clone();
         self.data.instances.push(inst);
         self.save();
@@ -1910,7 +1934,7 @@ impl App {
             })
             .unwrap_or_else(|| "1.20.1".to_owned());
         let mut inst = Instance::new(hit.title.clone(), mc, loader, "stable".to_owned());
-        inst.icon_seed = None;
+        self.apply_default_options(&inst);
         let instance_id = inst.id.clone();
         self.data.instances.push(inst.clone());
         self.save();

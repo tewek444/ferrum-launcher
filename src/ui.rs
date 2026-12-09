@@ -5,8 +5,8 @@ use crate::app::{
 use crate::i18n::{self, tr};
 use crate::mc;
 use crate::model::{
-    format_bytes, format_playtime, format_relative, is_valid_username, open_folder, Instance,
-    Loader,
+    format_bytes, format_playtime, format_relative, is_valid_username, open_folder,
+    DefaultOptionsMode, Instance, Loader,
 };
 use crate::modrinth;
 use crate::theme;
@@ -527,7 +527,6 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
                             app.create.loader_version.clone(),
                         );
                         draft.id = "sidebar-draft".to_owned();
-                        draft.icon_seed = app.create.icon_seed;
                         draft.icon_path = app.create.icon_path.clone();
                         sidebar_instance(app, ui, &draft, true);
                     }
@@ -7894,7 +7893,6 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
             }
             ui.add_space(4.0);
             if secondary_icon_button(ui, tr("Remove icon"), Icon::Close).clicked() {
-                app.create.icon_seed = None;
                 app.create.icon_path = None;
                 app.create.icon_picker = false;
             }
@@ -10339,7 +10337,6 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     ui.add_space(4.0);
                     if secondary_icon_button(ui, tr("Remove icon"), Icon::Close).clicked() {
                         draft.icon_path = None;
-                        draft.icon_seed = None;
                     }
                 });
             });
@@ -10855,6 +10852,123 @@ fn settings_page(app: &mut App, ui: &mut Ui) {
                         });
                     });
 
+                    settings_section(ui, "Default instance settings", app, |ui, app| {
+                        ui.label(
+                            RichText::new(tr(
+                                "Copied into every new instance as options.txt.",
+                            ))
+                            .font(theme::regular_font(11.5))
+                            .color(theme::muted()),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            for (mode, label) in [
+                                (DefaultOptionsMode::None, tr("Default")),
+                                (DefaultOptionsMode::File, tr("From file")),
+                                (DefaultOptionsMode::Instance, tr("From instance")),
+                            ] {
+                                if chip(ui, label, app.data.default_options_mode == mode)
+                                    .clicked()
+                                {
+                                    app.data.default_options_mode = mode;
+                                    app.save();
+                                }
+                            }
+                        });
+
+                        match app.data.default_options_mode {
+                            DefaultOptionsMode::None => {}
+                            DefaultOptionsMode::File => {
+                                ui.add_space(10.0);
+                                let path = app.data.default_options_path.clone();
+                                let exists = path
+                                    .as_deref()
+                                    .map(|path| std::path::Path::new(path).is_file())
+                                    .unwrap_or(false);
+                                let label = match path.as_deref() {
+                                    Some(path) if exists => std::path::Path::new(path)
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| path.to_owned()),
+                                    Some(_) => tr("File not found").to_owned(),
+                                    None => tr("No file selected").to_owned(),
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(label)
+                                            .font(theme::mono_font(10.5))
+                                            .color(if path.is_some() && !exists {
+                                                theme::red()
+                                            } else {
+                                                theme::muted()
+                                            }),
+                                    );
+                                    if ui.button(tr("Choose options.txt")).clicked() {
+                                        if let Some(picked) = rfd::FileDialog::new()
+                                            .add_filter("options.txt", &["txt"])
+                                            .pick_file()
+                                        {
+                                            app.data.default_options_path =
+                                                Some(picked.display().to_string());
+                                            app.save();
+                                        }
+                                    }
+                                });
+                            }
+                            DefaultOptionsMode::Instance => {
+                                ui.add_space(10.0);
+                                let choices: Vec<(String, String)> = app
+                                    .data
+                                    .instances
+                                    .iter()
+                                    .map(|inst| (inst.id.clone(), inst.name.clone()))
+                                    .collect();
+                                let selected_name = app
+                                    .data
+                                    .default_options_instance
+                                    .as_ref()
+                                    .and_then(|id| app.data.instance(id))
+                                    .map(|inst| inst.name.clone())
+                                    .unwrap_or_else(|| tr("Select instance").to_owned());
+                                let mut selected = app.data.default_options_instance.clone();
+                                egui::ComboBox::from_id_salt("default_options_instance")
+                                    .selected_text(selected_name)
+                                    .width(280.0)
+                                    .show_ui(ui, |ui| {
+                                        for (id, name) in choices {
+                                            ui.selectable_value(&mut selected, Some(id), name);
+                                        }
+                                    });
+                                if selected != app.data.default_options_instance {
+                                    app.data.default_options_instance = selected;
+                                    app.save();
+                                }
+                                if let Some(inst) = app
+                                    .data
+                                    .default_options_instance
+                                    .as_ref()
+                                    .and_then(|id| app.data.instance(id))
+                                {
+                                    if !app
+                                        .paths
+                                        .instance_dir(inst)
+                                        .join("options.txt")
+                                        .exists()
+                                    {
+                                        ui.label(
+                                            RichText::new(tr(
+                                                "This instance has no options.txt yet",
+                                            ))
+                                            .font(theme::regular_font(10.5))
+                                            .color(theme::muted()),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    });
+
                     settings_section(ui, "Data", app, |ui, app| {
                         ui.label(
                             RichText::new(app.paths.root.display().to_string())
@@ -11260,6 +11374,7 @@ fn content_toast(app: &mut App, ctx: &egui::Context) {
 }
 
 fn install_toast(app: &mut App, ctx: &egui::Context) {
+    let cube_icon = astral_icon_texture(app, ctx, AstralIcon::CubeWire);
     let Some(install) = app
         .installs
         .iter()
@@ -11286,7 +11401,18 @@ fn install_toast(app: &mut App, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (thumb, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
-                        paint_thumb(ui.painter(), thumb, seed(&install.instance_id));
+                        ui.painter().rect_filled(thumb, Rounding::same(8.0), ASTRAL_SURFACE_4);
+                        if let Some(texture) = cube_icon {
+                            egui::Image::new(egui::load::SizedTexture::new(
+                                texture,
+                                vec2(24.0, 24.0),
+                            ))
+                            .tint(ASTRAL_PRIMARY)
+                            .paint_at(
+                                ui,
+                                Rect::from_center_size(thumb.center(), vec2(24.0, 24.0)),
+                            );
+                        }
                         ui.add_space(4.0);
                         ui.vertical(|ui| {
                             ui.label(
@@ -12252,228 +12378,6 @@ fn paint_avatar(painter: &egui::Painter, rect: Rect, name: &str) {
         Color32::from_rgb(30, 34, 44),
     );
     painter.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0, theme::border()));
-}
-
-fn paint_thumb(painter: &egui::Painter, rect: Rect, seed: u64) {
-    paint_thumb_rounded(painter, rect, seed, 9.0);
-}
-
-fn paint_thumb_rounded(painter: &egui::Painter, rect: Rect, seed: u64, rounding: f32) {
-    const PALETTES: [(Color32, Color32); 8] = [
-        (
-            Color32::from_rgb(44, 128, 82),
-            Color32::from_rgb(24, 74, 50),
-        ),
-        (
-            Color32::from_rgb(63, 112, 176),
-            Color32::from_rgb(30, 56, 104),
-        ),
-        (
-            Color32::from_rgb(132, 89, 186),
-            Color32::from_rgb(70, 43, 112),
-        ),
-        (
-            Color32::from_rgb(198, 118, 55),
-            Color32::from_rgb(112, 60, 26),
-        ),
-        (
-            Color32::from_rgb(174, 72, 79),
-            Color32::from_rgb(98, 36, 45),
-        ),
-        (
-            Color32::from_rgb(48, 139, 142),
-            Color32::from_rgb(22, 78, 84),
-        ),
-        (
-            Color32::from_rgb(96, 105, 124),
-            Color32::from_rgb(48, 54, 68),
-        ),
-        (
-            Color32::from_rgb(176, 148, 58),
-            Color32::from_rgb(99, 78, 24),
-        ),
-    ];
-    let index = (seed % PALETTES.len() as u64) as usize;
-    let (_, bottom) = PALETTES[index];
-    painter.rect_filled(rect, Rounding::same(rounding), bottom);
-
-    let art = rect.shrink(rect.width() * 0.16);
-    let fg = Color32::from_rgb(245, 247, 250);
-    let shade = Color32::from_rgb(24, 28, 34);
-    match index {
-        0 => {
-            // Grass block.
-            painter.rect_filled(art, Rounding::same(3.0), Color32::from_rgb(114, 78, 48));
-            painter.rect_filled(
-                Rect::from_min_size(art.min, vec2(art.width(), art.height() * 0.34)),
-                Rounding::same(3.0),
-                Color32::from_rgb(86, 158, 71),
-            );
-            for i in 0..3 {
-                let x = art.left() + art.width() * (0.18 + i as f32 * 0.27);
-                painter.rect_filled(
-                    Rect::from_min_size(
-                        pos2(x, art.top() + art.height() * 0.12),
-                        vec2(art.width() * 0.1, art.height() * 0.18),
-                    ),
-                    Rounding::ZERO,
-                    Color32::from_rgb(56, 120, 48),
-                );
-            }
-        }
-        1 => {
-            // Cube outline.
-            let c = art.center();
-            let r = art.width() * 0.42;
-            let top_pt = c + vec2(0.0, -r);
-            let left = c + vec2(-r, -r * 0.35);
-            let right = c + vec2(r, -r * 0.35);
-            let mid = c + vec2(0.0, r * 0.25);
-            let bl = c + vec2(-r, r * 0.55);
-            let br = c + vec2(r, r * 0.55);
-            let bottom = c + vec2(0.0, r * 1.1);
-            let stroke = Stroke::new(2.2, fg);
-            for (a, b) in [
-                (top_pt, left),
-                (top_pt, right),
-                (left, mid),
-                (right, mid),
-                (mid, top_pt),
-                (left, bl),
-                (right, br),
-                (mid, bottom),
-                (bl, bottom),
-                (br, bottom),
-            ] {
-                painter.line_segment([a, b], stroke);
-            }
-        }
-        2 => {
-            // Creeper face.
-            painter.rect_filled(art, Rounding::same(3.0), Color32::from_rgb(69, 157, 72));
-            let eye = art.width() * 0.18;
-            painter.rect_filled(
-                Rect::from_min_size(
-                    art.min + vec2(art.width() * 0.16, art.height() * 0.24),
-                    vec2(eye, eye),
-                ),
-                Rounding::ZERO,
-                shade,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(
-                    art.min + vec2(art.width() * 0.66, art.height() * 0.24),
-                    vec2(eye, eye),
-                ),
-                Rounding::ZERO,
-                shade,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(
-                    art.min + vec2(art.width() * 0.42, art.height() * 0.46),
-                    vec2(art.width() * 0.16, art.height() * 0.28),
-                ),
-                Rounding::ZERO,
-                shade,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(
-                    art.min + vec2(art.width() * 0.26, art.height() * 0.7),
-                    vec2(art.width() * 0.48, art.height() * 0.16),
-                ),
-                Rounding::ZERO,
-                shade,
-            );
-        }
-        3 => {
-            // Pickaxe.
-            let stroke = Stroke::new(3.0, fg);
-            painter.line_segment(
-                [
-                    art.left_bottom() + vec2(art.width() * 0.16, -art.height() * 0.1),
-                    art.right_top() + vec2(-art.width() * 0.2, art.height() * 0.22),
-                ],
-                stroke,
-            );
-            painter.add(Shape::line(
-                vec![
-                    art.left_top() + vec2(art.width() * 0.12, art.height() * 0.24),
-                    art.left_top() + vec2(art.width() * 0.36, art.height() * 0.08),
-                    art.right_top() + vec2(-art.width() * 0.06, art.height() * 0.34),
-                ],
-                Stroke::new(3.0, fg),
-            ));
-        }
-        4 => {
-            // Spark.
-            let c = art.center();
-            let r = art.width() * 0.46;
-            painter.add(Shape::convex_polygon(
-                vec![
-                    c + vec2(0.0, -r),
-                    c + vec2(r * 0.22, -r * 0.2),
-                    c + vec2(r, 0.0),
-                    c + vec2(r * 0.22, r * 0.2),
-                    c + vec2(0.0, r),
-                    c + vec2(-r * 0.22, r * 0.2),
-                    c + vec2(-r, 0.0),
-                    c + vec2(-r * 0.22, -r * 0.2),
-                ],
-                fg,
-                Stroke::NONE,
-            ));
-        }
-        5 => {
-            // Mountain.
-            painter.add(Shape::convex_polygon(
-                vec![
-                    art.left_bottom(),
-                    art.left_top() + vec2(art.width() * 0.34, art.height() * 0.3),
-                    art.center_top() + vec2(0.0, art.height() * 0.2),
-                    art.right_bottom(),
-                ],
-                Color32::from_rgb(226, 235, 242),
-                Stroke::NONE,
-            ));
-            painter.add(Shape::convex_polygon(
-                vec![
-                    art.left_top() + vec2(art.width() * 0.28, art.height() * 0.38),
-                    art.left_top() + vec2(art.width() * 0.34, art.height() * 0.3),
-                    art.center_top() + vec2(0.0, art.height() * 0.2),
-                    art.left_top() + vec2(art.width() * 0.42, art.height() * 0.42),
-                ],
-                Color32::from_white_alpha(160),
-                Stroke::NONE,
-            ));
-        }
-        6 => {
-            // Diamond.
-            painter.add(Shape::convex_polygon(
-                vec![
-                    art.center_top(),
-                    art.right_center(),
-                    art.center_bottom(),
-                    art.left_center(),
-                ],
-                Color32::from_rgb(126, 226, 220),
-                Stroke::new(2.0, fg),
-            ));
-            painter.line_segment(
-                [art.left_center(), art.right_center()],
-                Stroke::new(1.2, Color32::from_white_alpha(110)),
-            );
-        }
-        _ => {
-            // Portal ring.
-            painter.circle_stroke(art.center(), art.width() * 0.36, Stroke::new(3.0, fg));
-            painter.circle_filled(
-                art.center(),
-                art.width() * 0.2,
-                Color32::from_rgb(76, 216, 146),
-            );
-        }
-    }
-    painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
 }
 
 fn short_path(path: &std::path::Path) -> String {

@@ -51,8 +51,6 @@ pub struct Instance {
     #[serde(default)]
     pub playtime: u64,
     #[serde(default)]
-    pub icon_seed: Option<u64>,
-    #[serde(default)]
     pub icon_path: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
@@ -98,7 +96,6 @@ impl Instance {
             created: now_secs(),
             last_played: None,
             playtime: 0,
-            icon_seed: None,
             icon_path: None,
             group: None,
             memory_mb: None,
@@ -125,6 +122,14 @@ impl Instance {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DefaultOptionsMode {
+    #[default]
+    None,
+    File,
+    Instance,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Data {
     #[serde(default = "default_account")]
@@ -133,6 +138,12 @@ pub struct Data {
     pub accounts: Vec<String>,
     #[serde(default)]
     pub instances: Vec<Instance>,
+    #[serde(default)]
+    pub default_options_mode: DefaultOptionsMode,
+    #[serde(default)]
+    pub default_options_path: Option<String>,
+    #[serde(default)]
+    pub default_options_instance: Option<String>,
     #[serde(default = "default_memory")]
     pub memory_mb: u32,
     #[serde(default)]
@@ -190,6 +201,9 @@ impl Default for Data {
             accounts: vec![account.clone()],
             account,
             instances: Vec::new(),
+            default_options_mode: DefaultOptionsMode::None,
+            default_options_path: None,
+            default_options_instance: None,
             memory_mb: default_memory(),
             java_path: None,
             telemetry: false,
