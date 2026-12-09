@@ -7859,15 +7859,11 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
     ui.horizontal(|ui| {
         let (icon_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
         let painter = ui.painter().clone();
-        painter.rect_filled(
-            icon_rect,
-            Rounding::same(12.0),
-            Color32::from_rgb(24, 24, 30),
-        );
+        painter.rect_filled(icon_rect, Rounding::same(12.0), ASTRAL_SURFACE_4);
         painter.rect_stroke(
             icon_rect,
             Rounding::same(12.0),
-            Stroke::new(1.0, theme::border()),
+            Stroke::new(1.0, ASTRAL_SURFACE_5),
         );
         let mut painted = false;
         if let Some(path) = app.create.icon_path.clone() {
@@ -7882,16 +7878,13 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
             }
         }
         if !painted {
-            match app.create.icon_seed {
-                Some(seed) => paint_thumb(&painter, icon_rect.shrink(6.0), seed),
-                None => paint_icon(
-                    &painter,
-                    icon_rect.shrink(21.0),
-                    Icon::Cube,
-                    theme::text(),
-                    1.4,
-                ),
-            }
+            paint_astral_icon(
+                app,
+                ui,
+                Rect::from_center_size(icon_rect.center(), vec2(40.0, 40.0)),
+                AstralIcon::CubeWire,
+                ASTRAL_PRIMARY,
+            );
         }
 
         ui.add_space(12.0);
@@ -7906,29 +7899,6 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
                 app.create.icon_picker = false;
             }
         });
-    });
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for index in 0..8u64 {
-            let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-            paint_thumb(ui.painter(), rect, index);
-            if app.create.icon_seed == Some(index) && app.create.icon_path.is_none() {
-                ui.painter().rect_stroke(
-                    rect.expand(2.0),
-                    Rounding::same(10.0),
-                    Stroke::new(1.8, theme::accent()),
-                );
-            }
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if resp.clicked() {
-                app.create.icon_seed = Some(index);
-                app.create.icon_path = None;
-                app.create.icon_picker = false;
-            }
-        }
     });
 }
 
@@ -10315,10 +10285,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
     let icon_texture = icon_path
         .as_deref()
         .and_then(|path| app.texture_for(&ctx, path));
-    let icon_seed = app
-        .instance_draft
-        .as_ref()
-        .and_then(|draft| draft.icon_seed);
+    let cube_icon = astral_icon_texture(app, &ctx, AstralIcon::CubeWire);
     let global_memory = app.data.memory_mb;
     let global_java = app.java.clone();
     let Some(draft) = app.instance_draft.as_mut() else {
@@ -10338,11 +10305,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             ui.horizontal(|ui| {
                 let (icon_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
                 let painter = ui.painter().clone();
-                painter.rect_filled(icon_rect, Rounding::same(12.0), theme::card());
+                painter.rect_filled(icon_rect, Rounding::same(12.0), ASTRAL_SURFACE_4);
                 painter.rect_stroke(
                     icon_rect,
                     Rounding::same(12.0),
-                    Stroke::new(1.0, theme::border()),
+                    Stroke::new(1.0, ASTRAL_SURFACE_5),
                 );
                 if let Some(texture) = icon_texture {
                     painter.image(
@@ -10351,16 +10318,13 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
-                } else if let Some(seed) = icon_seed {
-                    paint_thumb(&painter, icon_rect.shrink(4.0), seed);
-                } else {
-                    paint_icon(
-                        &painter,
-                        icon_rect.shrink(21.0),
-                        Icon::Cube,
-                        theme::text(),
-                        1.4,
-                    );
+                } else if let Some(texture) = cube_icon {
+                    egui::Image::new(egui::load::SizedTexture::new(texture, vec2(40.0, 40.0)))
+                        .tint(ASTRAL_PRIMARY)
+                        .paint_at(
+                            ui,
+                            Rect::from_center_size(icon_rect.center(), vec2(40.0, 40.0)),
+                        );
                 }
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
@@ -10378,25 +10342,6 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                         draft.icon_seed = None;
                     }
                 });
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                for index in 0..8u64 {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-                    paint_thumb(ui.painter(), rect, index);
-                    if draft.icon_seed == Some(index) && draft.icon_path.is_none() {
-                        ui.painter().rect_stroke(
-                            rect.expand(2.0),
-                            Rounding::same(10.0),
-                            Stroke::new(1.8, theme::accent()),
-                        );
-                    }
-                    if resp.clicked() {
-                        draft.icon_seed = Some(index);
-                        draft.icon_path = None;
-                    }
-                }
             });
             ui.add_space(16.0);
             field_label(ui, tr("Name"));
@@ -12542,10 +12487,6 @@ fn short_path(path: &std::path::Path) -> String {
     parts.join("\\")
 }
 
-fn instance_seed(inst: &Instance) -> u64 {
-    inst.icon_seed.unwrap_or_else(|| seed(&inst.id))
-}
-
 fn paint_instance_icon(
     app: &mut App,
     ui: &Ui,
@@ -12589,7 +12530,20 @@ fn paint_instance_icon_styled(
             return;
         }
     }
-    paint_thumb_rounded(painter, rect, instance_seed(inst), rounding);
+    painter.rect_filled(rect, Rounding::same(rounding), ASTRAL_SURFACE_4);
+    if let Some(border) = border {
+        painter.rect_stroke(rect, Rounding::same(rounding), Stroke::new(1.0, border));
+    }
+    paint_astral_icon(
+        app,
+        ui,
+        Rect::from_center_size(
+            rect.center(),
+            vec2(rect.width() * 0.62, rect.height() * 0.62),
+        ),
+        AstralIcon::CubeWire,
+        ASTRAL_PRIMARY,
+    );
 }
 
 fn seed(text: &str) -> u64 {

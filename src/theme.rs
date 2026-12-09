@@ -475,6 +475,13 @@ pub fn install_style(ctx: &egui::Context) {
     style.visuals.widgets.open.bg_stroke = Stroke::new(1.0, border());
     style.visuals.widgets.open.rounding = Rounding::same(8.0);
 
+    // Do not grow widgets on hover/press; only their colors change.
+    style.visuals.widgets.noninteractive.expansion = 0.0;
+    style.visuals.widgets.inactive.expansion = 0.0;
+    style.visuals.widgets.hovered.expansion = 0.0;
+    style.visuals.widgets.active.expansion = 0.0;
+    style.visuals.widgets.open.expansion = 0.0;
+
     style.spacing.item_spacing = egui::vec2(8.0, 7.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     style.spacing.interact_size.y = 32.0;
