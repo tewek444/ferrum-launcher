@@ -810,6 +810,7 @@ impl App {
         self.create.icon_picker = false;
         self.create.icon_path = None;
         self.create.icon_seed = None;
+        self.create.name.clear();
         self.create.error = None;
         self.account_menu = false;
         self.fetch_loader_versions();
@@ -1283,11 +1284,26 @@ impl App {
         self.save();
     }
 
+    pub fn create_name_hint(&self) -> String {
+        let mc = self.create.mc.trim();
+        if mc.is_empty() {
+            return String::new();
+        }
+        if self.create.loader == Loader::Vanilla {
+            mc.to_owned()
+        } else {
+            format!("{mc} {}", self.create.loader.name())
+        }
+    }
+
     pub fn create_instance(&mut self) {
         self.create.error = None;
-        let name = self.create.name.trim().to_owned();
+        let mut name = self.create.name.trim().to_owned();
         if name.is_empty() {
-            self.create.error = Some("Give the instance a name".to_owned());
+            name = self.create_name_hint();
+        }
+        if name.is_empty() {
+            self.create.error = Some(tr("Give the instance a name").to_owned());
             return;
         }
         if name.chars().count() > 48 {
@@ -1322,11 +1338,12 @@ impl App {
         self.data.instances.push(inst);
         self.save();
         self.previous_page = None;
-        self.selected = Some(id);
+        self.selected = Some(id.clone());
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
         self.reset_instance_view();
-        self.notify(tr("Instance created — press Play to install it"));
+        self.notify(tr("Instance created — downloading files"));
+        self.start_install(&id, false);
     }
 
     pub fn on_mc_changed(&mut self) {

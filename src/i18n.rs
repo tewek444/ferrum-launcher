@@ -476,6 +476,10 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
                 "Instance created — press Play to install it",
                 "Инстанс создан — нажми Play, чтобы установить",
             ),
+            (
+                "Instance created — downloading files",
+                "Инстанс создан — скачиваю файлы",
+            ),
             ("Instance duplicated", "Инстанс дублирован"),
             ("Instance deleted", "Инстанс удалён"),
             (

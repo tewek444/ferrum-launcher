@@ -26,9 +26,9 @@ impl Loader {
     pub fn all() -> [Loader; 5] {
         [
             Loader::Vanilla,
-            Loader::Forge,
-            Loader::NeoForge,
             Loader::Fabric,
+            Loader::NeoForge,
+            Loader::Forge,
             Loader::Quilt,
         ]
     }
@@ -493,6 +493,7 @@ pub fn is_valid_username(name: &str) -> bool {
 }
 
 pub fn open_folder(path: &Path) {
+    let _ = std::fs::create_dir_all(path);
     #[cfg(windows)]
     {
         let _ = std::process::Command::new("explorer.exe").arg(path).spawn();

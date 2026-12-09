@@ -1365,7 +1365,7 @@ pub fn required_java(mc: &str) -> u32 {
     let mut parts = mc.split('.');
     let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(1);
     if major >= 26 {
-        return 21;
+        return 25;
     }
     let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let patch: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);

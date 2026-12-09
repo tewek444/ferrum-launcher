@@ -7669,10 +7669,11 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                         ui.add_space(12.0);
 
                         field_label(ui, tr("Name"));
+                        let name_hint = app.create_name_hint();
                         ui.add_sized(
                             [ui.available_width(), 36.0],
                             egui::TextEdit::singleline(&mut app.create.name)
-                                .hint_text(tr("My Minecraft instance"))
+                                .hint_text(name_hint)
                                 .vertical_align(Align::Center)
                                 .margin(Margin::symmetric(10.0, 8.0)),
                         );
