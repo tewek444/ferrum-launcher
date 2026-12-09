@@ -326,9 +326,9 @@ impl Default for CreateForm {
         Self {
             name: String::new(),
             mc: "1.21.11".to_owned(),
-            loader: Loader::Forge,
+            loader: Loader::Fabric,
             loader_version: String::new(),
-            version_mode: VersionMode::Latest,
+            version_mode: VersionMode::Stable,
             icon_seed: None,
             icon_path: None,
             icon_picker: false,
@@ -811,6 +811,9 @@ impl App {
         self.create.icon_path = None;
         self.create.icon_seed = None;
         self.create.name.clear();
+        self.create.loader = Loader::Fabric;
+        self.create.version_mode = VersionMode::Stable;
+        self.create.loader_version.clear();
         self.create.error = None;
         self.account_menu = false;
         self.fetch_loader_versions();
