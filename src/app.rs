@@ -324,7 +324,7 @@ pub struct InstanceSettingsDraft {
 impl Default for CreateForm {
     fn default() -> Self {
         Self {
-            name: crate::i18n::tr("New instance").to_owned(),
+            name: String::new(),
             mc: "1.21.11".to_owned(),
             loader: Loader::Forge,
             loader_version: String::new(),
