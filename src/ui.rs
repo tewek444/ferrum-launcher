@@ -4084,7 +4084,246 @@ fn astral_toolbar_button(ui: &mut Ui, label: &str, icon: Icon, primary: bool) ->
     resp
 }
 
+fn horizon_content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    app.ensure_horizon_index();
+
+    ui.horizontal(|ui| {
+        let search_w = (ui.available_width() - 430.0).max(160.0);
+        ui.add_sized(
+            [search_w, 34.0],
+            egui::TextEdit::singleline(&mut app.horizon_query)
+                .hint_text(tr("Search Horizon mods"))
+                .vertical_align(Align::Center)
+                .margin(Margin::symmetric(10.0, 8.0)),
+        );
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (key, label) in [
+            ("all", tr("All")),
+            ("mod", tr("Mods")),
+            ("resourcepack", tr("Resource packs")),
+            ("shader", tr("Shaders")),
+        ] {
+            if chip(ui, label, app.horizon_kind == key).clicked() {
+                app.horizon_kind = key.to_owned();
+            }
+        }
+        if ui.button(tr("Open mods folder")).clicked() {
+            open_folder(&crate::horizon_mods::mods_dir(&app.paths.instance_dir(inst)));
+        }
+    });
+    ui.add_space(8.0);
+
+    if app.horizon_index_loading {
+        ui.label(
+            RichText::new(tr("Loading Horizon mods…"))
+                .font(theme::regular_font(12.5))
+                .color(theme::muted()),
+        );
+        return;
+    }
+    if let Some(error) = app.horizon_index_error.clone() {
+        ui.label(
+            RichText::new(error)
+                .font(theme::regular_font(12.0))
+                .color(theme::red()),
+        );
+        if ui.button(tr("Retry")).clicked() {
+            app.reload_horizon_index();
+        }
+        return;
+    }
+    let Some(index) = app.horizon_index.clone() else {
+        return;
+    };
+
+    let query = app.horizon_query.trim().to_lowercase();
+    let kind = app.horizon_kind.clone();
+    let mut projects: Vec<crate::horizon_mods::HorizonProject> = index
+        .projects
+        .into_iter()
+        .filter(|project| project.latest().is_some())
+        .filter(|project| match kind.as_str() {
+            "mod" => project.kind == "mod",
+            "resourcepack" => project.kind == "resourcepack",
+            "shader" => matches!(project.kind.as_str(), "shader" | "shaderpack"),
+            _ => matches!(
+                project.kind.as_str(),
+                "mod" | "native-mod" | "resourcepack" | "shader" | "shaderpack"
+            ),
+        })
+        .filter(|project| {
+            query.is_empty()
+                || project.name.to_lowercase().contains(&query)
+                || project.summary.to_lowercase().contains(&query)
+        })
+        .collect();
+    projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    app.ensure_horizon_icons(&projects);
+
+    let inst_dir = app.paths.instance_dir(inst);
+    let enabled = crate::horizon_mods::enabled_ids(&inst_dir);
+
+    if projects.is_empty() {
+        ui.label(
+            RichText::new(tr("Nothing matches your search"))
+                .font(theme::regular_font(12.5))
+                .color(theme::muted()),
+        );
+        return;
+    }
+
+    if projects.iter().any(|project| project.kind == "native-mod") {
+        ui.label(
+            RichText::new(tr(
+                "Native mods are listed, but they need Horizon's launcher to build them.",
+            ))
+            .font(theme::regular_font(11.0))
+            .color(theme::dim()),
+        );
+        ui.add_space(4.0);
+    }
+
+    ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            for project in &projects {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 78.0), Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(rect, Rounding::same(10.0), theme::card());
+                painter.rect_stroke(
+                    rect,
+                    Rounding::same(10.0),
+                    Stroke::new(1.0, theme::border_soft()),
+                );
+
+                let icon_rect =
+                    Rect::from_min_size(pos2(rect.left() + 14.0, rect.center().y - 23.0), vec2(46.0, 46.0));
+                let texture = project
+                    .icon
+                    .as_deref()
+                    .and_then(|url| app.icon_texture_for(ui.ctx(), url));
+                if let Some(texture) = texture {
+                    painter.rect_filled(icon_rect, Rounding::same(8.0), ASTRAL_SURFACE_4);
+                    egui::Image::new(egui::load::SizedTexture::new(texture, icon_rect.size()))
+                        .rounding(Rounding::same(8.0))
+                        .paint_at(ui, icon_rect);
+                } else {
+                    painter.rect_filled(icon_rect, Rounding::same(8.0), ASTRAL_SURFACE_4);
+                    paint_astral_icon(
+                        app,
+                        ui,
+                        Rect::from_center_size(icon_rect.center(), vec2(24.0, 24.0)),
+                        AstralIcon::CubeWire,
+                        ASTRAL_PRIMARY,
+                    );
+                }
+
+                let text_x = icon_rect.right() + 12.0;
+                let text_clip = Rect::from_min_max(
+                    pos2(text_x, rect.top() + 10.0),
+                    pos2(rect.right() - 240.0, rect.bottom() - 8.0),
+                );
+                let clipped = painter.with_clip_rect(text_clip);
+                clipped.text(
+                    pos2(text_x, rect.top() + 18.0),
+                    Align2::LEFT_CENTER,
+                    &project.name,
+                    theme::semi_font(14.0),
+                    theme::text(),
+                );
+                let meta = match project.latest() {
+                    Some(version) => format!("{} · {}", project.kind_label(), version.version),
+                    None => project.kind_label().to_string(),
+                };
+                clipped.text(
+                    pos2(text_x, rect.top() + 36.0),
+                    Align2::LEFT_CENTER,
+                    meta,
+                    theme::regular_font(11.0),
+                    theme::muted(),
+                );
+                clipped.text(
+                    pos2(text_x, rect.top() + 55.0),
+                    Align2::LEFT_CENTER,
+                    &project.summary,
+                    theme::regular_font(11.0),
+                    theme::dim(),
+                );
+
+                let installed = crate::horizon_mods::is_file_installed(&inst_dir, project);
+                let busy = app.horizon_installing.as_deref() == Some(project.id.as_str());
+                let toggle_rect = Rect::from_center_size(
+                    pos2(rect.right() - 152.0, rect.center().y),
+                    vec2(104.0, 32.0),
+                );
+                let action_rect = Rect::from_center_size(
+                    pos2(rect.right() - 68.0, rect.center().y),
+                    vec2(96.0, 34.0),
+                );
+
+                if let Some(_reason) = project.unsupported_reason() {
+                    ui.painter().text(
+                        pos2(action_rect.center().x, action_rect.center().y),
+                        Align2::CENTER_CENTER,
+                        tr("Unavailable"),
+                        theme::regular_font(12.0),
+                        theme::dim(),
+                    );
+                } else if installed {
+                    let is_on = enabled.contains(&project.id);
+                    if project.kind == "mod"
+                        && secondary_button_at(
+                            ui,
+                            toggle_rect,
+                            if is_on { tr("Disable") } else { tr("Enable") },
+                        )
+                        .clicked()
+                    {
+                        app.set_horizon_mod_enabled(&inst.id, &project.id, !is_on);
+                    }
+                    ui.painter().text(
+                        pos2(action_rect.center().x, action_rect.center().y),
+                        Align2::CENTER_CENTER,
+                        tr("Installed"),
+                        theme::regular_font(12.0),
+                        theme::muted(),
+                    );
+                } else if busy {
+                    ui.painter().text(
+                        pos2(action_rect.center().x, action_rect.center().y),
+                        Align2::CENTER_CENTER,
+                        tr("Installing…"),
+                        theme::regular_font(12.0),
+                        theme::muted(),
+                    );
+                } else if accent_button_at(
+                    ui,
+                    action_rect,
+                    tr("Install"),
+                    true,
+                    theme::accent(),
+                    theme::on_accent(),
+                    Some(("horizon_install", project.id.as_str())),
+                )
+                .clicked()
+                {
+                    app.install_horizon_project(&inst.id, &project.id);
+                }
+            }
+            ui.add_space(8.0);
+        });
+}
+
 fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    if inst.loader.is_horizon() {
+        horizon_content_tab(app, ui, inst);
+        return;
+    }
+
     let query = app.mod_search.trim().to_lowercase();
     app.ensure_content_cache(inst);
     let content_count = app

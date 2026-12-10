@@ -438,6 +438,12 @@ pub enum Event {
         seq: u64,
         result: Result<Vec<crate::modrinth::Version>, String>,
     },
+    HorizonIndex(Result<crate::horizon_mods::HorizonIndex, String>),
+    HorizonInstalled {
+        instance_id: String,
+        project_id: String,
+        result: Result<String, String>,
+    },
     GameLaunched {
         id: String,
         seq: u64,
@@ -514,6 +520,12 @@ pub struct App {
     pub content_icons_pending: HashSet<String>,
     pub content_meta_pending: HashSet<String>,
     pub content_version_picker: Option<ContentVersionPicker>,
+    pub horizon_index: Option<crate::horizon_mods::HorizonIndex>,
+    pub horizon_index_loading: bool,
+    pub horizon_index_error: Option<String>,
+    pub horizon_query: String,
+    pub horizon_kind: String,
+    pub horizon_installing: Option<String>,
     pub content_menu: Option<ContentMenuState>,
     pub content_delete: Option<ContentDeleteRequest>,
     pub content_cache: Option<Arc<ContentCache>>,
@@ -675,6 +687,12 @@ impl App {
             content_icons_pending: HashSet::new(),
             content_meta_pending: HashSet::new(),
             content_version_picker: None,
+            horizon_index: None,
+            horizon_index_loading: false,
+            horizon_index_error: None,
+            horizon_query: String::new(),
+            horizon_kind: "all".to_owned(),
+            horizon_installing: None,
             content_menu: None,
             content_delete: None,
             content_cache: None,
@@ -872,6 +890,10 @@ impl App {
         if urls.is_empty() {
             return;
         }
+        self.queue_content_icons(urls);
+    }
+
+    fn queue_content_icons(&mut self, urls: Vec<String>) {
         for url in &urls {
             self.content_icons_pending.insert(url.clone());
         }
@@ -884,6 +906,103 @@ impl App {
                 let _ = tx.send(Event::ContentIcon { url, path });
             }
         });
+    }
+
+    pub fn ensure_horizon_icons(
+        &mut self,
+        projects: &[crate::horizon_mods::HorizonProject],
+    ) {
+        let mut urls = Vec::new();
+        for project in projects {
+            let Some(url) = project.icon.as_deref() else {
+                continue;
+            };
+            if self.content_icons.contains_key(url) || self.content_icons_pending.contains(url) {
+                continue;
+            }
+            if !urls.iter().any(|existing: &String| existing.as_str() == url) {
+                urls.push(url.to_owned());
+            }
+        }
+        if !urls.is_empty() {
+            self.queue_content_icons(urls);
+        }
+    }
+
+    pub fn ensure_horizon_index(&mut self) {
+        if self.horizon_index.is_some() || self.horizon_index_loading {
+            return;
+        }
+        self.horizon_index_loading = true;
+        self.horizon_index_error = None;
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::horizon_mods::fetch(&http);
+            let _ = tx.send(Event::HorizonIndex(result));
+        });
+    }
+
+    pub fn reload_horizon_index(&mut self) {
+        self.horizon_index = None;
+        self.horizon_index_loading = false;
+        self.horizon_index_error = None;
+        self.ensure_horizon_index();
+    }
+
+    pub fn install_horizon_project(&mut self, instance_id: &str, project_id: &str) {
+        if self.horizon_installing.is_some() {
+            self.notify(tr("Another installation is already running"));
+            return;
+        }
+        let Some(inst) = self.data.instance(instance_id).cloned() else {
+            return;
+        };
+        let Some(project) = self
+            .horizon_index
+            .as_ref()
+            .and_then(|index| index.projects.iter().find(|p| p.id == project_id))
+            .cloned()
+        else {
+            return;
+        };
+        self.horizon_installing = Some(project.id.clone());
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        let tx = self.tx.clone();
+        let instance_id = instance_id.to_owned();
+        let id = project.id.clone();
+        std::thread::spawn(move || {
+            let result = crate::horizon_mods::install(&http, &paths, &inst, &project);
+            let _ = tx.send(Event::HorizonInstalled {
+                instance_id,
+                project_id: id,
+                result,
+            });
+        });
+    }
+
+    pub fn set_horizon_mod_enabled(&mut self, instance_id: &str, project_id: &str, enable: bool) {
+        let Some(inst) = self.data.instance(instance_id) else {
+            return;
+        };
+        let dir = self.paths.instance_dir(inst);
+        match crate::horizon_mods::set_enabled(&dir, project_id, enable) {
+            Ok(()) => {
+                let name = self
+                    .horizon_index
+                    .as_ref()
+                    .and_then(|index| index.projects.iter().find(|p| p.id == project_id))
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| project_id.to_owned());
+                self.notify(if enable {
+                    format!("{name}: enabled")
+                } else {
+                    format!("{name}: disabled")
+                });
+            }
+            Err(error) => self.notify_error(error),
+        }
     }
 
     pub fn ensure_content_metadata(
@@ -2706,6 +2825,32 @@ impl App {
                                 Err(error) => picker.error = Some(error),
                             }
                         }
+                    }
+                }
+                Event::HorizonIndex(result) => {
+                    self.horizon_index_loading = false;
+                    match result {
+                        Ok(index) => {
+                            self.horizon_index_error = None;
+                            self.horizon_index = Some(index);
+                        }
+                        Err(error) => {
+                            self.horizon_index_error = Some(error);
+                        }
+                    }
+                }
+                Event::HorizonInstalled {
+                    instance_id,
+                    project_id,
+                    result,
+                } => {
+                    let _ = instance_id;
+                    if self.horizon_installing.as_deref() == Some(project_id.as_str()) {
+                        self.horizon_installing = None;
+                    }
+                    match result {
+                        Ok(name) => self.notify(format!("{name}: installed")),
+                        Err(error) => self.notify_error(error),
                     }
                 }
                 Event::GameLaunched {

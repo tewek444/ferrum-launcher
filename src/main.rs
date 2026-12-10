@@ -3,6 +3,7 @@
 mod app;
 mod content_meta;
 mod curseforge;
+mod horizon_mods;
 mod i18n;
 mod mc;
 mod migrate;
