@@ -1667,6 +1667,10 @@ impl App {
         let Some(inst) = self.data.instance(&instance_id).cloned() else {
             return;
         };
+        if inst.loader.is_horizon() {
+            self.notify(tr("Horizon uses its own mods; Java mods are not supported"));
+            return;
+        }
         let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
         let title = hit.title.clone();
         let key = self.data.curseforge_api_key.clone();
@@ -1726,6 +1730,10 @@ impl App {
         let Some(inst) = self.data.instance(&catalog.instance_id).cloned() else {
             return;
         };
+        if inst.loader.is_horizon() {
+            self.notify(tr("Horizon uses its own mods; Java mods are not supported"));
+            return;
+        }
         let project_type = catalog.project_type.clone();
         let title = view.hit.title.clone();
         let icon = view.hit.icon_url.clone();
@@ -1944,6 +1952,10 @@ impl App {
         let Some(inst) = self.data.instance(&picker.instance_id).cloned() else {
             return;
         };
+        if inst.loader.is_horizon() {
+            self.notify(tr("Horizon uses its own mods; Java mods are not supported"));
+            return;
+        }
         if self.content_busy.is_some() {
             self.notify("Another content install is already running");
             return;

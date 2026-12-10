@@ -364,6 +364,14 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ),
             ("Options for new instances", "Настройки для новых инстансов"),
             ("required by Horizon", "требуется для Horizon"),
+            (
+                "Horizon uses its own mods; Java mods are not supported",
+                "Horizon использует свои моды; Java-моды не поддерживаются",
+            ),
+            (
+                "Horizon is a native build and does not use Java or JVM memory settings.",
+                "Horizon — нативная сборка, ей не нужны Java и настройки памяти JVM.",
+            ),
             ("Default", "По умолчанию"),
             ("From file", "Из файла"),
             ("From instance", "Из инстанса"),

@@ -10131,21 +10131,30 @@ fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
     let Some(current) = app.instance_draft.as_ref().map(|draft| draft.tab) else {
         return;
     };
-    let items = [
-        (InstanceSettingsTab::General, tr("General"), None),
-        (
-            InstanceSettingsTab::JavaMemory,
-            tr("Java & memory"),
-            Some(Icon::Cup),
-        ),
-        (
+    let is_horizon = app
+        .instance_draft
+        .as_ref()
+        .and_then(|draft| app.data.instance(&draft.id))
+        .map(|inst| inst.loader.is_horizon())
+        .unwrap_or(false);
+    let items = {
+        let mut items = vec![(InstanceSettingsTab::General, tr("General"), None)];
+        if !is_horizon {
+            items.push((
+                InstanceSettingsTab::JavaMemory,
+                tr("Java & memory"),
+                Some(Icon::Cup),
+            ));
+        }
+        items.push((
             InstanceSettingsTab::Launch,
             tr("Launch"),
             Some(Icon::Sliders),
-        ),
-        (InstanceSettingsTab::Hooks, tr("Hooks"), Some(Icon::Share)),
-        (InstanceSettingsTab::Danger, tr("Danger"), Some(Icon::Close)),
-    ];
+        ));
+        items.push((InstanceSettingsTab::Hooks, tr("Hooks"), Some(Icon::Share)));
+        items.push((InstanceSettingsTab::Danger, tr("Danger"), Some(Icon::Close)));
+        items
+    };
     ui.add_space(12.0);
     for (tab, label, icon) in items {
         let selected = current == tab;
@@ -10224,6 +10233,12 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
         .as_deref()
         .and_then(|path| app.texture_for(&ctx, path));
     let cube_icon = astral_icon_texture(app, &ctx, AstralIcon::CubeWire);
+    let is_horizon = app
+        .instance_draft
+        .as_ref()
+        .and_then(|draft| app.data.instance(&draft.id))
+        .map(|inst| inst.loader.is_horizon())
+        .unwrap_or(false);
     let global_memory = app.data.memory_mb;
     let global_java = app.java.clone();
     let Some(draft) = app.instance_draft.as_mut() else {
@@ -10322,6 +10337,16 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     .color(theme::text()),
             );
             ui.add_space(14.0);
+            if is_horizon {
+                ui.label(
+                    RichText::new(tr(
+                        "Horizon is a native build and does not use Java or JVM memory settings.",
+                    ))
+                    .font(theme::regular_font(12.0))
+                    .color(theme::muted()),
+                );
+                return action;
+            }
 
             settings_toggle_row(
                 ui,

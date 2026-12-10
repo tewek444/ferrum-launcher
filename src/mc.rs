@@ -1807,11 +1807,11 @@ where
     emit(InstallMsg::Phase(format!("Preparing Java {required}+")));
     let java = ensure_java_runtime(http, paths, required, java_override, emit)?;
 
-    ensure_vanilla(http, paths, &inst.mc, emit)?;
-
     if inst.loader == Loader::Horizon {
         return install_horizon(http, paths, inst, &java, emit);
     }
+
+    ensure_vanilla(http, paths, &inst.mc, emit)?;
 
     let version_id = match inst.loader {
         Loader::Vanilla => inst.mc.clone(),
