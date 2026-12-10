@@ -493,9 +493,38 @@ pub fn install_style(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(8.0, 7.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     style.spacing.interact_size.y = 32.0;
-    style.spacing.scroll.bar_width = 8.0;
-    style.spacing.scroll.bar_inner_margin = 2.0;
-    style.spacing.scroll.floating = true;
+
+    // One scrollbar style everywhere: 8 px, floating (overlays the content),
+    // always visible. The old thin 2 px floating bar is gone.
+    let mix = |fg: Color32, alpha: f32| {
+        let base = bg();
+        let channel =
+            |f: u8, b: u8| (f as f32 * alpha + b as f32 * (1.0 - alpha)).round() as u8;
+        Color32::from_rgb(
+            channel(fg.r(), base.r()),
+            channel(fg.g(), base.g()),
+            channel(fg.b(), base.b()),
+        )
+    };
+    let scroll = &mut style.spacing.scroll;
+    *scroll = egui::style::ScrollStyle::solid();
+    scroll.floating = true;
+    scroll.floating_width = 8.0;
+    scroll.floating_allocated_width = 0.0;
+    scroll.bar_width = 8.0;
+    scroll.handle_min_length = 28.0;
+    scroll.bar_inner_margin = 3.0;
+    scroll.bar_outer_margin = 2.0;
+    scroll.dormant_handle_opacity = 1.0;
+    scroll.active_handle_opacity = 1.0;
+    scroll.interact_handle_opacity = 1.0;
+    scroll.dormant_background_opacity = 1.0;
+    scroll.active_background_opacity = 1.0;
+    scroll.interact_background_opacity = 1.0;
+    style.visuals.extreme_bg_color = mix(card(), 0.55);
+    style.visuals.widgets.inactive.bg_fill = mix(muted(), 0.32);
+    style.visuals.widgets.hovered.bg_fill = mix(muted(), 0.5);
+    style.visuals.widgets.active.bg_fill = mix(muted(), 0.68);
 
     style.text_styles = [
         (

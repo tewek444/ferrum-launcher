@@ -323,10 +323,13 @@ fn page_scroll_handle_active() -> Color32 {
 fn page_scroll_style(base: &egui::Style) -> egui::Style {
     let mut style = base.clone();
     style.spacing.scroll = egui::style::ScrollStyle::solid();
+    style.spacing.scroll.floating = true;
+    style.spacing.scroll.floating_width = 8.0;
+    style.spacing.scroll.floating_allocated_width = 0.0;
     style.spacing.scroll.bar_width = 8.0;
     style.spacing.scroll.handle_min_length = 28.0;
     style.spacing.scroll.bar_inner_margin = 3.0;
-    style.spacing.scroll.bar_outer_margin = 3.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
     style.spacing.scroll.dormant_handle_opacity = 1.0;
     style.spacing.scroll.active_handle_opacity = 1.0;
     style.spacing.scroll.interact_handle_opacity = 1.0;
@@ -337,22 +340,6 @@ fn page_scroll_style(base: &egui::Style) -> egui::Style {
     style.visuals.widgets.inactive.bg_fill = page_scroll_handle();
     style.visuals.widgets.hovered.bg_fill = page_scroll_handle_hover();
     style.visuals.widgets.active.bg_fill = page_scroll_handle_active();
-    style
-}
-
-fn page_scroll_style_float(base: &egui::Style) -> egui::Style {
-    let mut style = page_scroll_style(base);
-    // Overlay the bar so it never takes width away from the page content.
-    style.spacing.scroll.floating = true;
-    style.spacing.scroll.floating_width = 8.0;
-    style.spacing.scroll.floating_allocated_width = 0.0;
-    style.spacing.scroll.bar_outer_margin = 2.0;
-    style.spacing.scroll.dormant_handle_opacity = 1.0;
-    style.spacing.scroll.active_handle_opacity = 1.0;
-    style.spacing.scroll.interact_handle_opacity = 1.0;
-    style.spacing.scroll.dormant_background_opacity = 1.0;
-    style.spacing.scroll.active_background_opacity = 1.0;
-    style.spacing.scroll.interact_background_opacity = 1.0;
     style
 }
 
@@ -3594,7 +3581,7 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
         return;
     }
 
-    ui.set_style(page_scroll_style_float(&normal_style));
+    ui.set_style(page_scroll_style(&normal_style));
     let scroll_id = (
         "instance_page_scroll",
         app.selected_instance()
@@ -6823,7 +6810,9 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
 
             let area =
                 Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
-            let gutter = ui.style().spacing.scroll.allocated_width();
+            // Floating bars overlay the content, so the console frame uses a
+            // fixed inset: inner margin (3) + bar width (8) + outer margin (2).
+            let gutter = 13.0;
             let band = page_scroll_track();
             let line = Stroke::new(1.0, theme::border());
             let fab_center = pos2(
@@ -6954,104 +6943,93 @@ fn logs_actions_overlay(
         (SvgIcon::Eraser, tr("Clear console"), 240.0, "clear"),
         (SvgIcon::ArrowDown, tr("Scroll to bottom"), 270.0, "bottom"),
     ];
-    let box_size = 156.0;
-    let origin = fab_center - vec2(box_size, box_size);
-    let area_size = vec2(box_size + fab_radius + 8.0, box_size + fab_radius + 8.0);
-    // Keep the fan clear of both scrollbar rails.
     let fan_center = fab_center;
     let mut clicked: Option<&str> = None;
     let mut fab_clicked = false;
     let mut hit_rects: Vec<Rect> = Vec::new();
 
-    egui::Area::new(Id::new(("logs_fab_area", inst.id.as_str())))
-        .order(egui::Order::Foreground)
-        .fixed_pos(origin)
-        .show(&ctx, |ui| {
-            ui.set_min_size(area_size);
-            for (index, (icon, label, angle, id)) in actions.iter().enumerate() {
-                let local = ((anim - index as f32 * 0.13) / 0.61).clamp(0.0, 1.0);
-                let reveal = local * local * (3.0 - 2.0 * local);
-                if reveal <= 0.01 {
-                    continue;
-                }
-                let radians = angle.to_radians();
-                let direction = vec2(radians.cos(), radians.sin());
-                let center = fan_center + direction * (24.0 + reveal * 52.0);
-                let scale = 0.65 + 0.35 * reveal;
-                let radius = 17.0 * scale;
-                let rect = Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
-                let response = ui
-                    .interact(
-                        rect,
-                        Id::new(("logs_fab_action", inst.id.as_str(), *id)),
-                        Sense::click(),
-                    )
-                    .on_hover_text(*label);
-                let hovered = response.hovered();
-                let fill = if hovered {
-                    theme::card_hover()
-                } else {
-                    theme::card()
-                };
-                let icon_color = theme::text();
-                let painter = ui.painter();
-                painter.circle_filled(center, radius, fill.gamma_multiply(reveal));
-                painter.circle_stroke(
-                    center,
-                    radius,
-                    Stroke::new(1.0, theme::border().gamma_multiply(reveal)),
-                );
-                paint_svg_in_painter(
-                    app,
-                    painter,
-                    Rect::from_center_size(center, vec2(16.0 * scale, 16.0 * scale)),
-                    *icon,
-                    icon_color.gamma_multiply(reveal),
-                );
-                if hovered {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if response.clicked() {
-                    clicked = Some(*id);
-                }
-                hit_rects.push(rect);
-            }
+    for (index, (icon, label, angle, id)) in actions.iter().enumerate() {
+        let local = ((anim - index as f32 * 0.13) / 0.61).clamp(0.0, 1.0);
+        let reveal = local * local * (3.0 - 2.0 * local);
+        if reveal <= 0.01 {
+            continue;
+        }
+        let radians = angle.to_radians();
+        let direction = vec2(radians.cos(), radians.sin());
+        let center = fan_center + direction * (24.0 + reveal * 52.0);
+        let scale = 0.65 + 0.35 * reveal;
+        let radius = 17.0 * scale;
+        let rect = Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
+        let response = ui
+            .interact(
+                rect,
+                Id::new(("logs_fab_action", inst.id.as_str(), *id)),
+                Sense::click(),
+            )
+            .on_hover_text(*label);
+        let hovered = response.hovered();
+        let fill = if hovered {
+            theme::card_hover()
+        } else {
+            theme::card()
+        };
+        let icon_color = theme::text();
+        let painter = ui.painter();
+        painter.circle_filled(center, radius, fill.gamma_multiply(reveal));
+        painter.circle_stroke(
+            center,
+            radius,
+            Stroke::new(1.0, theme::border().gamma_multiply(reveal)),
+        );
+        paint_svg_in_painter(
+            app,
+            painter,
+            Rect::from_center_size(center, vec2(16.0 * scale, 16.0 * scale)),
+            *icon,
+            icon_color.gamma_multiply(reveal),
+        );
+        if hovered {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            clicked = Some(*id);
+        }
+        hit_rects.push(rect);
+    }
 
-            let fab_rect =
-                Rect::from_center_size(fab_center, vec2(fab_radius * 2.0, fab_radius * 2.0));
-            let fab = ui
-                .interact(
-                    fab_rect,
-                    Id::new(("logs_fab", inst.id.as_str())),
-                    Sense::click(),
-                )
-                .on_hover_text(if open { tr("Close") } else { tr("Console actions") });
-            let hovered = fab.hovered();
-            let painter = ui.painter();
-            painter.circle_filled(
-                fab_center,
-                fab_radius,
-                if hovered {
-                    page_scroll_handle_hover()
-                } else {
-                    page_scroll_handle()
-                },
-            );
-            paint_svg_in_painter(
-                app,
-                painter,
-                Rect::from_center_size(fab_center, vec2(14.0, 14.0)),
-                if open { SvgIcon::X } else { SvgIcon::Plus },
-                theme::text(),
-            );
-            if hovered {
-                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if fab.clicked() {
-                fab_clicked = true;
-            }
-            hit_rects.push(fab_rect);
-        });
+    let fab_rect = Rect::from_center_size(fab_center, vec2(fab_radius * 2.0, fab_radius * 2.0));
+    let fab = ui
+        .interact(
+            fab_rect,
+            Id::new(("logs_fab", inst.id.as_str())),
+            Sense::click(),
+        )
+        .on_hover_text(if open { tr("Close") } else { tr("Console actions") });
+    let hovered = fab.hovered();
+    let painter = ui.painter();
+    painter.circle_filled(
+        fab_center,
+        fab_radius,
+        if hovered {
+            page_scroll_handle_hover()
+        } else {
+            page_scroll_handle()
+        },
+    );
+    paint_svg_in_painter(
+        app,
+        painter,
+        Rect::from_center_size(fab_center, vec2(14.0, 14.0)),
+        if open { SvgIcon::X } else { SvgIcon::Plus },
+        theme::text(),
+    );
+    if hovered {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if fab.clicked() {
+        fab_clicked = true;
+    }
+    hit_rects.push(fab_rect);
 
     if fab_clicked {
         app.logs_fab_open = !open;
