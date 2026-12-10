@@ -1353,7 +1353,7 @@ fn instance_card(app: &mut App, ui: &mut Ui, inst: &Instance) {
             theme::accent()
         },
         if running {
-            Color32::WHITE
+            Color32::BLACK
         } else {
             theme::on_accent()
         },
@@ -3639,7 +3639,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 vec2(button_w, 34.0),
             );
             let (label, fill, fg, enabled) = if running {
-                (tr("■  Stop"), theme::stop(), Color32::WHITE, true)
+                (tr("■  Stop"), theme::stop(), Color32::BLACK, true)
             } else if installing {
                 (
                     tr("Installing…"),
@@ -5640,7 +5640,7 @@ fn files_danger_button(ui: &mut Ui, label: &str) -> Response {
         + 34.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width.max(80.0), 34.0), Sense::click());
     let fill = if resp.hovered() {
-        Color32::from_rgb(255, 120, 120)
+        theme::stop_hover()
     } else {
         theme::red()
     };
@@ -5650,7 +5650,7 @@ fn files_danger_button(ui: &mut Ui, label: &str) -> Response {
         Align2::CENTER_CENTER,
         label,
         theme::semi_font(12.5),
-        Color32::WHITE,
+        Color32::BLACK,
     );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -6247,12 +6247,12 @@ fn server_controls(
         )
     } else if app.server_stop_at.is_some() {
         if waiting >= 5.0 {
-            (tr("Kill"), theme::stop(), Color32::WHITE, true)
+            (tr("Kill"), theme::stop(), Color32::BLACK, true)
         } else {
             (tr("Stopping…"), theme::card_active(), theme::muted(), false)
         }
     } else {
-        (tr("Stop"), theme::stop(), Color32::WHITE, true)
+        (tr("Stop"), theme::stop(), Color32::BLACK, true)
     };
     if server_small_button(
         ui,
@@ -8659,7 +8659,7 @@ fn content_delete_overlay(app: &mut App, ctx: &egui::Context) {
                     tr("Delete"),
                     true,
                     theme::red(),
-                    Color32::WHITE,
+                    Color32::BLACK,
                     Some(("confirm_content_delete", "")),
                 )
                 .clicked()
@@ -10608,7 +10608,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     tr("Delete instance"),
                     true,
                     theme::red(),
-                    Color32::WHITE,
+                    Color32::BLACK,
                     Some(("delete_instance", draft.id.as_str())),
                 )
                 .clicked()
@@ -10632,7 +10632,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                         tr("Yes, delete forever"),
                         true,
                         theme::red(),
-                        Color32::WHITE,
+                        Color32::BLACK,
                         Some(("confirm_delete", draft.id.as_str())),
                     )
                     .clicked()
@@ -10758,7 +10758,7 @@ fn accent_button_at(
         } else if fill == theme::stop() {
             theme::stop_hover()
         } else if fill == theme::red() {
-            Color32::from_rgb(255, 120, 120)
+            theme::stop_hover()
         } else {
             fill
         }
