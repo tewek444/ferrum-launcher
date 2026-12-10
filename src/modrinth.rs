@@ -225,10 +225,10 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
                 continue;
             }
             let horizon_id = if horizon {
-                file_name
-                    .split('-')
-                    .next()
-                    .map(str::to_owned)
+                std::path::Path::new(&file_name)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().to_string())
+                    .and_then(|stem| stem.split('-').next().map(str::to_owned))
                     .filter(|id| !id.is_empty())
             } else {
                 None
@@ -245,6 +245,10 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
                 .iter_mut()
                 .find(|entry| entry.file_name == file_name)
             {
+                if entry.project_id != project_id {
+                    entry.project_id = project_id;
+                    changed = true;
+                }
                 if entry.enabled != enabled {
                     entry.enabled = enabled;
                     changed = true;

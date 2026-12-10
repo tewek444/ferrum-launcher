@@ -4978,11 +4978,15 @@ fn content_file_path(
     inst: &Instance,
     entry: &modrinth::ContentEntry,
 ) -> std::path::PathBuf {
-    let folder = match entry.project_type.as_str() {
-        "resourcepack" => "resourcepacks",
-        "shader" => "shaderpacks",
-        "datapack" => "datapacks",
-        _ => "mods",
+    let folder = if inst.loader.is_horizon() && entry.project_type == "mod" {
+        "horizon-mods"
+    } else {
+        match entry.project_type.as_str() {
+            "resourcepack" => "resourcepacks",
+            "shader" => "shaderpacks",
+            "datapack" => "datapacks",
+            _ => "mods",
+        }
     };
     app.paths
         .instance_dir(inst)

@@ -241,6 +241,7 @@ pub fn enabled_ids(inst_dir: &Path) -> HashSet<String> {
 }
 
 pub fn is_project_installed(inst_dir: &Path, id: &str) -> bool {
+    let id = id.to_lowercase();
     let prefix = format!("{id}-");
     for folder in ["horizon-mods", "resourcepacks", "shaderpacks"] {
         let dir = inst_dir.join(folder);
@@ -249,7 +250,11 @@ pub fn is_project_installed(inst_dir: &Path, id: &str) -> bool {
         };
         for entry in read.flatten() {
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with(&prefix) {
+            let stem = Path::new(&name)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or(name.clone());
+            if stem == id || stem.starts_with(&prefix) {
                 return true;
             }
         }

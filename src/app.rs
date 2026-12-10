@@ -757,6 +757,27 @@ impl App {
             return;
         }
         let entries = crate::modrinth::ensure_content_entries(&self.paths, inst);
+        let mut entries = entries;
+        if inst.loader.is_horizon() {
+            self.ensure_horizon_index();
+            if let Some(index) = self.horizon_index.as_ref() {
+                for entry in entries.iter_mut() {
+                    let Some(id) = entry.project_id.strip_prefix("hz:") else {
+                        continue;
+                    };
+                    let Some(project) = index.projects.iter().find(|project| project.id == id)
+                    else {
+                        continue;
+                    };
+                    entry.title = project.name.clone();
+                    entry.icon_url = project.icon.clone();
+                    entry.author = "Horizon".to_owned();
+                    if let Some(version) = project.latest() {
+                        entry.version_number = version.version.clone();
+                    }
+                }
+            }
+        }
         let mut keys = HashSet::with_capacity(entries.len());
         let mut key_index = HashMap::with_capacity(entries.len());
         for (index, entry) in entries.iter().enumerate() {
@@ -2845,6 +2866,7 @@ impl App {
                         Ok(index) => {
                             self.horizon_index_error = None;
                             self.horizon_index = Some(index);
+                            self.invalidate_content_cache();
                             if self
                                 .catalog
                                 .as_ref()
