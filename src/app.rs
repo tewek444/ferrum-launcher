@@ -147,7 +147,6 @@ pub struct ContentCache {
     pub keys: HashSet<String>,
     pub key_index: HashMap<String, usize>,
 }
-
 pub struct ContentVisibleCache {
     pub instance_id: String,
     pub filter: ContentFilter,
@@ -522,6 +521,7 @@ pub struct App {
     pub content_menu: Option<ContentMenuState>,
     pub content_delete: Option<ContentDeleteRequest>,
     pub content_cache: Option<Arc<ContentCache>>,
+    pub content_signature: Option<(String, u64, Instant)>,
     pub content_visible_cache: Option<Arc<ContentVisibleCache>>,
     pub tx: Sender<Event>,
     pub rx: Receiver<Event>,
@@ -686,6 +686,7 @@ impl App {
             content_menu: None,
             content_delete: None,
             content_cache: None,
+            content_signature: None,
             content_visible_cache: None,
             tx,
             rx,
@@ -748,10 +749,32 @@ impl App {
     }
 
     pub fn ensure_content_cache(&mut self, inst: &Instance) {
+        let cached_signature = self
+            .content_signature
+            .as_ref()
+            .filter(|(id, _, _)| id == &inst.id)
+            .map(|(_, signature, _)| *signature);
+        let fresh = self
+            .content_signature
+            .as_ref()
+            .map(|(id, _, at)| {
+                id == &inst.id && at.elapsed() < Duration::from_millis(800)
+            })
+            .unwrap_or(false);
+        let signature = if fresh {
+            cached_signature.unwrap_or_default()
+        } else {
+            let signature = content_signature(inst, &self.paths);
+            self.content_signature =
+                Some((inst.id.clone(), signature, Instant::now()));
+            signature
+        };
         let valid = self
             .content_cache
             .as_ref()
-            .map(|cache| cache.instance_id == inst.id)
+            .map(|cache| {
+                cache.instance_id == inst.id && cached_signature == Some(signature)
+            })
             .unwrap_or(false);
         if valid {
             return;
@@ -796,6 +819,7 @@ impl App {
 
     pub fn invalidate_content_cache(&mut self) {
         self.content_cache = None;
+        self.content_signature = None;
         self.content_visible_cache = None;
     }
 
@@ -3114,6 +3138,45 @@ fn cached_icon_path(paths: &Paths, url: &str) -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+fn content_signature(inst: &Instance, paths: &Paths) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let instance_dir = paths.instance_dir(inst);
+    let folders: &[&str] = if inst.loader.is_horizon() {
+        &["horizon-mods", "resourcepacks", "shaderpacks"]
+    } else {
+        &["mods", "resourcepacks", "shaderpacks", "datapacks"]
+    };
+    for folder in folders {
+        folder.hash(&mut hasher);
+        let Ok(read) = std::fs::read_dir(instance_dir.join(folder)) else {
+            continue;
+        };
+        let mut items: Vec<(String, u64, u64)> = read
+            .flatten()
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let meta = entry.metadata().ok();
+                let len = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+                let modified = meta
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0);
+                (name, len, modified)
+            })
+            .collect();
+        items.sort();
+        items.hash(&mut hasher);
+    }
+    if inst.loader.is_horizon() {
+        if let Ok(text) = std::fs::read_to_string(instance_dir.join("horizon-mods.txt")) {
+            text.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 fn download_icon(http: &Http, paths: &Paths, url: &str) -> Option<String> {

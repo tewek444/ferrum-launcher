@@ -4125,6 +4125,8 @@ fn astral_toolbar_button(ui: &mut Ui, label: &str, icon: Icon, primary: bool) ->
 }
 
 fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs(1));
     let query = app.mod_search.trim().to_lowercase();
     app.ensure_content_cache(inst);
     let content_count = app
