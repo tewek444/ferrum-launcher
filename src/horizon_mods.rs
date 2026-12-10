@@ -3,7 +3,6 @@ use crate::model::{sanitize, Instance, Paths};
 use crate::net::Http;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const INDEX_URL: &str = "https://horizon-rust.github.io/horizon-mods/index.json";
@@ -28,6 +27,8 @@ pub struct HorizonProject {
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
+    pub downloads: u64,
+    #[serde(default)]
     pub versions: Vec<HorizonVersion>,
 }
 
@@ -37,6 +38,8 @@ pub struct HorizonVersion {
     pub version: String,
     #[serde(default)]
     pub game: String,
+    #[serde(default)]
+    pub published: String,
     #[serde(default)]
     pub file: Option<HorizonFile>,
 }
@@ -54,18 +57,6 @@ pub struct HorizonFile {
 }
 
 impl HorizonProject {
-    pub fn kind_label(&self) -> &'static str {
-        match self.kind.as_str() {
-            "mod" => "Mod",
-            "native-mod" => "Native mod",
-            "resourcepack" => "Resource pack",
-            "shader" | "shaderpack" => "Shader pack",
-            "modpack" => "Modpack",
-            "datapack" => "Data pack",
-            _ => "Content",
-        }
-    }
-
     pub fn latest(&self) -> Option<&HorizonVersion> {
         self.versions
             .iter()
@@ -86,6 +77,140 @@ impl HorizonProject {
     }
 }
 
+pub fn project_id_prefix(id: &str) -> String {
+    format!("hz:{id}")
+}
+
+pub fn parse_project_id(project_id: &str) -> Option<&str> {
+    project_id.strip_prefix("hz:")
+}
+
+fn kind_project_type(project: &HorizonProject) -> Option<&'static str> {
+    match project.kind.as_str() {
+        "mod" => Some("mod"),
+        "resourcepack" => Some("resourcepack"),
+        "shader" | "shaderpack" => Some("shader"),
+        _ => None,
+    }
+}
+
+fn hit(project: &HorizonProject) -> crate::modrinth::SearchHit {
+    let latest = project.latest();
+    crate::modrinth::SearchHit {
+        project_id: project_id_prefix(&project.id),
+        slug: project.id.clone(),
+        title: project.name.clone(),
+        description: project.summary.clone(),
+        project_type: kind_project_type(project).unwrap_or("mod").to_owned(),
+        author: String::new(),
+        downloads: project.downloads,
+        follows: 0,
+        categories: Vec::new(),
+        icon_url: project.icon.clone(),
+        versions: latest
+            .map(|version| vec![version.version.clone()])
+            .unwrap_or_default(),
+        date_modified: latest
+            .map(|version| version.published.clone())
+            .unwrap_or_default(),
+        client_side: String::new(),
+        server_side: String::new(),
+    }
+}
+
+pub fn search(
+    index: &HorizonIndex,
+    project_type: &str,
+    query: &str,
+    sort: crate::app::CatalogSort,
+    offset: usize,
+    limit: usize,
+) -> (Vec<crate::modrinth::SearchHit>, u32) {
+    let query = query.trim().to_lowercase();
+    let mut projects: Vec<&HorizonProject> = index
+        .projects
+        .iter()
+        .filter(|project| project.latest().is_some())
+        .filter(|project| kind_project_type(project) == Some(project_type))
+        .filter(|project| {
+            query.is_empty()
+                || project.name.to_lowercase().contains(&query)
+                || project.summary.to_lowercase().contains(&query)
+        })
+        .collect();
+    use crate::app::CatalogSort;
+    match sort {
+        CatalogSort::Downloads => projects.sort_by(|a, b| b.downloads.cmp(&a.downloads)),
+        CatalogSort::Newest | CatalogSort::Updated => projects.sort_by(|a, b| {
+            let a = a.latest().map(|v| v.published.as_str()).unwrap_or("");
+            let b = b.latest().map(|v| v.published.as_str()).unwrap_or("");
+            b.cmp(a)
+        }),
+        CatalogSort::Relevance => {
+            projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        }
+    }
+    let total = projects.len() as u32;
+    let hits = projects
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(hit)
+        .collect();
+    (hits, total)
+}
+
+pub fn project_view(
+    index: &HorizonIndex,
+    id: &str,
+) -> Option<(crate::modrinth::Project, Vec<crate::modrinth::Version>)> {
+    let project = index.projects.iter().find(|project| project.id == id)?;
+    let kind = kind_project_type(project)?;
+    let base = hit(project);
+    let view = crate::modrinth::Project {
+        id: base.project_id.clone(),
+        title: project.name.clone(),
+        icon_url: project.icon.clone(),
+        project_type: kind.to_owned(),
+        description: project.summary.clone(),
+        body: project.summary.clone(),
+        categories: Vec::new(),
+        downloads: project.downloads,
+    };
+    let versions = project
+        .versions
+        .iter()
+        .filter(|version| {
+            version.file.is_some() && (version.game == HORIZON_MC || version.game.is_empty())
+        })
+        .map(|version| {
+            let file = version.file.as_ref().expect("filtered");
+            crate::modrinth::Version {
+                id: format!("hz:{}:{}", project.id, version.version),
+                project_id: base.project_id.clone(),
+                author_id: String::new(),
+                name: version.version.clone(),
+                version_number: version.version.clone(),
+                version_type: "release".to_owned(),
+                game_versions: vec![HORIZON_MC.to_owned()],
+                loaders: vec!["horizon".to_owned()],
+                files: vec![crate::modrinth::VersionFile {
+                    url: file.url.clone(),
+                    filename: file.name.clone(),
+                    primary: true,
+                    size: file.size,
+                    hashes: Default::default(),
+                }],
+                dependencies: Vec::new(),
+                date_published: version.published.clone(),
+                downloads: 0,
+                changelog: None,
+            }
+        })
+        .collect();
+    Some((view, versions))
+}
+
 pub fn fetch(http: &Http) -> Result<HorizonIndex, String> {
     let index: HorizonIndex = http.get_json(INDEX_URL)?;
     if index.schema > 1 {
@@ -96,42 +221,6 @@ pub fn fetch(http: &Http) -> Result<HorizonIndex, String> {
 
 pub fn mods_dir(inst_dir: &Path) -> PathBuf {
     inst_dir.join("horizon-mods")
-}
-
-pub fn enabled_ids(inst_dir: &Path) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    let Ok(text) = std::fs::read_to_string(inst_dir.join("horizon-mods.txt")) else {
-        return ids;
-    };
-    for line in text.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("mod.") else {
-            continue;
-        };
-        let Some((id, value)) = rest.split_once(':') else {
-            continue;
-        };
-        if value.trim().eq_ignore_ascii_case("true") {
-            ids.insert(id.trim().to_owned());
-        }
-    }
-    ids
-}
-
-pub fn is_file_installed(inst_dir: &Path, project: &HorizonProject) -> bool {
-    let Some(version) = project.latest() else {
-        return false;
-    };
-    let Some(file) = version.file.as_ref() else {
-        return false;
-    };
-    let name = sanitize(&file.name);
-    match project.kind.as_str() {
-        "mod" => mods_dir(inst_dir).join(&name).is_file(),
-        "resourcepack" => inst_dir.join("resourcepacks").join(&name).is_file(),
-        "shader" | "shaderpack" => inst_dir.join("shaderpacks").join(&name).is_file(),
-        _ => false,
-    }
 }
 
 pub fn set_enabled(inst_dir: &Path, id: &str, enabled: bool) -> Result<(), String> {
@@ -174,13 +263,20 @@ pub fn install(
     paths: &Paths,
     inst: &Instance,
     project: &HorizonProject,
+    wanted_version: Option<&str>,
 ) -> Result<String, String> {
     if let Some(reason) = project.unsupported_reason() {
         return Err(reason.to_owned());
     }
-    let version = project
-        .latest()
-        .ok_or_else(|| format!("{} has no build for Minecraft {HORIZON_MC}", project.name))?;
+    let version = match wanted_version {
+        Some(wanted) => project
+            .versions
+            .iter()
+            .find(|version| version.version == wanted)
+            .or_else(|| project.latest()),
+        None => project.latest(),
+    }
+    .ok_or_else(|| format!("{} has no build for Minecraft {HORIZON_MC}", project.name))?;
     let file = version
         .file
         .as_ref()
