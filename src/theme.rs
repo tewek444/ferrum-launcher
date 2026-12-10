@@ -203,7 +203,7 @@ pub fn stop() -> Color32 {
 }
 
 pub fn stop_hover() -> Color32 {
-    Color32::from_rgb(255, 108, 133)
+    Color32::from_rgb(255, 92, 118)
 }
 
 pub fn yellow() -> Color32 {
