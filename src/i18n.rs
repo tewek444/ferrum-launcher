@@ -363,6 +363,7 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
                 "Копируется в каждый новый инстанс как options.txt.",
             ),
             ("Options for new instances", "Настройки для новых инстансов"),
+            ("required by Horizon", "требуется для Horizon"),
             ("Default", "По умолчанию"),
             ("From file", "Из файла"),
             ("From instance", "Из инстанса"),

@@ -2,6 +2,7 @@
 use crate::model::{offline_uuid, Instance, Loader, Paths};
 use crate::net::Http;
 use serde::Deserialize;
+use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -59,6 +60,8 @@ pub struct VersionJson {
 pub struct VersionDownloads {
     #[serde(default)]
     pub client: Option<Artifact>,
+    #[serde(default)]
+    pub server: Option<Artifact>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -476,6 +479,10 @@ fn file_ok(path: &Path, size: u64) -> bool {
 }
 
 fn library_tasks(version: &VersionJson, paths: &Paths) -> Vec<DlTask> {
+    library_tasks_at(version, &paths.libraries)
+}
+
+fn library_tasks_at(version: &VersionJson, libraries: &Path) -> Vec<DlTask> {
     let mut tasks: Vec<DlTask> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
@@ -490,9 +497,7 @@ fn library_tasks(version: &VersionJson, paths: &Paths) -> Vec<DlTask> {
             let Some(url) = artifact_url(art, lib, &relative) else {
                 return;
             };
-            let dest = paths
-                .libraries
-                .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let dest = libraries.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
             if !seen.insert(dest.clone()) {
                 return;
             }
@@ -529,6 +534,10 @@ fn library_tasks(version: &VersionJson, paths: &Paths) -> Vec<DlTask> {
 }
 
 fn asset_tasks(paths: &Paths, index: &AssetIndexFile) -> Vec<DlTask> {
+    asset_tasks_at(&paths.assets, index)
+}
+
+fn asset_tasks_at(assets: &Path, index: &AssetIndexFile) -> Vec<DlTask> {
     let mut tasks = Vec::with_capacity(index.objects.len());
     let mut seen = HashSet::new();
     for object in index.objects.values() {
@@ -536,7 +545,7 @@ fn asset_tasks(paths: &Paths, index: &AssetIndexFile) -> Vec<DlTask> {
             continue;
         }
         let prefix = &object.hash[..2];
-        let dest = paths.assets.join("objects").join(prefix).join(&object.hash);
+        let dest = assets.join("objects").join(prefix).join(&object.hash);
         tasks.push(DlTask {
             url: format!(
                 "https://resources.download.minecraft.net/{prefix}/{}",
@@ -1352,6 +1361,7 @@ pub fn loader_versions(http: &Http, loader: Loader, mc: &str) -> Result<Vec<Stri
             versions.reverse();
             Ok(versions)
         }
+        Loader::Horizon => Ok(Vec::new()),
     }
 }
 
@@ -1799,12 +1809,17 @@ where
 
     ensure_vanilla(http, paths, &inst.mc, emit)?;
 
+    if inst.loader == Loader::Horizon {
+        return install_horizon(http, paths, inst, &java, emit);
+    }
+
     let version_id = match inst.loader {
         Loader::Vanilla => inst.mc.clone(),
         Loader::Fabric => install_fabric(http, paths, inst, emit)?,
         Loader::Forge => install_forge(http, paths, inst, &java, emit)?,
         Loader::NeoForge => install_neoforge(http, paths, inst, &java, emit)?,
         Loader::Quilt => install_quilt(http, paths, inst, emit)?,
+        Loader::Horizon => unreachable!(),
     };
 
     // Verify the merged version and that every classpath entry exists.
@@ -1824,8 +1839,380 @@ where
     Ok(version_id)
 }
 
-pub fn installed_version(inst: &Instance, paths: &Paths) -> Option<String> {
-    let text = std::fs::read_to_string(paths.marker(inst)).ok()?;
+// ---------------------------------------------------------------------------
+// Horizon (Minecraft 26.3 rewritten in Rust)
+// ---------------------------------------------------------------------------
+
+pub const HORIZON_MC: &str = "26.3";
+const HORIZON_ZIP_URL: &str =
+    "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-windows-x64.zip";
+const HORIZON_MARKER: &str = "horizon";
+
+fn horizon_root(paths: &Paths) -> PathBuf {
+    paths.meta.join("horizon")
+}
+
+fn horizon_game_dir(paths: &Paths) -> PathBuf {
+    horizon_root(paths).join("horizon-windows-x64")
+}
+
+pub fn horizon_client_exe(paths: &Paths) -> PathBuf {
+    horizon_game_dir(paths).join("horizon-client.exe")
+}
+
+pub fn horizon_prepared_dir(paths: &Paths) -> PathBuf {
+    horizon_root(paths).join("prepared")
+}
+
+fn ensure_horizon_build<F>(http: &Http, paths: &Paths, emit: &F) -> Result<PathBuf, String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    let game = horizon_game_dir(paths);
+    if game.join("horizon-client.exe").is_file() && game.join("horizon-prepare.exe").is_file() {
+        return Ok(game);
+    }
+    let root = horizon_root(paths);
+    std::fs::create_dir_all(&root).map_err(|e| format!("create Horizon dir: {e}"))?;
+    let archive = root.join("horizon-windows-x64.zip");
+    emit(InstallMsg::Phase("Downloading Horizon".to_owned()));
+    let size = 79_890_647u64;
+    http.download(HORIZON_ZIP_URL, &archive, None, None, &mut |current| {
+        emit(InstallMsg::Progress {
+            current: current.min(size),
+            total: size,
+        });
+    })?;
+    emit(InstallMsg::Phase("Extracting Horizon".to_owned()));
+    extract_zip(&archive, &root)?;
+    if !game.join("horizon-client.exe").is_file() {
+        return Err("Horizon archive has no horizon-client.exe".to_owned());
+    }
+    let _ = std::fs::remove_file(&archive);
+    Ok(game)
+}
+
+fn ensure_horizon_server_jar<F>(
+    http: &Http,
+    paths: &Paths,
+    mc: &str,
+    emit: &F,
+) -> Result<PathBuf, String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    let version = load_or_fetch_version(http, paths, mc)?;
+    let server = version
+        .downloads
+        .as_ref()
+        .and_then(|d| d.server.as_ref())
+        .ok_or_else(|| format!("Minecraft {mc} manifest has no server jar"))?;
+    let dest = horizon_root(paths).join(format!("server-{mc}.jar"));
+    let size = server.size.unwrap_or(0);
+    if !file_ok(&dest, size) {
+        let url = server
+            .url
+            .clone()
+            .ok_or_else(|| "Minecraft server jar has no URL".to_owned())?;
+        emit(InstallMsg::Phase("Downloading Minecraft server jar".to_owned()));
+        let expected = if size > 0 { Some(size) } else { None };
+        http.download(&url, &dest, server.sha1.as_deref(), expected, &mut |current| {
+            emit(InstallMsg::Progress {
+                current,
+                total: size.max(current),
+            });
+        })?;
+    }
+    Ok(dest)
+}
+
+fn file_sha1(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha1::new();
+    let mut buf = vec![0u8; 128 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(crate::net::hex(&hasher.finalize()))
+}
+
+fn horizon_lock_sha1(build: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(build.join("research-lock.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("minecraft")?
+        .get("manifest_sha1")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+struct HorizonInputs {
+    version_json: PathBuf,
+    client_jar: PathBuf,
+    assets_dir: PathBuf,
+}
+
+fn ensure_horizon_assets_link(paths: &Paths) -> Result<PathBuf, String> {
+    let assets = horizon_root(paths).join("assets");
+    std::fs::create_dir_all(assets.join("indexes"))
+        .map_err(|e| format!("create Horizon assets dir: {e}"))?;
+    let link = assets.join("objects");
+    if !link.exists() {
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(paths.assets.join("objects"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| format!("link Horizon asset store: {e}"))?;
+        if !status.success() {
+            return Err("Could not link Horizon's asset store".to_owned());
+        }
+    }
+    Ok(assets)
+}
+
+fn ensure_horizon_inputs<F>(
+    http: &Http,
+    paths: &Paths,
+    build: &Path,
+    mc: &str,
+    emit: &F,
+) -> Result<HorizonInputs, String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    let sha1 = horizon_lock_sha1(build).ok_or_else(|| {
+        "Horizon build has no pinned Minecraft manifest in research-lock.json".to_owned()
+    })?;
+    let root = horizon_root(paths);
+    std::fs::create_dir_all(&root).map_err(|e| format!("create Horizon dir: {e}"))?;
+    let version_json = root.join(format!("{mc}-pinned.json"));
+    if file_sha1(&version_json).as_deref() != Some(sha1.as_str()) {
+        emit(InstallMsg::Phase("Downloading pinned Minecraft manifest".to_owned()));
+        let url = format!("https://piston-meta.mojang.com/v1/packages/{sha1}/{mc}.json");
+        http.download(&url, &version_json, Some(&sha1), None, &mut |_| {})?;
+    }
+    let text = std::fs::read_to_string(&version_json)
+        .map_err(|e| format!("read pinned manifest: {e}"))?;
+    let version: VersionJson = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("pinned manifest JSON: {e}"))?;
+
+    let client_jar = if version
+        .downloads
+        .as_ref()
+        .and_then(|d| d.client.as_ref())
+        .and_then(|c| c.sha1.as_deref())
+        .map(|want| file_sha1(&paths.client_jar(mc)).as_deref() == Some(want))
+        .unwrap_or(false)
+    {
+        paths.client_jar(mc)
+    } else {
+        let client = version
+            .downloads
+            .as_ref()
+            .and_then(|d| d.client.as_ref())
+            .ok_or_else(|| "Pinned Minecraft manifest has no client jar".to_owned())?;
+        let dest = root.join(format!("{mc}-client.jar"));
+        let size = client.size.unwrap_or(0);
+        if !file_ok(&dest, size) {
+            let url = client
+                .url
+                .clone()
+                .ok_or_else(|| "Pinned client jar has no URL".to_owned())?;
+            emit(InstallMsg::Phase("Downloading pinned Minecraft client".to_owned()));
+            http.download(&url, &dest, client.sha1.as_deref(), None, &mut |_| {})?;
+        }
+        dest
+    };
+
+    let assets_dir = ensure_horizon_assets_link(paths)?;
+    let index_meta = version
+        .asset_index
+        .clone()
+        .ok_or_else(|| "Pinned manifest has no asset index".to_owned())?;
+    let index_path = assets_dir.join("indexes").join(format!("{}.json", index_meta.id));
+    if !file_ok(&index_path, index_meta.size.unwrap_or(0)) {
+        let url = index_meta
+            .url
+            .clone()
+            .ok_or_else(|| "Pinned asset index has no URL".to_owned())?;
+        emit(InstallMsg::Phase("Downloading pinned asset index".to_owned()));
+        http.download(&url, &index_path, index_meta.sha1.as_deref(), None, &mut |_| {})?;
+    }
+    let index_text =
+        std::fs::read_to_string(&index_path).map_err(|e| format!("read asset index: {e}"))?;
+    let index: AssetIndexFile =
+        serde_json::from_str(&index_text).map_err(|e| format!("asset index JSON: {e}"))?;
+    download_tasks(http, asset_tasks(paths, &index), "Downloading assets", emit)?;
+    download_tasks(
+        http,
+        library_tasks_at(&version, &paths.libraries),
+        "Downloading Horizon libraries",
+        emit,
+    )?;
+
+    Ok(HorizonInputs {
+        version_json,
+        client_jar,
+        assets_dir,
+    })
+}
+
+fn install_horizon<F>(
+    http: &Http,
+    paths: &Paths,
+    inst: &Instance,
+    java: &JavaInfo,
+    emit: &F,
+) -> Result<String, String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    let game = ensure_horizon_build(http, paths, emit)?;
+    let inputs = ensure_horizon_inputs(http, paths, &game, &inst.mc, emit)?;
+    let server_jar = ensure_horizon_server_jar(http, paths, &inst.mc, emit)?;
+    let prepared = horizon_prepared_dir(paths);
+    let prepare_exe = game.join("horizon-prepare.exe");
+
+    let mut check = Command::new(&prepare_exe);
+    check
+        .arg("--check")
+        .arg("--output")
+        .arg(&prepared)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::win::hide_console(&mut check);
+    let already_prepared = check.status().map(|status| status.success()).unwrap_or(false);
+
+    if !already_prepared {
+    let mut command = Command::new(&prepare_exe);
+    command
+        .arg("--prepare")
+        .arg("--output")
+        .arg(&prepared)
+        .arg("--complete")
+        .arg("--progress")
+        .arg("json")
+        .arg("--version-json")
+        .arg(&inputs.version_json)
+        .arg("--client-jar")
+        .arg(&inputs.client_jar)
+        .arg("--libraries-dir")
+        .arg(&paths.libraries)
+        .arg("--assets-dir")
+        .arg(&inputs.assets_dir)
+        .arg("--server-jar")
+        .arg(&server_jar);
+    if let Some(home) = java.path.parent().and_then(Path::parent) {
+        command.arg("--java-home").arg(home);
+    }
+    command
+        .current_dir(&game)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::win::hide_console(&mut command);
+
+    emit(InstallMsg::Phase("Preparing Horizon resources".to_owned()));
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("start horizon-prepare: {e}"))?;
+    let stderr = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(stderr) = stderr {
+            let _ = BufReader::new(stderr).read_to_string(&mut text);
+        }
+        text
+    });
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if let Some(fraction) = value.get("fraction").and_then(|f| f.as_f64()) {
+                emit(InstallMsg::Progress {
+                    current: (fraction.clamp(0.0, 1.0) * 1000.0) as u64,
+                    total: 1000,
+                });
+            }
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("wait for horizon-prepare: {e}"))?;
+    let stderr_text = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let detail = stderr_text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .last()
+            .unwrap_or("horizon-prepare failed");
+        return Err(format!("Horizon prepare failed: {detail}"));
+    }
+    }
+
+    let instance_dir = paths.instance_dir(inst);
+    std::fs::create_dir_all(&instance_dir).map_err(|e| format!("create instance dir: {e}"))?;
+    std::fs::create_dir_all(instance_dir.join("saves")).ok();
+    std::fs::create_dir_all(instance_dir.join("resourcepacks")).ok();
+    std::fs::write(paths.marker(inst), HORIZON_MARKER)
+        .map_err(|e| format!("write install marker: {e}"))?;
+    emit(InstallMsg::Phase("Installation complete".to_owned()));
+    Ok(HORIZON_MARKER.to_owned())
+}
+
+pub fn launch_horizon(
+    inst: &Instance,
+    paths: &Paths,
+    extra_game_args: &[String],
+) -> Result<Child, String> {
+    let exe = horizon_client_exe(paths);
+    if !exe.is_file() {
+        return Err("Horizon is not installed yet".to_owned());
+    }
+    let instance_dir = paths.instance_dir(inst);
+    std::fs::create_dir_all(&instance_dir).map_err(|e| format!("create instance dir: {e}"))?;
+    let mut command = Command::new(&exe);
+    command
+        .arg("--resources")
+        .arg(horizon_prepared_dir(paths))
+        .arg("--game-dir")
+        .arg(&instance_dir)
+        .arg("--home")
+        .arg(&instance_dir)
+        .arg("--developer-single-player");
+    if let Some([width, height]) = inst.resolution {
+        if width >= 320 && height >= 240 {
+            command.arg("--width").arg(width.to_string());
+            command.arg("--height").arg(height.to_string());
+        }
+    }
+    if inst.fullscreen == Some(true) {
+        command.arg("--fullscreen");
+    }
+    for arg in extra_game_args {
+        command.arg(arg);
+    }
+    command
+        .current_dir(&instance_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::win::hide_console(&mut command);
+    command
+        .spawn()
+        .map_err(|e| format!("start Horizon: {e}"))
+}
+
+pub fn installed_version(inst: &Instance, paths: &Paths) -> Option<String> {    let text = std::fs::read_to_string(paths.marker(inst)).ok()?;
     let id = text.trim().to_owned();
     if id.is_empty() {
         None
@@ -1838,6 +2225,11 @@ pub fn is_installed(inst: &Instance, paths: &Paths) -> bool {
     let Some(id) = installed_version(inst, paths) else {
         return false;
     };
+    if inst.loader == Loader::Horizon {
+        return id == HORIZON_MARKER
+            && horizon_client_exe(paths).is_file()
+            && horizon_prepared_dir(paths).is_dir();
+    }
     paths.version_json(&id).exists() && paths.client_jar(&inst.mc).exists()
 }
 

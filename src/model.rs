@@ -10,6 +10,7 @@ pub enum Loader {
     NeoForge,
     Fabric,
     Quilt,
+    Horizon,
 }
 
 impl Loader {
@@ -20,17 +21,23 @@ impl Loader {
             Loader::NeoForge => "NeoForge",
             Loader::Fabric => "Fabric",
             Loader::Quilt => "Quilt",
+            Loader::Horizon => "Horizon",
         }
     }
 
-    pub fn all() -> [Loader; 5] {
+    pub fn all() -> [Loader; 6] {
         [
             Loader::Vanilla,
             Loader::Fabric,
             Loader::NeoForge,
             Loader::Forge,
             Loader::Quilt,
+            Loader::Horizon,
         ]
+    }
+
+    pub fn is_horizon(self) -> bool {
+        matches!(self, Loader::Horizon)
     }
 }
 
@@ -118,6 +125,7 @@ impl Instance {
             Loader::NeoForge => format!("NeoForge {} • {}", self.loader_version, self.mc),
             Loader::Fabric => format!("Fabric {} • {}", self.loader_version, self.mc),
             Loader::Quilt => format!("Quilt {} • {}", self.loader_version, self.mc),
+            Loader::Horizon => format!("Horizon • Minecraft {}", self.mc),
         }
     }
 }

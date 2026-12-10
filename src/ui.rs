@@ -93,6 +93,7 @@ enum SvgIcon {
     Forge,
     NeoForge,
     Quilt,
+    Horizon,
     Gamepad,
     Wifi,
     Clock,
@@ -121,6 +122,7 @@ impl SvgIcon {
             SvgIcon::Forge => "forge",
             SvgIcon::NeoForge => "neoforge",
             SvgIcon::Quilt => "quilt",
+            SvgIcon::Horizon => "horizon",
             SvgIcon::Gamepad => "gamepad",
             SvgIcon::Wifi => "wifi",
             SvgIcon::Clock => "clock",
@@ -174,6 +176,7 @@ impl SvgIcon {
                     include_str!("assets/icons/quilt.svg")
                 }
             }
+            SvgIcon::Horizon => include_str!("assets/icons/ui/horizon.svg"),
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
@@ -202,6 +205,7 @@ impl SvgIcon {
             SvgIcon::Forge => include_str!("assets/icons/mono/forge.svg"),
             SvgIcon::NeoForge => include_str!("assets/icons/mono/neoforge.svg"),
             SvgIcon::Quilt => include_str!("assets/icons/mono/quilt.svg"),
+            SvgIcon::Horizon => include_str!("assets/icons/ui/horizon.svg"),
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
@@ -3767,6 +3771,7 @@ fn paint_instance_meta(
             Loader::Forge => SvgIcon::Forge,
             Loader::NeoForge => SvgIcon::NeoForge,
             Loader::Quilt => SvgIcon::Quilt,
+            Loader::Horizon => SvgIcon::Horizon,
             Loader::Vanilla => SvgIcon::Gamepad,
         };
         let loader = if inst.loader_version.is_empty() {
@@ -7507,38 +7512,52 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                         ui.add_space(10.0);
 
                         field_label(ui, tr("Game version"));
-                        let versions = {
-                            let mut list = app.mc_versions.clone();
-                            if !list.iter().any(|v| v == &app.create.mc) {
-                                list.insert(0, app.create.mc.clone());
-                            }
-                            list
-                        };
-                        egui::ComboBox::from_id_salt("create_mc_version")
-                            .selected_text(app.create.mc.clone())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                egui::ScrollArea::vertical()
-                                    .max_height(360.0)
-                                    .show(ui, |ui| {
-                                        for version in versions {
-                                            let label = version.clone();
-                                            if ui
-                                                .selectable_value(
-                                                    &mut app.create.mc,
-                                                    version,
-                                                    label,
-                                                )
-                                                .clicked()
-                                            {
-                                                app.on_mc_changed();
+                        if app.create.loader.is_horizon() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}  •  {}",
+                                    crate::mc::HORIZON_MC,
+                                    tr("required by Horizon")
+                                ))
+                                .font(theme::regular_font(12.0))
+                                .color(theme::muted()),
+                            );
+                        } else {
+                            let versions = {
+                                let mut list = app.mc_versions.clone();
+                                if !list.iter().any(|v| v == &app.create.mc) {
+                                    list.insert(0, app.create.mc.clone());
+                                }
+                                list
+                            };
+                            egui::ComboBox::from_id_salt("create_mc_version")
+                                .selected_text(app.create.mc.clone())
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .max_height(360.0)
+                                        .show(ui, |ui| {
+                                            for version in versions {
+                                                let label = version.clone();
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut app.create.mc,
+                                                        version,
+                                                        label,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    app.on_mc_changed();
+                                                }
                                             }
-                                        }
-                                    });
-                            });
+                                        });
+                                });
+                        }
                         ui.add_space(10.0);
 
-                        if app.create.loader != Loader::Vanilla {
+                        if app.create.loader != Loader::Vanilla
+                            && !app.create.loader.is_horizon()
+                        {
                             field_label(ui, tr("Loader version"));
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 7.0;

@@ -1080,6 +1080,10 @@ impl App {
 
     pub fn set_loader(&mut self, loader: Loader) {
         self.create.loader = loader;
+        if loader.is_horizon() {
+            self.create.mc = mc::HORIZON_MC.to_owned();
+            self.create.mc_touched = true;
+        }
         self.create.version_mode = if loader == Loader::Fabric {
             VersionMode::Stable
         } else {
@@ -1344,7 +1348,7 @@ impl App {
             return;
         }
         let loader_version = match self.create.loader {
-            Loader::Vanilla => String::new(),
+            Loader::Vanilla | Loader::Horizon => String::new(),
             _ => match self.create.version_mode {
                 VersionMode::Stable => "stable".to_owned(),
                 VersionMode::Latest => "latest".to_owned(),
@@ -1361,7 +1365,11 @@ impl App {
         };
         let mut inst = Instance::new(
             name,
-            self.create.mc.clone(),
+            if self.create.loader.is_horizon() {
+                mc::HORIZON_MC.to_owned()
+            } else {
+                self.create.mc.clone()
+            },
             self.create.loader,
             loader_version,
         );
@@ -1393,7 +1401,7 @@ impl App {
 
     pub fn fetch_loader_versions(&mut self) {
         let loader = self.create.loader;
-        if loader == Loader::Vanilla {
+        if loader == Loader::Vanilla || loader.is_horizon() {
             return;
         }
         let mc = self.create.mc.clone();
@@ -2415,16 +2423,23 @@ impl App {
         let world = !extra.is_empty();
         let instance_id = id.to_owned();
         std::thread::spawn(move || {
-            let required = mc::required_java_for(&paths, &inst.mc);
-            let override_path = inst.java_path.as_deref().or(java_override.as_deref());
-            let outcome = match mc::detect_java(required, override_path) {
-                None => LaunchOutcome::NeedsInstall,
-                Some(java) => match mc::launch_with_java(
-                    &inst, &paths, &account, memory, &java, &extra,
-                ) {
+            let outcome = if inst.loader == Loader::Horizon {
+                match mc::launch_horizon(&inst, &paths, &extra) {
                     Ok(child) => LaunchOutcome::Started(child),
                     Err(error) => LaunchOutcome::Failed(error),
-                },
+                }
+            } else {
+                let required = mc::required_java_for(&paths, &inst.mc);
+                let override_path = inst.java_path.as_deref().or(java_override.as_deref());
+                match mc::detect_java(required, override_path) {
+                    None => LaunchOutcome::NeedsInstall,
+                    Some(java) => match mc::launch_with_java(
+                        &inst, &paths, &account, memory, &java, &extra,
+                    ) {
+                        Ok(child) => LaunchOutcome::Started(child),
+                        Err(error) => LaunchOutcome::Failed(error),
+                    },
+                }
             };
             let _ = tx.send(Event::GameLaunched {
                 id: instance_id,
@@ -2519,6 +2534,9 @@ impl App {
                         false
                     };
                     if let Some(inst) = self.data.instance_mut(&id) {
+                        if inst.loader == Loader::Horizon {
+                            inst.loader_version = "Nightly".to_owned();
+                        }
                         let actual = match inst.loader {
                             Loader::Forge => version
                                 .split_once("-forge-")
@@ -2536,6 +2554,7 @@ impl App {
                                 .and_then(|rest| rest.rsplit_once('-'))
                                 .map(|(value, _)| value.to_owned()),
                             Loader::Vanilla => None,
+                            Loader::Horizon => None,
                         };
                         if let Some(actual) = actual {
                             if !actual.is_empty()

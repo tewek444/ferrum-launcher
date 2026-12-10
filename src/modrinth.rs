@@ -161,6 +161,7 @@ pub fn modrinth_loader(loader: Loader) -> Option<&'static str> {
         Loader::NeoForge => Some("neoforge"),
         Loader::Fabric => Some("fabric"),
         Loader::Quilt => Some("quilt"),
+        Loader::Horizon => None,
     }
 }
 

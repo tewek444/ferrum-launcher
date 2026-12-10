@@ -183,6 +183,7 @@ pub fn loader_type(loader: Loader) -> Option<u32> {
         Loader::Quilt => Some(5),
         Loader::NeoForge => Some(6),
         Loader::Vanilla => None,
+        Loader::Horizon => None,
     }
 }
 
