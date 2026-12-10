@@ -3278,6 +3278,10 @@ impl eframe::App for App {
         {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        if self.running.is_some() {
+            // Keep the live playtime on the instance page ticking.
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         if !self.titlebar_dark {
             #[cfg(windows)]
             {

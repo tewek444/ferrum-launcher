@@ -3814,8 +3814,15 @@ fn paint_instance_meta(
         };
         segments.push((loader, MetaIcon::Svg(loader_icon)));
     }
-    let playtime = if inst.playtime > 0 {
-        format_playtime(inst.playtime)
+    let live_playtime = app
+        .running
+        .as_ref()
+        .filter(|running| running.instance_id == inst.id)
+        .map(|running| running.started.elapsed().as_secs())
+        .unwrap_or(0);
+    let total_playtime = inst.playtime + live_playtime;
+    let playtime = if total_playtime > 0 {
+        format_playtime(total_playtime)
     } else {
         tr("0 minutes").to_owned()
     };
