@@ -1759,6 +1759,7 @@ impl App {
             self.notify_error("Horizon project is not in the index");
             return;
         };
+        self.notify(format!("Installing {}…", project.name));
         self.content_busy = Some(ContentBusy {
             title: format!("Installing {}", project.name),
             done: false,

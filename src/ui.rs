@@ -2800,10 +2800,27 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
     let mut new_category: Option<Option<String>> = None;
     let mut new_page: Option<u32> = None;
     let mut back_to_results = false;
-    let installed: HashSet<String> = modrinth::read_entries(&app.paths, inst)
+    let mut installed: HashSet<String> = modrinth::read_entries(&app.paths, inst)
         .into_iter()
         .map(|entry| entry.project_id)
         .collect();
+    if inst.loader.is_horizon() {
+        let dir = app.paths.instance_dir(inst);
+        for hit in &catalog.results {
+            if let Some(id) = crate::horizon_mods::parse_project_id(&hit.project_id) {
+                if crate::horizon_mods::is_project_installed(&dir, id) {
+                    installed.insert(hit.project_id.clone());
+                }
+            }
+        }
+        if let Some(project) = catalog.project.as_ref() {
+            if let Some(id) = crate::horizon_mods::parse_project_id(&project.hit.project_id) {
+                if crate::horizon_mods::is_project_installed(&dir, id) {
+                    installed.insert(project.hit.project_id.clone());
+                }
+            }
+        }
+    }
 
     if catalog.project.is_none() {
         ui.horizontal(|ui| {

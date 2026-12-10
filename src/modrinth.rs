@@ -184,13 +184,29 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
     let instance_dir = paths.instance_dir(inst);
     let mut entries = read_entries(paths, inst);
     let mut changed = false;
+    let horizon = inst.loader.is_horizon();
+    let horizon_enabled = if horizon {
+        crate::horizon_mods::enabled_ids(&instance_dir)
+    } else {
+        Default::default()
+    };
 
-    for (project_type, folder) in [
-        ("mod", "mods"),
-        ("resourcepack", "resourcepacks"),
-        ("shader", "shaderpacks"),
-        ("datapack", "datapacks"),
-    ] {
+    let folders: &[(&str, &str)] = if horizon {
+        &[
+            ("mod", "horizon-mods"),
+            ("resourcepack", "resourcepacks"),
+            ("shader", "shaderpacks"),
+        ]
+    } else {
+        &[
+            ("mod", "mods"),
+            ("resourcepack", "resourcepacks"),
+            ("shader", "shaderpacks"),
+            ("datapack", "datapacks"),
+        ]
+    };
+
+    for (project_type, folder) in folders.iter().copied() {
         let directory = instance_dir.join(folder);
         let Ok(read) = std::fs::read_dir(&directory) else {
             continue;
@@ -208,6 +224,23 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
             if !content_file_allowed(project_type, &file_name) {
                 continue;
             }
+            let horizon_id = if horizon {
+                file_name
+                    .split('-')
+                    .next()
+                    .map(str::to_owned)
+                    .filter(|id| !id.is_empty())
+            } else {
+                None
+            };
+            let enabled = match &horizon_id {
+                Some(id) => horizon_enabled.contains(id),
+                None => enabled,
+            };
+            let project_id = match &horizon_id {
+                Some(id) => format!("hz:{id}"),
+                None => format!("local:{file_name}"),
+            };
             if let Some(entry) = entries
                 .iter_mut()
                 .find(|entry| entry.file_name == file_name)
@@ -222,7 +255,7 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
                 }
             } else {
                 entries.push(ContentEntry {
-                    project_id: format!("local:{file_name}"),
+                    project_id,
                     version_id: String::new(),
                     project_type: project_type.to_owned(),
                     title: display_name_from_file(&file_name),
@@ -245,7 +278,12 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
         if !content_file_allowed(&entry.project_type, &entry.file_name) {
             return false;
         }
-        let directory = instance_dir.join(content_dir(&entry.project_type));
+        let folder = if horizon && entry.project_type == "mod" {
+            "horizon-mods"
+        } else {
+            content_dir(&entry.project_type)
+        };
+        let directory = instance_dir.join(folder);
         directory.join(&entry.file_name).exists()
             || directory
                 .join(format!("{}.disabled", entry.file_name))
@@ -463,7 +501,7 @@ fn enrich_from_modrinth(http: &Http, instance_dir: &Path, entries: &mut [Content
 fn content_file_allowed(project_type: &str, file_name: &str) -> bool {
     let name = file_name.to_ascii_lowercase();
     match project_type {
-        "mod" => name.ends_with(".jar"),
+        "mod" => name.ends_with(".jar") || name.ends_with(".hmod"),
         "shader" | "resourcepack" => name.ends_with(".zip"),
         "datapack" => name.ends_with(".zip") || name.ends_with(".jar"),
         _ => true,
@@ -474,6 +512,7 @@ fn display_name_from_file(file_name: &str) -> String {
     let stem = file_name
         .strip_suffix(".jar")
         .or_else(|| file_name.strip_suffix(".zip"))
+        .or_else(|| file_name.strip_suffix(".hmod"))
         .unwrap_or(file_name);
     stem.replace('_', " ")
 }
@@ -816,6 +855,14 @@ fn install_version(
 
 
 
+fn content_folder(inst: &Instance, project_type: &str) -> &'static str {
+    if inst.loader.is_horizon() && project_type == "mod" {
+        "horizon-mods"
+    } else {
+        content_dir(project_type)
+    }
+}
+
 pub fn set_enabled(
     paths: &Paths,
     inst: &Instance,
@@ -829,6 +876,22 @@ pub fn set_enabled(
     else {
         return Ok(());
     };
+    if inst.loader.is_horizon() && entry.project_type == "mod" {
+        let id = project_id
+            .strip_prefix("hz:")
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                entry
+                    .file_name
+                    .split('-')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+        crate::horizon_mods::set_enabled(&paths.instance_dir(inst), &id, enabled)?;
+        entry.enabled = enabled;
+        return write_entries(paths, inst, &entries);
+    }
     let dir = paths
         .instance_dir(inst)
         .join(content_dir(&entry.project_type));
@@ -858,7 +921,7 @@ pub fn delete_entry(paths: &Paths, inst: &Instance, project_id: &str) -> Result<
         let entry = entries.remove(index);
         let dir = paths
             .instance_dir(inst)
-            .join(content_dir(&entry.project_type));
+            .join(content_folder(inst, &entry.project_type));
         let _ = std::fs::remove_file(dir.join(&entry.file_name));
         let _ = std::fs::remove_file(dir.join(format!("{}.disabled", entry.file_name)));
         write_entries(paths, inst, &entries)?;

@@ -3,6 +3,7 @@ use crate::model::{sanitize, Instance, Paths};
 use crate::net::Http;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const INDEX_URL: &str = "https://horizon-rust.github.io/horizon-mods/index.json";
@@ -217,6 +218,43 @@ pub fn fetch(http: &Http) -> Result<HorizonIndex, String> {
         return Err("Horizon mod index is newer than this launcher".to_owned());
     }
     Ok(index)
+}
+
+pub fn enabled_ids(inst_dir: &Path) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let Ok(text) = std::fs::read_to_string(inst_dir.join("horizon-mods.txt")) else {
+        return ids;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("mod.") else {
+            continue;
+        };
+        let Some((id, value)) = rest.split_once(':') else {
+            continue;
+        };
+        if value.trim().eq_ignore_ascii_case("true") {
+            ids.insert(id.trim().to_owned());
+        }
+    }
+    ids
+}
+
+pub fn is_project_installed(inst_dir: &Path, id: &str) -> bool {
+    let prefix = format!("{id}-");
+    for folder in ["horizon-mods", "resourcepacks", "shaderpacks"] {
+        let dir = inst_dir.join(folder);
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with(&prefix) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn mods_dir(inst_dir: &Path) -> PathBuf {
