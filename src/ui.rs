@@ -6803,6 +6803,10 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         .show(ui, |ui| {
             let base = ui.style().as_ref().clone();
             let mut style = page_scroll_style(&base);
+            // The console keeps its solid rail: the bar sits inside the drawn
+            // track band instead of floating over the text.
+            style.spacing.scroll.floating = false;
+            style.spacing.scroll.bar_outer_margin = 3.0;
             style.visuals.clip_rect_margin = 0.0;
             ui.set_style(style);
             ui.set_width(ui.available_width());
@@ -6810,9 +6814,7 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
 
             let area =
                 Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
-            // Floating bars overlay the content, so the console frame uses a
-            // fixed inset: inner margin (3) + bar width (8) + outer margin (2).
-            let gutter = 13.0;
+            let gutter = 14.0;
             let band = page_scroll_track();
             let line = Stroke::new(1.0, theme::border());
             let fab_center = pos2(
