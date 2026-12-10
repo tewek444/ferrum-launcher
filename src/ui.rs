@@ -205,7 +205,7 @@ impl SvgIcon {
             SvgIcon::Forge => include_str!("assets/icons/mono/forge.svg"),
             SvgIcon::NeoForge => include_str!("assets/icons/mono/neoforge.svg"),
             SvgIcon::Quilt => include_str!("assets/icons/mono/quilt.svg"),
-            SvgIcon::Horizon => include_str!("assets/icons/ui/horizon.svg"),
+            SvgIcon::Horizon => include_str!("assets/icons/ui/horizon-mono.svg"),
             SvgIcon::Gamepad => include_str!("assets/icons/gamepad.svg"),
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
@@ -7351,6 +7351,66 @@ fn secondary_icon_button(ui: &mut Ui, label: &str, icon: Icon) -> Response {
     resp
 }
 
+fn loader_chip(ui: &mut Ui, app: &mut App, loader: Loader, selected: bool) -> Response {
+    let galley = ui.fonts(|f| {
+        f.layout_no_wrap(
+            loader.name().to_owned(),
+            theme::semi_font(12.0),
+            if selected {
+                theme::on_accent()
+            } else {
+                theme::text()
+            },
+        )
+    });
+    let width = galley.size().x + 35.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width.max(72.0), 34.0), Sense::click());
+    let fill = if selected {
+        theme::accent()
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        theme::card()
+    };
+    if selected {
+        ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    } else {
+        rounded_border(ui.painter(), rect, 8.0, fill, theme::border());
+    }
+    let icon = match loader {
+        Loader::Fabric => SvgIcon::Fabric,
+        Loader::Forge => SvgIcon::Forge,
+        Loader::NeoForge => SvgIcon::NeoForge,
+        Loader::Quilt => SvgIcon::Quilt,
+        Loader::Horizon => SvgIcon::Horizon,
+        Loader::Vanilla => SvgIcon::Gamepad,
+    };
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(15.0, 15.0));
+    let icon_color = if loader == Loader::Vanilla {
+        Some(if selected {
+            theme::on_accent()
+        } else {
+            theme::text()
+        })
+    } else {
+        None
+    };
+    paint_svg_icon(app, ui, icon_rect, icon, icon_color);
+    ui.painter().galley(
+        pos2(
+            rect.left() + 27.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        theme::text(),
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
 fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let galley = ui.fonts(|f| {
         f.layout_no_wrap(
@@ -7551,10 +7611,10 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
 
                         field_label(ui, tr("Loader"));
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
+                            ui.spacing_mut().item_spacing.x = 6.0;
                             for loader in Loader::all() {
                                 let selected = app.create.loader == loader;
-                                if chip(ui, loader.name(), selected).clicked() {
+                                if loader_chip(ui, app, loader, selected).clicked() {
                                     app.set_loader(loader);
                                 }
                             }
@@ -7563,46 +7623,39 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
 
                         field_label(ui, tr("Game version"));
                         if app.create.loader.is_horizon() {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}  •  {}",
-                                    crate::mc::HORIZON_MC,
-                                    tr("required by Horizon")
-                                ))
-                                .font(theme::regular_font(12.0))
-                                .color(theme::muted()),
-                            );
-                        } else {
-                            let versions = {
-                                let mut list = app.mc_versions.clone();
-                                if !list.iter().any(|v| v == &app.create.mc) {
-                                    list.insert(0, app.create.mc.clone());
-                                }
-                                list
-                            };
-                            egui::ComboBox::from_id_salt("create_mc_version")
-                                .selected_text(app.create.mc.clone())
-                                .width(ui.available_width())
-                                .show_ui(ui, |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .max_height(360.0)
-                                        .show(ui, |ui| {
-                                            for version in versions {
-                                                let label = version.clone();
-                                                if ui
-                                                    .selectable_value(
-                                                        &mut app.create.mc,
-                                                        version,
-                                                        label,
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    app.on_mc_changed();
-                                                }
-                                            }
-                                        });
-                                });
+                            app.create.mc = crate::mc::HORIZON_MC.to_owned();
                         }
+                        let versions = if app.create.loader.is_horizon() {
+                            vec![crate::mc::HORIZON_MC.to_owned()]
+                        } else {
+                            let mut list = app.mc_versions.clone();
+                            if !list.iter().any(|v| v == &app.create.mc) {
+                                list.insert(0, app.create.mc.clone());
+                            }
+                            list
+                        };
+                        egui::ComboBox::from_id_salt("create_mc_version")
+                            .selected_text(app.create.mc.clone())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(360.0)
+                                    .show(ui, |ui| {
+                                        for version in versions {
+                                            let label = version.clone();
+                                            if ui
+                                                .selectable_value(
+                                                    &mut app.create.mc,
+                                                    version,
+                                                    label,
+                                                )
+                                                .clicked()
+                                            {
+                                                app.on_mc_changed();
+                                            }
+                                        }
+                                    });
+                            });
                         ui.add_space(10.0);
 
                         if app.create.loader != Loader::Vanilla
