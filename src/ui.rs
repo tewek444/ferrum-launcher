@@ -1495,16 +1495,19 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     ui.separator();
     ui.add_space(14.0);
 
-    // Fit three slots and the footer into whatever height the panel has:
-    // no scrolling, no clipped footer.
+    // Fit three slots and pin the footer to the bottom of the panel:
+    // no scrolling, no clipped footer, no layout jumps.
     const FOOTER_H: f32 = 48.0;
-    const BOTTOM_GAP: f32 = 8.0;
     const SLOT_GAP: f32 = 10.0;
-    let notice_h = if app.notice.is_some() { 42.0 + 6.0 } else { 0.0 };
-    let available = ui.available_height();
-    let slots_total =
-        (available - FOOTER_H - BOTTOM_GAP - notice_h - SLOT_GAP * 3.0).max(60.0);
-    let slot_h = (slots_total / 3.0).clamp(40.0, 132.0);
+    let panel = ui.max_rect();
+    let footer_rect = Rect::from_min_size(
+        pos2(panel.left(), panel.bottom() - FOOTER_H),
+        vec2(panel.width(), FOOTER_H),
+    );
+    let notice_h = if app.notice.is_some() { 42.0 } else { 0.0 };
+    let slots_available =
+        (footer_rect.top() - 12.0 - ui.cursor().top() - notice_h).max(0.0);
+    let slot_h = ((slots_available - SLOT_GAP * 3.0) / 3.0).clamp(24.0, 132.0);
 
     for _ in 0..3 {
         placeholder_banner(ui, "Мб ещё что-то", slot_h);
@@ -1512,15 +1515,10 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     }
 
     panel_notifications(app, ui);
-
-    let remaining = (ui.available_height() - FOOTER_H - BOTTOM_GAP).max(0.0);
-    ui.add_space(remaining);
-    update_footer(app, ui);
-    ui.add_space(BOTTOM_GAP);
+    update_footer(app, ui, footer_rect);
 }
 
-fn update_footer(app: &mut App, ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(10.0), theme::card());
     painter.rect_stroke(
