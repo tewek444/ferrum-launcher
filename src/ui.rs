@@ -1495,19 +1495,28 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     ui.separator();
     ui.add_space(14.0);
 
+    // Fit three slots and the footer into whatever height the panel has:
+    // no scrolling, no clipped footer.
+    const FOOTER_H: f32 = 48.0;
+    const BOTTOM_GAP: f32 = 8.0;
+    const SLOT_GAP: f32 = 10.0;
+    let notice_h = if app.notice.is_some() { 42.0 + 6.0 } else { 0.0 };
+    let available = ui.available_height();
+    let slots_total =
+        (available - FOOTER_H - BOTTOM_GAP - notice_h - SLOT_GAP * 3.0).max(60.0);
+    let slot_h = (slots_total / 3.0).clamp(40.0, 132.0);
+
     for _ in 0..3 {
-        placeholder_banner(ui, "Мб ещё что-то", 132.0);
-        ui.add_space(10.0);
+        placeholder_banner(ui, "Мб ещё что-то", slot_h);
+        ui.add_space(SLOT_GAP);
     }
 
-    ui.add_space(6.0);
     panel_notifications(app, ui);
 
-    let footer_height = 56.0;
-    let remaining = (ui.available_height() - footer_height).max(0.0);
+    let remaining = (ui.available_height() - FOOTER_H - BOTTOM_GAP).max(0.0);
     ui.add_space(remaining);
     update_footer(app, ui);
-    ui.add_space(8.0);
+    ui.add_space(BOTTOM_GAP);
 }
 
 fn update_footer(app: &mut App, ui: &mut Ui) {
