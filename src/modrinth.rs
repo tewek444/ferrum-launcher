@@ -245,7 +245,7 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
                 .iter_mut()
                 .find(|entry| entry.file_name == file_name)
             {
-                if entry.project_id != project_id {
+                if horizon && entry.project_id != project_id {
                     entry.project_id = project_id;
                     changed = true;
                 }
