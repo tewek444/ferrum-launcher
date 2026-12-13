@@ -1466,6 +1466,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         catalog_filters_sidebar(app, ui);
         return;
     }
+    let content = ui.max_rect();
     ui.add_space(6.0);
     ui.label(
         RichText::new(tr("PLAYING AS"))
@@ -1491,30 +1492,34 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
             }
         }
     }
+    if app.notice.is_some() {
+        ui.add_space(10.0);
+        panel_notifications(app, ui);
+    }
     ui.add_space(16.0);
     ui.separator();
     ui.add_space(14.0);
 
-    // Fit three slots and pin the footer to the bottom of the panel:
-    // no scrolling, no clipped footer, no layout jumps.
+    // Three slots fill the column exactly; the footer is pinned to the same
+    // content rect, so both share one width and one bottom edge.
     const FOOTER_H: f32 = 48.0;
     const SLOT_GAP: f32 = 10.0;
-    let panel = ui.max_rect();
     let footer_rect = Rect::from_min_size(
-        pos2(panel.left(), panel.bottom() - FOOTER_H),
-        vec2(panel.width(), FOOTER_H),
+        pos2(content.left(), content.bottom() - FOOTER_H),
+        vec2(content.width(), FOOTER_H),
     );
-    let notice_h = if app.notice.is_some() { 42.0 } else { 0.0 };
-    let slots_available =
-        (footer_rect.top() - 12.0 - ui.cursor().top() - notice_h).max(0.0);
-    let slot_h = ((slots_available - SLOT_GAP * 3.0) / 3.0).max(24.0);
-
-    for _ in 0..3 {
-        placeholder_banner(ui, "Мб ещё что-то", slot_h);
-        ui.add_space(SLOT_GAP);
+    let slots_top = ui.cursor().top();
+    let slots_bottom = footer_rect.top() - 12.0;
+    let slot_h =
+        ((slots_bottom - slots_top - SLOT_GAP * 2.0) / 3.0).max(20.0);
+    for index in 0..3 {
+        let top = slots_top + index as f32 * (slot_h + SLOT_GAP);
+        let rect = Rect::from_min_size(
+            pos2(content.left(), top),
+            vec2(content.width(), slot_h),
+        );
+        placeholder_banner(ui, rect, "Мб ещё что-то");
     }
-
-    panel_notifications(app, ui);
     update_footer(app, ui, footer_rect);
 }
 
@@ -2064,8 +2069,8 @@ fn panel_notifications(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn placeholder_banner(ui: &mut Ui, caption: &str, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+fn placeholder_banner(ui: &mut Ui, rect: Rect, caption: &str) {
+    ui.allocate_rect(rect, Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, Rounding::same(12.0), theme::card());
     painter.rect_stroke(
