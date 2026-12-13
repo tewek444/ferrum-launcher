@@ -1531,13 +1531,35 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
         Rounding::same(10.0),
         Stroke::new(1.0, theme::border_soft()),
     );
-    painter.text(
-        pos2(rect.left() + 12.0, rect.center().y),
+    let has_status = app.update_status.is_some();
+    let text_clip = Rect::from_min_max(
+        pos2(rect.left() + 12.0, rect.top()),
+        pos2(rect.right() - 40.0, rect.bottom()),
+    );
+    let text_painter = painter.with_clip_rect(text_clip);
+    text_painter.text(
+        pos2(
+            rect.left() + 12.0,
+            if has_status {
+                rect.center().y - 8.0
+            } else {
+                rect.center().y
+            },
+        ),
         Align2::LEFT_CENTER,
         format!("Ferrum Launcher v{}", env!("CARGO_PKG_VERSION")),
         theme::regular_font(10.5),
         theme::dim(),
     );
+    if let Some((status, error)) = &app.update_status {
+        text_painter.text(
+            pos2(rect.left() + 12.0, rect.center().y + 8.0),
+            Align2::LEFT_CENTER,
+            status,
+            theme::regular_font(9.0),
+            if *error { theme::red() } else { theme::muted() },
+        );
+    }
     let button = Rect::from_center_size(
         pos2(rect.right() - 18.0, rect.center().y),
         vec2(26.0, 26.0),

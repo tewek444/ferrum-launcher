@@ -510,6 +510,7 @@ pub struct App {
     pub java: Option<JavaInfo>,
     pub notice: Option<Notice>,
     pub update_checking: bool,
+    pub update_status: Option<(String, bool)>,
     pub mod_search: String,
     pub content_filter: ContentFilter,
     pub content_selected: HashSet<String>,
@@ -677,6 +678,7 @@ impl App {
             java,
             notice: None,
             update_checking: false,
+            update_status: None,
             mod_search: String::new(),
             content_filter: ContentFilter::ALL,
             content_selected: HashSet::new(),
@@ -1200,6 +1202,7 @@ impl App {
             return;
         }
         self.update_checking = true;
+        self.update_status = None;
         let http = self.http.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -2920,15 +2923,22 @@ impl App {
                         Ok(version) => {
                             let current = env!("CARGO_PKG_VERSION");
                             if !version.is_empty() && version_gt(&version, current) {
-                                self.notify(format!("{} v{version}", tr("Update available")));
+                                self.update_status = Some((
+                                    format!("{} v{version}", tr("Update available")),
+                                    false,
+                                ));
                             } else {
-                                self.notify(tr("You are on the latest version"));
+                                self.update_status = Some((
+                                    tr("You are on the latest version").to_owned(),
+                                    false,
+                                ));
                             }
                         }
                         Err(error) => {
-                            self.notify_error(format!(
-                                "{}: {error}",
-                                tr("Could not check for updates")
+                            let _ = error;
+                            self.update_status = Some((
+                                tr("Could not check for updates").to_owned(),
+                                true,
                             ));
                         }
                     }
