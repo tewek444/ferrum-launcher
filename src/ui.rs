@@ -1507,7 +1507,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     let notice_h = if app.notice.is_some() { 42.0 } else { 0.0 };
     let slots_available =
         (footer_rect.top() - 12.0 - ui.cursor().top() - notice_h).max(0.0);
-    let slot_h = ((slots_available - SLOT_GAP * 3.0) / 3.0).clamp(24.0, 132.0);
+    let slot_h = ((slots_available - SLOT_GAP * 3.0) / 3.0).max(24.0);
 
     for _ in 0..3 {
         placeholder_banner(ui, "Мб ещё что-то", slot_h);
