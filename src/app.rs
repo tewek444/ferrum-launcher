@@ -522,6 +522,7 @@ pub struct App {
     pub content_delete: Option<ContentDeleteRequest>,
     pub content_cache: Option<Arc<ContentCache>>,
     pub content_signature: Option<(String, u64, Instant)>,
+    pub content_heal_tried: HashSet<String>,
     pub content_visible_cache: Option<Arc<ContentVisibleCache>>,
     pub tx: Sender<Event>,
     pub rx: Receiver<Event>,
@@ -687,6 +688,7 @@ impl App {
             content_delete: None,
             content_cache: None,
             content_signature: None,
+            content_heal_tried: HashSet::new(),
             content_visible_cache: None,
             tx,
             rx,
@@ -799,6 +801,27 @@ impl App {
                         entry.version_number = version.version.clone();
                     }
                 }
+            }
+        } else if !self.content_heal_tried.contains(&inst.id) {
+            let version_ids: Vec<String> = entries
+                .iter()
+                .filter(|entry| {
+                    entry.project_id.starts_with("local:") && !entry.version_id.is_empty()
+                })
+                .map(|entry| entry.version_id.clone())
+                .collect();
+            if !version_ids.is_empty() {
+                self.content_heal_tried.insert(inst.id.clone());
+                let http = self.http.clone();
+                let paths = self.paths.clone();
+                let inst = inst.clone();
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let _ = crate::modrinth::heal_project_ids(&http, &paths, &inst, &version_ids);
+                    let _ = tx.send(Event::ContentMeta {
+                        instance_id: inst.id.clone(),
+                    });
+                });
             }
         }
         let mut keys = HashSet::with_capacity(entries.len());

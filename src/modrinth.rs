@@ -639,6 +639,50 @@ pub fn versions_all(http: &Http, project_id: &str) -> Result<Vec<Version>, Strin
     http.get_json(&format!("{API}/project/{project_id}/version"))
 }
 
+pub fn versions_by_ids(http: &Http, ids: &[String]) -> Result<Vec<Version>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = serde_json::to_string(ids).map_err(|e| e.to_string())?;
+    let url = format!("{API}/versions?ids={}", urlencoding::encode(&list));
+    http.get_json(&url)
+}
+
+/// Restore Modrinth project ids that were lost while rescanning the content
+/// folder: the Modrinth version id is still kept, so its project can be found.
+pub fn heal_project_ids(
+    http: &Http,
+    paths: &Paths,
+    inst: &Instance,
+    version_ids: &[String],
+) -> Result<usize, String> {
+    let versions = versions_by_ids(http, version_ids)?;
+    let by_version: HashMap<String, String> = versions
+        .into_iter()
+        .filter(|version| !version.project_id.is_empty())
+        .map(|version| (version.id, version.project_id))
+        .collect();
+    if by_version.is_empty() {
+        return Ok(0);
+    }
+    let mut entries = read_entries(paths, inst);
+    let mut healed = 0;
+    for entry in &mut entries {
+        if !entry.project_id.starts_with("local:") || entry.version_id.is_empty() {
+            continue;
+        }
+        let Some(project_id) = by_version.get(&entry.version_id) else {
+            continue;
+        };
+        entry.project_id = project_id.clone();
+        healed += 1;
+    }
+    if healed > 0 {
+        write_entries(paths, inst, &entries)?;
+    }
+    Ok(healed)
+}
+
 pub fn versions(
     http: &Http,
     project_id: &str,
