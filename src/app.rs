@@ -438,6 +438,7 @@ pub enum Event {
         seq: u64,
         result: Result<Vec<crate::modrinth::Version>, String>,
     },
+    UpdateCheck(Result<String, String>),
     HorizonIndex(Result<crate::horizon_mods::HorizonIndex, String>),
     GameLaunched {
         id: String,
@@ -508,6 +509,7 @@ pub struct App {
     pub logs_scroll_bottom: bool,
     pub java: Option<JavaInfo>,
     pub notice: Option<Notice>,
+    pub update_checking: bool,
     pub mod_search: String,
     pub content_filter: ContentFilter,
     pub content_selected: HashSet<String>,
@@ -674,6 +676,7 @@ impl App {
             logs_scroll_bottom: false,
             java,
             notice: None,
+            update_checking: false,
             mod_search: String::new(),
             content_filter: ContentFilter::ALL,
             content_selected: HashSet::new(),
@@ -1190,6 +1193,30 @@ impl App {
 
     pub fn save(&self) {
         let _ = self.data.save(&self.paths);
+    }
+
+    pub fn check_updates(&mut self) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = http
+                .get_json::<serde_json::Value>(
+                    "https://api.github.com/repos/tewek444/ferrum-launcher/releases/latest",
+                )
+                .map(|value| {
+                    value
+                        .get("tag_name")
+                        .and_then(|tag| tag.as_str())
+                        .unwrap_or_default()
+                        .trim_start_matches('v')
+                        .to_owned()
+                });
+            let _ = tx.send(Event::UpdateCheck(result));
+        });
     }
 
     pub fn minimize_window(&mut self, ctx: &egui::Context) {
@@ -2887,6 +2914,25 @@ impl App {
                     self.content_meta_pending.remove(&instance_id);
                     self.invalidate_content_cache();
                 }
+                Event::UpdateCheck(result) => {
+                    self.update_checking = false;
+                    match result {
+                        Ok(version) => {
+                            let current = env!("CARGO_PKG_VERSION");
+                            if !version.is_empty() && version_gt(&version, current) {
+                                self.notify(format!("{} v{version}", tr("Update available")));
+                            } else {
+                                self.notify(tr("You are on the latest version"));
+                            }
+                        }
+                        Err(error) => {
+                            self.notify_error(format!(
+                                "{}: {error}",
+                                tr("Could not check for updates")
+                            ));
+                        }
+                    }
+                }
                 Event::ContentVersions { seq, result } => {
                     if let Some(picker) = self.content_version_picker.as_mut() {
                         if picker.seq == seq {
@@ -3163,8 +3209,27 @@ fn cached_icon_path(paths: &Paths, url: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-fn content_signature(inst: &Instance, paths: &Paths) -> u64 {
-    use std::hash::{Hash, Hasher};
+fn version_gt(candidate: &str, current: &str) -> bool {
+    fn parts(value: &str) -> Vec<u64> {
+        value
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    }
+    let candidate = parts(candidate);
+    let current = parts(current);
+    for index in 0..candidate.len().max(current.len()) {
+        let left = candidate.get(index).copied().unwrap_or(0);
+        let right = current.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left > right;
+        }
+    }
+    false
+}
+
+fn content_signature(inst: &Instance, paths: &Paths) -> u64 {    use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let instance_dir = paths.instance_dir(inst);
     let folders: &[&str] = if inst.loader.is_horizon() {

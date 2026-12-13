@@ -1466,42 +1466,95 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         catalog_filters_sidebar(app, ui);
         return;
     }
-    ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(tr("PLAYING AS"))
-                    .font(theme::semi_font(10.5))
-                    .color(theme::muted()),
-            );
-            ui.add_space(6.0);
-            account_card(app, ui);
-            if app.account_menu {
-                ui.add_space(6.0);
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(tr("PLAYING AS"))
+            .font(theme::semi_font(10.5))
+            .color(theme::muted()),
+    );
+    ui.add_space(6.0);
+    let card = account_card(app, ui);
+    let ctx = ui.ctx().clone();
+    if app.account_menu {
+        let menu = egui::Area::new(Id::new("account_menu_overlay"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(card.left(), card.bottom() + 6.0))
+            .show(&ctx, |ui| {
+                ui.set_width(card.width());
                 account_menu(app, ui);
+            });
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                if !menu.response.rect.contains(pos) && !card.contains(pos) {
+                    app.account_menu = false;
+                }
             }
-            ui.add_space(10.0);
+        }
+    }
+    ui.add_space(16.0);
+    ui.separator();
+    ui.add_space(14.0);
 
-            ui.add_space(16.0);
-            ui.separator();
-            ui.add_space(14.0);
+    for _ in 0..3 {
+        placeholder_banner(ui, "Мб ещё что-то", 132.0);
+        ui.add_space(10.0);
+    }
 
-            placeholder_banner(ui, "Мб ещё что-то", 132.0);
-            ui.add_space(10.0);
-            placeholder_banner(ui, "Мб ещё что-то", 132.0);
+    ui.add_space(6.0);
+    panel_notifications(app, ui);
 
-            ui.add_space(16.0);
-            panel_notifications(app, ui);
+    let footer_height = 56.0;
+    let remaining = (ui.available_height() - footer_height).max(0.0);
+    ui.add_space(remaining);
+    update_footer(app, ui);
+    ui.add_space(8.0);
+}
 
-            ui.add_space(18.0);
-            ui.label(
-                RichText::new(format!("Ferrum Launcher v{}", env!("CARGO_PKG_VERSION")))
-                    .font(theme::regular_font(11.0))
-                    .color(theme::dim()),
-            );
-            ui.add_space(8.0);
-        });
+fn update_footer(app: &mut App, ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(10.0), theme::card());
+    painter.rect_stroke(
+        rect,
+        Rounding::same(10.0),
+        Stroke::new(1.0, theme::border_soft()),
+    );
+    painter.text(
+        pos2(rect.left() + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        format!("Ferrum Launcher v{}", env!("CARGO_PKG_VERSION")),
+        theme::regular_font(10.5),
+        theme::dim(),
+    );
+    let button = Rect::from_center_size(
+        pos2(rect.right() - 18.0, rect.center().y),
+        vec2(26.0, 26.0),
+    );
+    let resp = ui.interact(button, Id::new("check_updates"), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(button, Rounding::same(7.0), theme::card_hover());
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    paint_icon(
+        ui.painter(),
+        button.shrink(6.0),
+        if app.update_checking {
+            Icon::Clock
+        } else {
+            Icon::Refresh
+        },
+        if resp.hovered() {
+            theme::accent()
+        } else {
+            theme::muted()
+        },
+        1.5,
+    );
+    if resp.clicked() {
+        app.check_updates();
+    }
+    resp.on_hover_text(tr("Check for updates"));
 }
 
 fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
@@ -1797,7 +1850,7 @@ fn menu_row(ui: &mut Ui, label: &str, icon: Icon) -> Response {
     resp
 }
 
-fn account_card(app: &mut App, ui: &mut Ui) {
+fn account_card(app: &mut App, ui: &mut Ui) -> Rect {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
     let hovered = resp.hovered();
     let painter = ui.painter();
@@ -1847,6 +1900,7 @@ fn account_card(app: &mut App, ui: &mut Ui) {
         app.account_editing = false;
         app.account_buf = app.data.account.clone();
     }
+    rect
 }
 
 fn panel_notifications(app: &mut App, ui: &mut Ui) {
