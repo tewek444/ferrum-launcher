@@ -1496,6 +1496,10 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
         panel_notifications(app, ui);
     }
+    if app.notice.is_some() {
+        ui.add_space(10.0);
+        panel_notifications(app, ui);
+    }
     ui.add_space(16.0);
     ui.separator();
     ui.add_space(14.0);
@@ -1531,7 +1535,12 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
         Rounding::same(10.0),
         Stroke::new(1.0, theme::border_soft()),
     );
-    let has_status = app.update_status.is_some();
+    let status = app
+        .notice
+        .as_ref()
+        .map(|notice| (notice.text.clone(), notice.error))
+        .or_else(|| app.update_status.clone());
+    let has_status = status.is_some();
     let text_clip = Rect::from_min_max(
         pos2(rect.left() + 12.0, rect.top()),
         pos2(rect.right() - 40.0, rect.bottom()),
@@ -1551,7 +1560,7 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
         theme::regular_font(10.5),
         theme::dim(),
     );
-    if let Some((status, error)) = &app.update_status {
+    if let Some((status, error)) = &status {
         text_painter.text(
             pos2(rect.left() + 12.0, rect.center().y + 8.0),
             Align2::LEFT_CENTER,
@@ -1938,56 +1947,6 @@ fn account_card(app: &mut App, ui: &mut Ui) -> Rect {
 }
 
 fn panel_notifications(app: &mut App, ui: &mut Ui) {
-    if let Some(notice) = &app.notice {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-        ui.painter()
-            .rect_filled(rect, Rounding::same(9.0), theme::card());
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(
-                1.0,
-                if notice.error {
-                    theme::red()
-                } else {
-                    theme::accent()
-                },
-            ),
-        );
-        paint_icon(
-            ui.painter(),
-            Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(18.0, 18.0)),
-            if notice.error {
-                Icon::Close
-            } else {
-                Icon::Check
-            },
-            if notice.error {
-                theme::red()
-            } else {
-                theme::accent()
-            },
-            1.6,
-        );
-        ui.painter().text(
-            pos2(rect.left() + 40.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            &notice.text,
-            theme::regular_font(11.5),
-            if notice.error {
-                theme::red()
-            } else {
-                theme::text()
-            },
-        );
-        if resp.clicked() {
-            app.notice = None;
-        } else if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        ui.add_space(6.0);
-    }
-
     if let Some(busy) = app.content_busy.as_ref().filter(|busy| !busy.done) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
         ui.painter()
