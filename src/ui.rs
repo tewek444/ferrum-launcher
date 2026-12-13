@@ -1492,18 +1492,10 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
             }
         }
     }
-    if app.notice.is_some() {
-        ui.add_space(10.0);
-        panel_notifications(app, ui);
-    }
-    if app.notice.is_some() {
-        ui.add_space(10.0);
-        panel_notifications(app, ui);
-    }
+    panel_notifications(app, ui);
     ui.add_space(16.0);
     ui.separator();
     ui.add_space(14.0);
-
     // Three slots fill the column exactly; the footer is pinned to the same
     // content rect, so both share one width and one bottom edge.
     const FOOTER_H: f32 = 48.0;
@@ -1527,7 +1519,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     update_footer(app, ui, footer_rect);
 }
 
-fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
+fn update_footer(_app: &mut App, ui: &mut Ui, rect: Rect) {
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(10.0), theme::card());
     painter.rect_stroke(
@@ -1535,40 +1527,17 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
         Rounding::same(10.0),
         Stroke::new(1.0, theme::border_soft()),
     );
-    let status = app
-        .notice
-        .as_ref()
-        .map(|notice| (notice.text.clone(), notice.error))
-        .or_else(|| app.update_status.clone());
-    let has_status = status.is_some();
     let text_clip = Rect::from_min_max(
         pos2(rect.left() + 12.0, rect.top()),
         pos2(rect.right() - 40.0, rect.bottom()),
     );
-    let text_painter = painter.with_clip_rect(text_clip);
-    text_painter.text(
-        pos2(
-            rect.left() + 12.0,
-            if has_status {
-                rect.center().y - 8.0
-            } else {
-                rect.center().y
-            },
-        ),
+    painter.with_clip_rect(text_clip).text(
+        pos2(rect.left() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         format!("Ferrum Launcher v{}", env!("CARGO_PKG_VERSION")),
         theme::regular_font(10.5),
         theme::dim(),
     );
-    if let Some((status, error)) = &status {
-        text_painter.text(
-            pos2(rect.left() + 12.0, rect.center().y + 8.0),
-            Align2::LEFT_CENTER,
-            status,
-            theme::regular_font(9.0),
-            if *error { theme::red() } else { theme::muted() },
-        );
-    }
     let button = Rect::from_center_size(
         pos2(rect.right() - 18.0, rect.center().y),
         vec2(26.0, 26.0),
@@ -1582,11 +1551,7 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
     paint_icon(
         ui.painter(),
         button.shrink(6.0),
-        if app.update_checking {
-            Icon::Clock
-        } else {
-            Icon::Refresh
-        },
+        Icon::Refresh,
         if resp.hovered() {
             theme::accent()
         } else {
@@ -1595,9 +1560,11 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect) {
         1.5,
     );
     if resp.clicked() {
-        app.check_updates();
+        ui.ctx().open_url(egui::OpenUrl::new_tab(
+            "https://github.com/tewek444/ferrum-launcher/releases",
+        ));
     }
-    resp.on_hover_text(tr("Check for updates"));
+    resp.on_hover_text(tr("Open releases"));
 }
 
 fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
@@ -4499,7 +4466,7 @@ fn content_selection_bar(
                         }
                         app.content_selected.clear();
                         app.invalidate_content_cache();
-                        app.notify(tr("Content disabled"));
+                        
                     }
                     if content_text_action(ui, tr("Enable"), theme::accent()).clicked() {
                         for entry in selected {
@@ -4508,7 +4475,7 @@ fn content_selection_bar(
                         }
                         app.content_selected.clear();
                         app.invalidate_content_cache();
-                        app.notify(tr("Content enabled"));
+                        
                     }
                 });
             });
@@ -4959,7 +4926,7 @@ fn content_menu_overlay(app: &mut App, ui: &mut Ui, inst: &Instance) {
         }
         ContentMenuAction::CopyName => {
             ctx.copy_text(menu.entry.title.clone());
-            app.notify(tr("Name copied"));
+            
         }
         ContentMenuAction::Project => {
             ctx.open_url(egui::OpenUrl::new_tab(installed_project_url(&menu.entry)));
@@ -5748,12 +5715,8 @@ fn files_modal_overlay(app: &mut App, ctx: &egui::Context) {
             });
         });
         if confirm {
-            match app.files_create_folder(&inst, &value) {
-                Ok(()) => {
-                    app.files_new_folder = None;
-                    app.notify(tr("Folder created"));
-                }
-                Err(error) => app.notify_error(error),
+            if app.files_create_folder(&inst, &value).is_ok() {
+                app.files_new_folder = None;
             }
         } else if cancel || close {
             app.files_new_folder = None;
@@ -5796,12 +5759,8 @@ fn files_modal_overlay(app: &mut App, ctx: &egui::Context) {
             });
         });
         if confirm {
-            match app.files_rename_entry(&inst, &from, &value) {
-                Ok(()) => {
-                    app.files_rename = None;
-                    app.notify(tr("Renamed"));
-                }
-                Err(error) => app.notify_error(error),
+            if app.files_rename_entry(&inst, &from, &value).is_ok() {
+                app.files_rename = None;
             }
         } else if cancel || close {
             app.files_rename = None;
@@ -5850,16 +5809,8 @@ fn files_modal_overlay(app: &mut App, ctx: &egui::Context) {
             });
         });
         if confirm {
-            match app.files_delete_entry(&inst, &target) {
-                Ok(()) => {
-                    app.files_delete = None;
-                    app.notify(tr("Deleted"));
-                }
-                Err(error) => {
-                    app.files_delete = None;
-                    app.notify_error(error);
-                }
-            }
+            let _ = app.files_delete_entry(&inst, &target);
+            app.files_delete = None;
         } else if cancel || close {
             app.files_delete = None;
         }
@@ -6602,7 +6553,7 @@ fn server_address_card(app: &mut App, ui: &mut Ui, width: f32, height: f32, addr
     if resp.clicked() {
         ui.ctx().copy_text(address.to_owned());
         app.address_copied_at = Some(std::time::Instant::now());
-        app.notify(tr("Address copied"));
+        
     }
 }
 
@@ -7098,7 +7049,7 @@ fn logs_actions_overlay(
         match action {
             "copy" => {
                 ctx.copy_text(log_text.to_owned());
-                app.notify(tr("Log copied to clipboard"));
+                
             }
             "reveal" => {
                 let path = app
@@ -9146,7 +9097,7 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if resp.clicked() {
-                    app.notify(tr("Updates are not implemented yet"));
+                    
                 }
             });
         });
@@ -9857,7 +9808,7 @@ fn settings_resources(app: &mut App, ui: &mut Ui) {
         );
         if secondary_button(ui, tr("Save")).clicked() {
             app.save();
-            app.notify(tr("Settings saved"));
+            
         }
     });
 

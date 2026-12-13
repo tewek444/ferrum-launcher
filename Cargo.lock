@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "ferrum-launcher"
-version = "0.8.62"
+version = "0.8.64"
 dependencies = [
  "eframe",
  "egui",

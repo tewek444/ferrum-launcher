@@ -378,12 +378,6 @@ pub struct RunningGame {
     pub started: Instant,
 }
 
-pub struct Notice {
-    pub text: String,
-    pub error: bool,
-    pub at: Instant,
-}
-
 pub enum Event {
     InstallPhase {
         id: String,
@@ -438,7 +432,6 @@ pub enum Event {
         seq: u64,
         result: Result<Vec<crate::modrinth::Version>, String>,
     },
-    UpdateCheck(Result<String, String>),
     HorizonIndex(Result<crate::horizon_mods::HorizonIndex, String>),
     GameLaunched {
         id: String,
@@ -508,9 +501,6 @@ pub struct App {
     pub logs_clear: Option<(String, u64)>,
     pub logs_scroll_bottom: bool,
     pub java: Option<JavaInfo>,
-    pub notice: Option<Notice>,
-    pub update_checking: bool,
-    pub update_status: Option<(String, bool)>,
     pub mod_search: String,
     pub content_filter: ContentFilter,
     pub content_selected: HashSet<String>,
@@ -676,9 +666,6 @@ impl App {
             logs_clear: None,
             logs_scroll_bottom: false,
             java,
-            notice: None,
-            update_checking: false,
-            update_status: None,
             mod_search: String::new(),
             content_filter: ContentFilter::ALL,
             content_selected: HashSet::new(),
@@ -1071,7 +1058,7 @@ impl App {
         let name = draft.name.trim().to_owned();
         if name.is_empty() {
             self.instance_draft = Some(draft);
-            self.notify_error(tr("Instance name cannot be empty"));
+            
             return;
         }
         let width = draft.width.trim().parse::<u32>().ok();
@@ -1104,7 +1091,7 @@ impl App {
             inst.hook_post_exit = non_empty(draft.hook_post);
         }
         self.save();
-        self.notify("Instance settings saved");
+        
     }
 
     pub fn duplicate_instance(&mut self, id: &str) {
@@ -1120,17 +1107,14 @@ impl App {
         let new_id = copy.id.clone();
         let source_dir = self.paths.instance_dir(&source);
         let target_dir = self.paths.instances.join(&new_id);
-        if source_dir.exists() {
-            if let Err(error) = copy_dir(&source_dir, &target_dir) {
-                self.notify_error(format!("Could not copy instance folder: {error}"));
-                return;
-            }
+        if source_dir.exists() && copy_dir(&source_dir, &target_dir).is_err() {
+            return;
         }
         self.data.instances.push(copy);
         self.save();
         self.instance_draft = None;
         self.open_instance(&new_id);
-        self.notify(tr("Instance duplicated"));
+        
     }
 
     pub fn delete_instance(&mut self, id: &str) {
@@ -1151,7 +1135,7 @@ impl App {
             self.page = Page::Home;
         }
         self.instance_draft = None;
-        self.notify(tr("Instance deleted"));
+        
     }
 
     pub fn open_settings(&mut self) {
@@ -1195,31 +1179,6 @@ impl App {
 
     pub fn save(&self) {
         let _ = self.data.save(&self.paths);
-    }
-
-    pub fn check_updates(&mut self) {
-        if self.update_checking {
-            return;
-        }
-        self.update_checking = true;
-        self.update_status = None;
-        let http = self.http.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = http
-                .get_json::<serde_json::Value>(
-                    "https://api.github.com/repos/tewek444/ferrum-launcher/releases/latest",
-                )
-                .map(|value| {
-                    value
-                        .get("tag_name")
-                        .and_then(|tag| tag.as_str())
-                        .unwrap_or_default()
-                        .trim_start_matches('v')
-                        .to_owned()
-                });
-            let _ = tx.send(Event::UpdateCheck(result));
-        });
     }
 
     pub fn minimize_window(&mut self, ctx: &egui::Context) {
@@ -1309,22 +1268,6 @@ impl App {
         self.tray = Some(tray);
     }
 
-    pub fn notify(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice {
-            text: text.into(),
-            error: false,
-            at: Instant::now(),
-        });
-    }
-
-    pub fn notify_error(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice {
-            text: text.into(),
-            error: true,
-            at: Instant::now(),
-        });
-    }
-
     pub fn set_language(&mut self, lang: crate::i18n::Lang, ctx: &egui::Context) {
         crate::i18n::set_lang(lang);
         self.data.lang = crate::i18n::lang_code().to_owned();
@@ -1353,10 +1296,7 @@ impl App {
         else {
             return;
         };
-        match crate::model::set_data_dir(&folder) {
-            Ok(()) => self.notify(tr("Data folder saved. Restart the launcher to apply it.")),
-            Err(error) => self.notify_error(format!("Could not save data folder: {error}")),
-        }
+        let _ = crate::model::set_data_dir(&folder);
     }
 
     pub fn restart_launcher(&mut self) {
@@ -1375,13 +1315,13 @@ impl App {
         self.data.java_path = Some(path.display().to_string());
         self.save();
         self.rescan_java();
-        self.notify(tr("Java installation selected"));
+        
     }
 
     pub fn save_account(&mut self) {
         let name = self.account_buf.trim().to_owned();
         if !is_valid_username(&name) {
-            self.notify_error(tr("Nickname must be 3–16 characters: a-z, 0-9 or _"));
+            
             return;
         }
         if !self.data.accounts.iter().any(|account| account == &name) {
@@ -1392,7 +1332,7 @@ impl App {
         self.account_modal = false;
         self.account_menu = false;
         self.save();
-        self.notify(tr("Offline nickname saved"));
+        
     }
 
     pub fn switch_account(&mut self, name: &str) {
@@ -1507,7 +1447,7 @@ impl App {
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
         self.reset_instance_view();
-        self.notify(tr("Instance created — downloading files"));
+        
         self.start_install(&id, false);
     }
 
@@ -1839,7 +1779,7 @@ impl App {
 
     fn install_horizon(&mut self, project_id: &str, version: Option<String>) {
         if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
+            
             return;
         }
         let Some(instance_id) = self.catalog.as_ref().map(|c| c.instance_id.clone()) else {
@@ -1854,10 +1794,10 @@ impl App {
             .and_then(|index| index.projects.iter().find(|project| project.id == project_id))
             .cloned()
         else {
-            self.notify_error("Horizon project is not in the index");
+            
             return;
         };
-        self.notify(format!("Installing {}…", project.name));
+        
         self.content_busy = Some(ContentBusy {
             title: format!("Installing {}", project.name),
             done: false,
@@ -1881,7 +1821,7 @@ impl App {
 
     pub fn install_catalog_project(&mut self, hit: crate::modrinth::SearchHit) {
         if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
+            
             return;
         }
         let Some(catalog) = self.catalog.as_ref() else {
@@ -1943,7 +1883,7 @@ impl App {
 
     pub fn install_catalog_version(&mut self, version_id: &str) {
         if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
+            
             return;
         }
         let Some(catalog) = self.catalog.as_ref() else {
@@ -2019,15 +1959,15 @@ impl App {
         };
         let pack_path = folder.join("mmc-pack.json");
         if !pack_path.exists() {
-            self.notify_error("This folder has no mmc-pack.json (not a Prism/MultiMC instance)");
+            
             return;
         }
         let Ok(text) = std::fs::read_to_string(&pack_path) else {
-            self.notify_error("Could not read mmc-pack.json");
+            
             return;
         };
         let Ok(pack) = serde_json::from_str::<serde_json::Value>(&text) else {
-            self.notify_error("Invalid mmc-pack.json");
+            
             return;
         };
         let components = pack
@@ -2070,7 +2010,7 @@ impl App {
             }
         }
         if mc.is_empty() {
-            self.notify_error("Could not detect the Minecraft version in mmc-pack.json");
+            
             return;
         }
         let mut name = folder
@@ -2100,8 +2040,7 @@ impl App {
             folder.clone()
         };
         let target = self.paths.instance_dir(&inst);
-        if let Err(error) = copy_dir(&source, &target) {
-            self.notify_error(format!("Could not copy Prism instance: {error}"));
+        if copy_dir(&source, &target).is_err() {
             return;
         }
         let id = inst.id.clone();
@@ -2112,14 +2051,12 @@ impl App {
         self.page = Page::Instance;
         self.tab = InstanceTab::Content;
         self.reset_instance_view();
-        self.notify(tr(
-            "Prism instance imported — press Play to install the loader",
-        ));
+        
     }
 
     pub fn open_modpack_catalog(&mut self) {
         let Some(instance) = self.data.instances.first().cloned() else {
-            self.notify_error("Create or import an instance first");
+            
             return;
         };
         self.page = Page::Home;
@@ -2137,7 +2074,7 @@ impl App {
 
     pub fn open_content_version_picker(&mut self, id: &str, entry: &crate::modrinth::ContentEntry) {
         if entry.project_id.is_empty() || entry.project_id.starts_with("local:") {
-            self.notify_error(tr("This file is not linked to a Modrinth project"));
+            
             return;
         }
         let Some(inst) = self.data.instance(id).cloned() else {
@@ -2182,11 +2119,11 @@ impl App {
             return;
         };
         if inst.loader.is_horizon() {
-            self.notify(tr("Horizon uses its own mods; Java mods are not supported"));
+            
             return;
         }
         if self.content_busy.is_some() {
-            self.notify("Another content install is already running");
+            
             return;
         }
         self.content_version_picker = None;
@@ -2221,16 +2158,8 @@ impl App {
         let Some(inst) = self.data.instance(id).cloned() else {
             return;
         };
-        match crate::modrinth::set_enabled(&self.paths, &inst, project_id, enabled) {
-            Ok(()) => {
-                self.invalidate_content_cache();
-                self.notify(if enabled {
-                    tr("Content enabled")
-                } else {
-                    tr("Content disabled")
-                });
-            }
-            Err(error) => self.notify_error(format!("Could not toggle content: {error}")),
+        if crate::modrinth::set_enabled(&self.paths, &inst, project_id, enabled).is_ok() {
+            self.invalidate_content_cache();
         }
     }
 
@@ -2269,9 +2198,9 @@ impl App {
         }
         self.invalidate_content_cache();
         if failed > 0 {
-            self.notify_error(format!("{}: {failed}", tr("Could not delete content")));
+            
         } else {
-            self.notify(tr("Content deleted"));
+            
         }
     }
 
@@ -2327,11 +2256,11 @@ impl App {
 
     pub fn start_install(&mut self, id: &str, launch_after: bool) {
         if self.install_for(id).is_some() {
-            self.notify(tr("This instance is already installing"));
+            
             return;
         }
         if self.installs.len() >= 3 {
-            self.notify(tr("At most 3 installations can run at the same time"));
+            
             return;
         }
         let Some(inst) = self.data.instance(id).cloned() else {
@@ -2392,20 +2321,16 @@ impl App {
 
     pub fn start_server(&mut self, id: &str) {
         if self.server.is_some() {
-            self.notify_error(tr("Local server is already running"));
+            
             return;
         }
         let Some(inst) = self.data.instance(id).cloned() else {
             return;
         };
         let config = crate::server::ServerConfig::load(&self.paths, &inst);
-        match crate::server::start(&inst, &self.paths, &config) {
-            Ok(server) => {
-                self.server = Some(server);
-                self.server_stop_at = None;
-                self.notify(tr("Local server starting…"));
-            }
-            Err(error) => self.notify_error(error),
+        if let Ok(server) = crate::server::start(&inst, &self.paths, &config) {
+            self.server = Some(server);
+            self.server_stop_at = None;
         }
     }
 
@@ -2413,7 +2338,7 @@ impl App {
         if let Some(server) = &mut self.server {
             server.request_stop();
             self.server_stop_at = Some(Instant::now());
-            self.notify(tr("Stopping local server…"));
+            
         }
     }
 
@@ -2422,7 +2347,7 @@ impl App {
             server.request_stop();
             self.server_restart = Some(id.to_owned());
             self.server_stop_at = None;
-            self.notify(tr("Restarting local server…"));
+            
         } else {
             self.start_server(id);
         }
@@ -2438,7 +2363,7 @@ impl App {
         if let Some(server) = &mut self.server {
             server.kill();
             self.server_stop_at = None;
-            self.notify(tr("Local server killed"));
+            
         }
     }
 
@@ -2455,14 +2380,10 @@ impl App {
         let Some(inst) = self.data.instance(id).cloned() else {
             return;
         };
-        match config.save(&self.paths, &inst) {
-            Ok(()) => {
-                self.server_settings_open = false;
-                self.server_settings_draft = None;
-                self.server_disk = None;
-                self.notify(tr("Server settings saved"));
-            }
-            Err(error) => self.notify_error(error),
+        if config.save(&self.paths, &inst).is_ok() {
+            self.server_settings_open = false;
+            self.server_settings_draft = None;
+            self.server_disk = None;
         }
     }
 
@@ -2627,16 +2548,13 @@ impl App {
         };
         let dir = self.paths.instance_dir(&inst).join("saves").join(world);
         if dir.exists() {
-            match std::fs::remove_dir_all(&dir) {
-                Ok(()) => self.notify(format!("World \"{world}\" deleted")),
-                Err(error) => self.notify_error(format!("Could not delete world: {error}")),
-            }
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 
     fn start_game_inner(&mut self, id: &str, extra_game_args: &[String]) {
         if self.running.is_some() || self.launching.is_some() {
-            self.notify("A game is already running");
+            
             return;
         }
         let Some(inst) = self.data.instance(id).cloned() else {
@@ -2646,7 +2564,7 @@ impl App {
             if extra_game_args.is_empty() {
                 self.start_install(id, true);
             } else {
-                self.notify("Install the instance once, then use Play on a world");
+                
             }
             return;
         }
@@ -2695,7 +2613,7 @@ impl App {
         if self.launching.is_some() {
             self.launching = None;
             self.launch_seq = self.launch_seq.wrapping_add(1);
-            self.notify(tr("Launch canceled"));
+            
             return;
         }
         let Some(mut running) = self.running.take() else {
@@ -2713,10 +2631,9 @@ impl App {
         if let Some(instance) = instance {
             mc::run_post_exit_hook(&instance, &self.paths);
         }
-        self.notify(tr("Game stopped"));
     }
 
-    fn finish_running(&mut self, instance_id: &str, elapsed: u64, code: Option<i32>) {
+    fn finish_running(&mut self, instance_id: &str, elapsed: u64) {
         let instance = self.data.instance(instance_id).cloned();
         if let Some(instance) = self.data.instance_mut(instance_id) {
             instance.playtime += elapsed;
@@ -2725,10 +2642,6 @@ impl App {
         self.save();
         if let Some(instance) = instance {
             mc::run_post_exit_hook(&instance, &self.paths);
-        }
-        match code {
-            Some(0) | None => self.notify(tr("Game closed")),
-            Some(code) => self.notify(format!("Game exited with code {code}")),
         }
     }
 
@@ -2917,32 +2830,6 @@ impl App {
                     self.content_meta_pending.remove(&instance_id);
                     self.invalidate_content_cache();
                 }
-                Event::UpdateCheck(result) => {
-                    self.update_checking = false;
-                    match result {
-                        Ok(version) => {
-                            let current = env!("CARGO_PKG_VERSION");
-                            if !version.is_empty() && version_gt(&version, current) {
-                                self.update_status = Some((
-                                    format!("{} v{version}", tr("Update available")),
-                                    false,
-                                ));
-                            } else {
-                                self.update_status = Some((
-                                    tr("You are on the latest version").to_owned(),
-                                    false,
-                                ));
-                            }
-                        }
-                        Err(error) => {
-                            let _ = error;
-                            self.update_status = Some((
-                                tr("Could not check for updates").to_owned(),
-                                true,
-                            ));
-                        }
-                    }
-                }
                 Event::ContentVersions { seq, result } => {
                     if let Some(picker) = self.content_version_picker.as_mut() {
                         if picker.seq == seq {
@@ -3004,30 +2891,19 @@ impl App {
                                     instance.last_played = Some(now_secs());
                                 }
                                 self.save();
-                                let name = self
-                                    .data
-                                    .instance(&id)
-                                    .map(|instance| instance.name.clone())
-                                    .unwrap_or_else(|| id.clone());
                                 self.running = Some(RunningGame {
                                     instance_id: id,
                                     child,
                                     started: Instant::now(),
                                 });
-                                self.notify(format!("Launching {name}"));
                             }
                             LaunchOutcome::NeedsInstall => {
-                                if world {
-                                    self.notify(
-                                        "Install the instance once, then use Play on a world",
-                                    );
-                                } else {
+                                if !world {
                                     self.start_install(&id, true);
                                 }
                             }
                             LaunchOutcome::Failed(error) => {
                                 log_error(&self.paths.root, &format!("launch {id}: {error}"));
-                                self.notify_error(format!("Launch failed: {error}"));
                             }
                         }
                     } else if let LaunchOutcome::Started(mut child) = outcome {
@@ -3044,14 +2920,14 @@ impl App {
                                 busy.done = true;
                                 busy.title = message.clone();
                             }
-                            self.notify(message);
+                            
                         }
                         Err(error) => {
                             if let Some(busy) = self.content_busy.as_mut() {
                                 busy.done = true;
                                 busy.error = Some(error.clone());
                             }
-                            self.notify_error(error);
+                            
                         }
                     }
                 }
@@ -3066,7 +2942,7 @@ impl App {
                     }
                     self.save_jobs();
                     log_error(&self.paths.root, &format!("install {id}: {message}"));
-                    self.notify_error(message);
+                    
                 }
             }
         }
@@ -3093,12 +2969,6 @@ impl App {
             self.save_jobs();
         }
 
-        // Notice auto-hide.
-        if let Some(notice) = &self.notice {
-            if notice.at.elapsed() > Duration::from_secs(5) {
-                self.notice = None;
-            }
-        }
         if let Some(busy) = &self.content_busy {
             if busy.done && busy.started.elapsed() > Duration::from_secs(8) {
                 self.content_busy = None;
@@ -3120,9 +2990,9 @@ impl App {
                 Err(_) => {}
             }
         }
-        if let Some((id, elapsed, code)) = exited {
+        if let Some((id, elapsed, _code)) = exited {
             self.running = None;
-            self.finish_running(&id, elapsed, code);
+            self.finish_running(&id, elapsed);
         }
 
         // Check the local server process.
@@ -3142,7 +3012,7 @@ impl App {
                 Err(_) => {}
             }
         }
-        if let Some((id, elapsed, code)) = server_exited {
+        if let Some((id, _elapsed, _code)) = server_exited {
             self.server = None;
             self.server_stop_at = None;
             self.server_logs_cache = Some((id.clone(), last_server_logs));
@@ -3152,20 +3022,6 @@ impl App {
                     return;
                 }
             }
-            let name = self
-                .data
-                .instance(&id)
-                .map(|inst| inst.name.clone())
-                .unwrap_or_else(|| tr("Local server").to_owned());
-            let reason = code
-                .map(|code| format!("code {code}"))
-                .unwrap_or_else(|| tr("stopped").to_owned());
-            self.notify(format!(
-                "{} {} ({reason}, {}s)",
-                name,
-                tr("server stopped"),
-                elapsed
-            ));
         }
     }
 }
@@ -3217,26 +3073,6 @@ fn cached_icon_path(paths: &Paths, url: &str) -> Option<std::path::PathBuf> {
         }
     }
     None
-}
-
-fn version_gt(candidate: &str, current: &str) -> bool {
-    fn parts(value: &str) -> Vec<u64> {
-        value
-            .split(|ch: char| !ch.is_ascii_digit())
-            .filter(|part| !part.is_empty())
-            .filter_map(|part| part.parse().ok())
-            .collect()
-    }
-    let candidate = parts(candidate);
-    let current = parts(current);
-    for index in 0..candidate.len().max(current.len()) {
-        let left = candidate.get(index).copied().unwrap_or(0);
-        let right = current.get(index).copied().unwrap_or(0);
-        if left != right {
-            return left > right;
-        }
-    }
-    false
 }
 
 fn content_signature(inst: &Instance, paths: &Paths) -> u64 {    use std::hash::{Hash, Hasher};
@@ -3466,7 +3302,6 @@ impl eframe::App for App {
         if !self.installs.is_empty()
             || self.running.is_some()
             || self.server.is_some()
-            || self.notice.is_some()
         {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
