@@ -23,6 +23,8 @@ const PAD: f32 = 24.0;
 const ASTRAL_HEADER: Color32 = Color32::from_rgb(16, 16, 19);
 const ASTRAL_ROW: Color32 = Color32::from_rgb(9, 9, 10);
 const ASTRAL_ROW_SELECTED: Color32 = Color32::from_rgb(20, 20, 23);
+const ASTRAL_ROW_HOVER: Color32 = Color32::from_rgb(15, 15, 18);
+const ASTRAL_ROW_HOVER_SELECTED: Color32 = Color32::from_rgb(25, 25, 29);
 const ASTRAL_CONTROL: Color32 = Color32::from_rgb(27, 27, 32);
 const ASTRAL_CHIP_ACTIVE: Color32 = Color32::from_rgb(7, 54, 27);
 const ASTRAL_TAB_ACTIVE: Color32 = Color32::from_rgb(19, 66, 41);
@@ -4561,7 +4563,11 @@ fn content_entry_row(
     last: bool,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-    let hovered = ui.rect_contains_pointer(rect);
+    let actions_left = rect.right() - 140.0;
+    let hovered = ui.rect_contains_pointer(rect)
+        && ui
+            .input(|i| i.pointer.interact_pos())
+            .map_or(false, |pos| pos.x < actions_left);
     let key = content_key(entry);
     let checked = app.content_selected.contains(&key);
     let painter = ui.painter();
@@ -4579,12 +4585,12 @@ fn content_entry_row(
         rounding,
         if checked {
             if hovered {
-                ASTRAL_CONTROL
+                ASTRAL_ROW_HOVER_SELECTED
             } else {
                 ASTRAL_ROW_SELECTED
             }
         } else if hovered {
-            ASTRAL_CONTROL
+            ASTRAL_ROW_HOVER
         } else {
             ASTRAL_ROW
         },
@@ -4655,7 +4661,7 @@ fn content_entry_row(
     let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
     let open_rect = Rect::from_min_max(
         pos2(rect.left() + 40.0, rect.top()),
-        pos2(rect.right() - 140.0, rect.bottom()),
+        pos2(actions_left, rect.bottom()),
     );
     let open = ui.interact(
         open_rect,
