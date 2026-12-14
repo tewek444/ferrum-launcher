@@ -4561,7 +4561,7 @@ fn content_entry_row(
     last: bool,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-    let hovered = response.hovered();
+    let hovered = ui.rect_contains_pointer(rect);
     let key = content_key(entry);
     let checked = app.content_selected.contains(&key);
     let painter = ui.painter();
