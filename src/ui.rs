@@ -3742,6 +3742,9 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                 ui.add_space(5.0);
             }
 
+            if app.tab != InstanceTab::Content || app.catalog.is_some() {
+                app.content_title_selection = None;
+            }
             match app.tab {
                 InstanceTab::Content => {
                     if app.catalog.is_some() {
@@ -4000,6 +4003,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance, content_count: usize) {
         ui.painter()
             .rect_filled(search_rect, Rounding::same(9.0), ASTRAL_CONTROL);
         let hint = format!("{} {} {}...", tr("Search"), content_count, tr("projects"));
+        let has_query = !app.mod_search.is_empty();
         ui.add_sized(
             [search_w, 34.0],
             egui::TextEdit::singleline(&mut app.mod_search)
@@ -4007,7 +4011,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance, content_count: usize) {
                 .vertical_align(Align::Center)
                 .margin(Margin {
                     left: 34.0,
-                    right: 12.0,
+                    right: if has_query { 34.0 } else { 12.0 },
                     top: 0.0,
                     bottom: 0.0,
                 })
@@ -4024,6 +4028,37 @@ fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance, content_count: usize) {
             ASTRAL_ICON,
             1.4,
         );
+        if has_query {
+            let clear_rect = Rect::from_center_size(
+                pos2(search_rect.right() - 17.0, search_rect.center().y),
+                vec2(22.0, 22.0),
+            );
+            let clear = ui.interact(
+                clear_rect,
+                Id::new("content_search_clear"),
+                Sense::click(),
+            );
+            if clear.hovered() {
+                ui.painter()
+                    .rect_filled(clear_rect, Rounding::same(6.0), theme::card_hover());
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            paint_icon(
+                ui.painter(),
+                clear_rect.shrink(5.0),
+                Icon::Close,
+                if clear.hovered() {
+                    theme::text()
+                } else {
+                    ASTRAL_ICON
+                },
+                1.5,
+            );
+            if clear.clicked() {
+                app.mod_search.clear();
+            }
+            clear.on_hover_text(tr("Clear"));
+        }
 
         if astral_icon_button(ui, Icon::Folder, tr("Open folder")).clicked() {
             open_folder(&app.paths.instance_dir(inst));
@@ -4157,6 +4192,26 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         app.content_menu = None;
         return;
     };
+    let stale_selection = app.content_title_selection.as_ref().map_or(false, |sel| {
+        sel.instance_id != inst.id || !cache.keys.contains(&sel.key)
+    });
+    if stale_selection {
+        app.content_title_selection = None;
+    }
+    let copy_requested = ui.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
+    });
+    if copy_requested {
+        if let Some(text) = app
+            .content_title_selection
+            .as_ref()
+            .and_then(|sel| sel.selected_text())
+        {
+            ui.ctx().copy_text(text);
+        }
+    }
     let entries = &cache.entries;
     app.ensure_content_metadata(inst, entries);
     app.ensure_content_icons(entries);
@@ -4327,11 +4382,27 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     let last = (last + 2).min(count);
 
     ui.add_space(first as f32 * row_height);
+    let mut title_menu_open = false;
     for position in first..last {
         let index = visible.indices[position];
-        content_entry_row(app, ui, inst, &entries[index], position + 1 == count);
+        title_menu_open |=
+            content_entry_row(app, ui, inst, &entries[index], position + 1 == count);
     }
     ui.add_space((count - last) as f32 * row_height);
+    if app.content_title_selection.is_some()
+        && !title_menu_open
+        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
+    {
+        let inside = app.content_title_selection.as_ref().map_or(false, |sel| {
+            sel.instance_id == inst.id
+                && ui
+                    .input(|i| i.pointer.interact_pos())
+                    .map_or(false, |pos| sel.rect.contains(pos))
+        });
+        if !inside {
+            app.content_title_selection = None;
+        }
+    }
     ui.painter().rect_stroke(
         Rect::from_min_max(
             pos2(table_left, table_top),
@@ -4488,7 +4559,7 @@ fn content_entry_row(
     inst: &Instance,
     entry: &modrinth::ContentEntry,
     last: bool,
-) {
+) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
     let hovered = response.hovered();
     let key = content_key(entry);
@@ -4581,23 +4652,181 @@ fn content_entry_row(
         Stroke::new(1.0, ASTRAL_CONTROL),
     );
 
+    let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
+    let open_rect = Rect::from_min_max(
+        pos2(rect.left() + 40.0, rect.top()),
+        pos2(rect.right() - 140.0, rect.bottom()),
+    );
+    let open = ui.interact(
+        open_rect,
+        Id::new(("content_open", key.as_str())),
+        Sense::click(),
+    );
+
     let text_left = icon_rect.right() + 12.0;
     let text_right = rect.right() - 144.0;
     let title_clip = Rect::from_min_max(
         pos2(text_left, rect.top() + 7.0),
         pos2(text_right, rect.top() + 31.0),
     );
-    painter.with_clip_rect(title_clip).text(
-        pos2(text_left, rect.top() + 19.0),
-        Align2::LEFT_CENTER,
-        &entry.title,
-        theme::semi_font(13.5),
-        if entry.enabled {
-            theme::text()
-        } else {
-            ASTRAL_TEXT_MUTED
-        },
+    let title_color = if entry.enabled {
+        theme::text()
+    } else {
+        ASTRAL_TEXT_MUTED
+    };
+    let title_galley =
+        painter.layout_no_wrap(entry.title.clone(), theme::semi_font(13.5), title_color);
+    let galley_pos = pos2(
+        text_left,
+        rect.top() + 19.0 - title_galley.size().y * 0.5,
     );
+    let title_rect = Rect::from_min_size(galley_pos, title_galley.size()).intersect(title_clip);
+    let title_response = ui.interact(
+        title_rect,
+        Id::new(("content_title", key.as_str())),
+        Sense::click_and_drag(),
+    );
+    let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+    let title_hovered = pointer_pos.map_or(false, |p| title_rect.contains(p));
+    if title_hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    let char_count = entry.title.chars().count();
+    let char_at = |pos: egui::Pos2| -> usize {
+        title_galley
+            .cursor_from_pos(pos - galley_pos)
+            .ccursor
+            .index
+            .min(char_count)
+    };
+    let primary_pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+    let primary_down = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+    let matches_title = |sel: &crate::app::ContentTitleSelection| {
+        sel.instance_id == inst.id && sel.key == key
+    };
+    if title_hovered && primary_pressed {
+        if let Some(pos) = pointer_pos {
+            let index = char_at(pos);
+            app.content_title_selection = Some(crate::app::ContentTitleSelection {
+                instance_id: inst.id.clone(),
+                key: key.clone(),
+                title: entry.title.clone(),
+                anchor: index,
+                focus: index,
+                rect: title_rect,
+            });
+        }
+    }
+    if primary_down && !primary_pressed {
+        if let Some(pos) = pointer_pos {
+            let index = char_at(pos);
+            if let Some(sel) = app
+                .content_title_selection
+                .as_mut()
+                .filter(|sel| matches_title(sel))
+            {
+                sel.focus = index;
+                sel.rect = title_rect;
+            }
+        }
+    }
+    if title_response.triple_clicked() {
+        app.content_title_selection = Some(crate::app::ContentTitleSelection {
+            instance_id: inst.id.clone(),
+            key: key.clone(),
+            title: entry.title.clone(),
+            anchor: 0,
+            focus: char_count,
+            rect: title_rect,
+        });
+    } else if title_response.double_clicked() {
+        if let Some(pos) = pointer_pos {
+            let chars: Vec<char> = entry.title.chars().collect();
+            let mut index = char_at(pos).min(chars.len());
+            if index >= chars.len() && index > 0 {
+                index = chars.len() - 1;
+            }
+            if index < chars.len() && !chars[index].is_whitespace() {
+                let mut start = index;
+                while start > 0 && !chars[start - 1].is_whitespace() {
+                    start -= 1;
+                }
+                let mut end = index + 1;
+                while end < chars.len() && !chars[end].is_whitespace() {
+                    end += 1;
+                }
+                app.content_title_selection = Some(crate::app::ContentTitleSelection {
+                    instance_id: inst.id.clone(),
+                    key: key.clone(),
+                    title: entry.title.clone(),
+                    anchor: start,
+                    focus: end,
+                    rect: title_rect,
+                });
+            }
+        }
+    }
+    let selected_text = app
+        .content_title_selection
+        .as_ref()
+        .filter(|sel| matches_title(sel))
+        .and_then(|sel| sel.selected_text());
+    let menu_open = title_response.context_menu_opened();
+    let mut select_all_requested = false;
+    title_response.context_menu(|ui| {
+        if ui.button(tr("Copy")).clicked() {
+            let text = selected_text
+                .clone()
+                .unwrap_or_else(|| entry.title.clone());
+            ui.ctx().copy_text(text);
+            ui.close_menu();
+        }
+        if ui.button(tr("Select all")).clicked() {
+            select_all_requested = true;
+            ui.close_menu();
+        }
+    });
+    if select_all_requested {
+        app.content_title_selection = Some(crate::app::ContentTitleSelection {
+            instance_id: inst.id.clone(),
+            key: key.clone(),
+            title: entry.title.clone(),
+            anchor: 0,
+            focus: char_count,
+            rect: title_rect,
+        });
+    }
+    if let Some(sel) = app
+        .content_title_selection
+        .as_ref()
+        .filter(|sel| matches_title(sel))
+    {
+        let (start, end) = sel.range();
+        if start < end {
+            let start_rect =
+                title_galley.pos_from_ccursor(egui::text::CCursor::new(start.min(char_count)));
+            let end_rect =
+                title_galley.pos_from_ccursor(egui::text::CCursor::new(end.min(char_count)));
+            let highlight = Rect::from_min_max(
+                pos2(
+                    galley_pos.x + start_rect.left(),
+                    galley_pos.y + start_rect.top(),
+                ),
+                pos2(
+                    galley_pos.x + end_rect.left(),
+                    galley_pos.y + end_rect.bottom(),
+                ),
+            );
+            painter.with_clip_rect(title_clip).rect_filled(
+                highlight,
+                Rounding::ZERO,
+                ui.visuals().selection.bg_fill,
+            );
+        }
+    }
+    painter
+        .with_clip_rect(title_clip)
+        .galley(galley_pos, title_galley.clone(), title_color);
 
     let secondary = content_secondary_text(entry);
     let secondary_left = if entry.author.is_empty() {
@@ -4763,24 +4992,17 @@ fn content_entry_row(
         };
     }
 
-    let linked = !entry.project_id.is_empty() && !entry.project_id.starts_with("local:");
-    let open_rect = Rect::from_min_max(
-        pos2(rect.left() + 40.0, rect.top()),
-        pos2(rect.right() - 140.0, rect.bottom()),
-    );
-    let open = ui.interact(
-        open_rect,
-        Id::new(("content_open", key.as_str())),
-        Sense::click(),
-    );
-    if open.hovered() && linked {
+    if open.hovered() && linked && !title_hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if open.clicked() && linked {
         app.open_content_project(&inst.id, entry);
     }
 
-    response.on_hover_text(entry.file_name.clone());
+    if !title_hovered {
+        response.on_hover_text(entry.file_name.clone());
+    }
+    menu_open
 }
 
 fn content_menu_overlay(app: &mut App, ui: &mut Ui, inst: &Instance) {
@@ -11534,5 +11756,30 @@ mod icon_tests {
                 "{icon:?} rendered empty"
             );
         }
+    }
+
+    #[test]
+    fn title_selection_extracts_char_range() {
+        let make = |title: &str, anchor, focus| crate::app::ContentTitleSelection {
+            instance_id: "inst".to_owned(),
+            key: "key".to_owned(),
+            title: title.to_owned(),
+            anchor,
+            focus,
+            rect: Rect::NOTHING,
+        };
+        let forward = make("Allium Shaders", 7, 14);
+        assert_eq!(forward.range(), (7, 14));
+        assert_eq!(forward.selected_text().as_deref(), Some("Shaders"));
+
+        let backward = make("Allium Shaders", 14, 7);
+        assert_eq!(backward.range(), (7, 14));
+        assert_eq!(backward.selected_text().as_deref(), Some("Shaders"));
+
+        let empty = make("Allium Shaders", 5, 5);
+        assert_eq!(empty.selected_text(), None);
+
+        let cyrillic = make("Привет мир", 7, 10);
+        assert_eq!(cyrillic.selected_text().as_deref(), Some("мир"));
     }
 }

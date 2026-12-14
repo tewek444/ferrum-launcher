@@ -141,6 +141,35 @@ pub struct ContentMenuState {
     pub bounds: egui::Rect,
 }
 
+#[derive(Clone)]
+pub struct ContentTitleSelection {
+    pub instance_id: String,
+    pub key: String,
+    pub title: String,
+    pub anchor: usize,
+    pub focus: usize,
+    pub rect: egui::Rect,
+}
+
+impl ContentTitleSelection {
+    pub fn range(&self) -> (usize, usize) {
+        if self.anchor <= self.focus {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.range();
+        if start >= end {
+            return None;
+        }
+        let text: String = self.title.chars().skip(start).take(end - start).collect();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
 pub struct ContentCache {
     pub instance_id: String,
     pub entries: Vec<crate::modrinth::ContentEntry>,
@@ -512,6 +541,7 @@ pub struct App {
     pub horizon_index_loading: bool,
     pub horizon_index_error: Option<String>,
     pub content_menu: Option<ContentMenuState>,
+    pub content_title_selection: Option<ContentTitleSelection>,
     pub content_delete: Option<ContentDeleteRequest>,
     pub content_cache: Option<Arc<ContentCache>>,
     pub content_signature: Option<(String, u64, Instant)>,
@@ -669,6 +699,7 @@ impl App {
             mod_search: String::new(),
             content_filter: ContentFilter::ALL,
             content_selected: HashSet::new(),
+            content_title_selection: None,
             content_icons: HashMap::new(),
             content_icons_pending: HashSet::new(),
             content_meta_pending: HashSet::new(),
