@@ -353,6 +353,131 @@ pub fn detect_jar(folder: &Path) -> Option<PathBuf> {
     jars.into_iter().next()
 }
 
+fn split_script_tokens(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in line.chars() {
+        match quote {
+            Some(open) => {
+                if ch == open {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            None => {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                } else if ch.is_whitespace() {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn script_java_invocation(
+    script_text: &str,
+    is_bat: bool,
+    server_args: &str,
+) -> Option<(String, Vec<String>)> {
+    for raw in script_text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if is_bat {
+            if lower.starts_with("rem ")
+                || lower.starts_with("rem\t")
+                || lower.starts_with("@echo")
+                || lower.starts_with("::")
+                || lower.starts_with("pause")
+                || lower.starts_with("set ")
+                || lower.starts_with("cd ")
+                || lower.starts_with("title ")
+            {
+                continue;
+            }
+        } else if line.starts_with('#') {
+            continue;
+        }
+        let mut tokens = split_script_tokens(line);
+        while let Some(first) = tokens.first() {
+            let first_lower = first.to_ascii_lowercase();
+            if first_lower == "call" || first_lower == "exec" || first_lower == "start" {
+                tokens.remove(0);
+            } else {
+                break;
+            }
+        }
+        if tokens.is_empty() {
+            continue;
+        }
+        let program = tokens[0].clone();
+        let base = Path::new(&program)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(
+            base.as_str(),
+            "java" | "java.exe" | "javaw" | "javaw.exe"
+        ) {
+            continue;
+        }
+        if tokens[1..]
+            .iter()
+            .any(|token| token == "-version" || token == "-help" || token == "--version")
+        {
+            continue;
+        }
+        let mut args: Vec<String> = Vec::new();
+        let mut had_placeholder = false;
+        let mut has_nogui = false;
+        for token in &tokens[1..] {
+            if token == "%*" || token == "$@" || token == "$*" {
+                had_placeholder = true;
+                for arg in server_args.split_whitespace() {
+                    if arg.eq_ignore_ascii_case("nogui") {
+                        if has_nogui {
+                            continue;
+                        }
+                        has_nogui = true;
+                    }
+                    args.push(arg.to_owned());
+                }
+            } else {
+                if token.eq_ignore_ascii_case("nogui") {
+                    has_nogui = true;
+                }
+                args.push(token.clone());
+            }
+        }
+        if !had_placeholder {
+            for arg in server_args.split_whitespace() {
+                if arg.eq_ignore_ascii_case("nogui") {
+                    if has_nogui {
+                        continue;
+                    }
+                    has_nogui = true;
+                }
+                args.push(arg.to_owned());
+            }
+        }
+        return Some((program, args));
+    }
+    None
+}
+
 pub fn start(
     inst: &Instance,
     paths: &Paths,
@@ -398,13 +523,45 @@ pub fn start(
         .extension()
         .map(|ext| ext.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    let mut command = if extension == "bat" || extension == "cmd" {
+    let script_java = if matches!(extension.as_str(), "bat" | "cmd" | "sh") {
+        std::fs::read_to_string(&jar)
+            .ok()
+            .and_then(|text| script_java_invocation(&text, extension != "sh", &config.server_args))
+    } else {
+        None
+    };
+    let mut command = if let Some((program, args)) = script_java {
+        // Forge/NeoForge run scripts only wrap a `java @user_jvm_args.txt @...args.txt %*`
+        // line followed by `pause`. Launcher spawns Java directly, so memory settings
+        // and console input work, `nogui` is passed, and the batch never waits on pause.
+        let java = if config.java_path.trim().is_empty() {
+            match mc::detect_java(mc::required_java_for(paths, &inst.mc), None) {
+                Some(info) => info.path,
+                None => PathBuf::from(program),
+            }
+        } else {
+            let path = PathBuf::from(config.java_path.trim());
+            if !path.is_file() {
+                return Err(format!("Java not found: {}", path.display()));
+            }
+            path
+        };
+        let mut command = Command::new(java);
+        command
+            .arg(format!("-Xmx{}M", config.memory_mb.max(1024)))
+            .args(config.jvm_args.split_whitespace())
+            .args(args);
+        command
+    } else if extension == "bat" || extension == "cmd" {
         let mut command = Command::new("cmd");
-        command.arg("/C").arg(&jar);
+        command
+            .arg("/C")
+            .arg(&jar)
+            .args(config.server_args.split_whitespace());
         command
     } else if extension == "sh" {
         let mut command = Command::new("sh");
-        command.arg(&jar);
+        command.arg(&jar).args(config.server_args.split_whitespace());
         command
     } else {
         let java = if config.java_path.trim().is_empty() {
@@ -479,5 +636,46 @@ fn read_logs<R: std::io::Read + Send + 'static>(
             }
             logs.push_back(format!("{prefix}{line}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_neoforge_run_bat() {
+        let script = "@echo off\r\nREM comment\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.233/win_args.txt %*\r\npause\r\n";
+        let (program, args) = script_java_invocation(script, true, "nogui").unwrap();
+        assert_eq!(program, "java");
+        assert_eq!(
+            args,
+            vec![
+                "@user_jvm_args.txt",
+                "@libraries/net/neoforged/neoforge/21.1.233/win_args.txt",
+                "nogui"
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_unix_script_and_skips_version_probe() {
+        let script = "#!/usr/bin/env sh\njava -version > /dev/null 2>&1\nexec java @user_jvm_args.txt @libraries/args.txt \"$@\"\n";
+        let (program, args) = script_java_invocation(script, false, "nogui").unwrap();
+        assert_eq!(program, "java");
+        assert_eq!(
+            args,
+            vec!["@user_jvm_args.txt", "@libraries/args.txt", "nogui"]
+        );
+    }
+
+    #[test]
+    fn deduplicates_nogui_and_appends_without_placeholder() {
+        let script = "java -Xmx8G @libraries/win_args.txt nogui\npause\n";
+        let (_, args) = script_java_invocation(script, true, "nogui").unwrap();
+        assert_eq!(
+            args,
+            vec!["-Xmx8G", "@libraries/win_args.txt", "nogui"]
+        );
     }
 }
