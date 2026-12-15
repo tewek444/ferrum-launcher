@@ -88,6 +88,15 @@ impl ContentFilter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ContentSort {
+    #[default]
+    NameAsc,
+    NameDesc,
+    Newest,
+    Oldest,
+}
+
 #[derive(Clone)]
 pub struct ContentVersionPicker {
     pub instance_id: String,
@@ -179,6 +188,7 @@ pub struct ContentCache {
 pub struct ContentVisibleCache {
     pub instance_id: String,
     pub filter: ContentFilter,
+    pub sort: ContentSort,
     pub query: String,
     pub indices: Vec<usize>,
 }
@@ -561,6 +571,8 @@ pub struct App {
     pub java: Option<JavaInfo>,
     pub mod_search: String,
     pub content_filter: ContentFilter,
+    pub content_sort: ContentSort,
+    pub content_sort_open: bool,
     pub content_selected: HashSet<String>,
     pub content_icons: HashMap<String, String>,
     pub content_icons_pending: HashSet<String>,
@@ -727,6 +739,8 @@ impl App {
             java,
             mod_search: String::new(),
             content_filter: ContentFilter::ALL,
+            content_sort: ContentSort::default(),
+            content_sort_open: false,
             content_selected: HashSet::new(),
             content_title_selection: None,
             content_icons: HashMap::new(),
@@ -827,6 +841,8 @@ impl App {
         self.content_version_picker = None;
         self.content_delete = None;
         self.content_filter = ContentFilter::ALL;
+        self.content_sort = ContentSort::default();
+        self.content_sort_open = false;
         self.instance_draft = None;
         self.files_path.clear();
         self.files_selected = None;
@@ -963,6 +979,7 @@ impl App {
         self.catalog = None;
         self.content_selected.clear();
         self.content_menu = None;
+        self.content_sort_open = false;
         self.content_version_picker = None;
         self.content_delete = None;
         self.instance_draft = None;

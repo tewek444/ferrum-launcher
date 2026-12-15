@@ -1,6 +1,6 @@
 use crate::app::{
-    App, ContentFilter, ContentVisibleCache, CreateStep, FileItem, FileSort, InstanceSettingsTab,
-    InstanceTab, Page, SettingsTab, ThemeChoice, VersionMode,
+    App, ContentFilter, ContentSort, ContentVisibleCache, CreateStep, FileItem, FileSort,
+    InstanceSettingsTab, InstanceTab, Page, SettingsTab, ThemeChoice, VersionMode,
 };
 use crate::i18n::{self, tr};
 use crate::mc;
@@ -116,6 +116,10 @@ enum SvgIcon {
     Eraser,
     ArrowDown,
     Chart,
+    SortNameAsc,
+    SortNameDesc,
+    SortNewest,
+    SortOldest,
 }
 
 impl SvgIcon {
@@ -146,6 +150,10 @@ impl SvgIcon {
             SvgIcon::Eraser => "eraser",
             SvgIcon::ArrowDown => "arrow-down",
             SvgIcon::Chart => "chart",
+            SvgIcon::SortNameAsc => "sort-name-asc",
+            SvgIcon::SortNameDesc => "sort-name-desc",
+            SvgIcon::SortNewest => "sort-newest",
+            SvgIcon::SortOldest => "sort-oldest",
         }
     }
 
@@ -201,6 +209,10 @@ impl SvgIcon {
             SvgIcon::Eraser => include_str!("assets/icons/ui/eraser.svg"),
             SvgIcon::ArrowDown => include_str!("assets/icons/ui/arrow-down.svg"),
             SvgIcon::Chart => include_str!("assets/icons/ui/chart.svg"),
+            SvgIcon::SortNameAsc => include_str!("assets/icons/ui/sort-name-asc.svg"),
+            SvgIcon::SortNameDesc => include_str!("assets/icons/ui/sort-name-desc.svg"),
+            SvgIcon::SortNewest => include_str!("assets/icons/ui/sort-newest.svg"),
+            SvgIcon::SortOldest => include_str!("assets/icons/ui/sort-oldest.svg"),
         }
     }
 
@@ -231,6 +243,10 @@ impl SvgIcon {
             SvgIcon::Eraser => include_str!("assets/icons/ui/eraser.svg"),
             SvgIcon::ArrowDown => include_str!("assets/icons/ui/arrow-down.svg"),
             SvgIcon::Chart => include_str!("assets/icons/ui/chart.svg"),
+            SvgIcon::SortNameAsc => include_str!("assets/icons/ui/sort-name-asc.svg"),
+            SvgIcon::SortNameDesc => include_str!("assets/icons/ui/sort-name-desc.svg"),
+            SvgIcon::SortNewest => include_str!("assets/icons/ui/sort-newest.svg"),
+            SvgIcon::SortOldest => include_str!("assets/icons/ui/sort-oldest.svg"),
         }
     }
 }
@@ -3991,6 +4007,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                             app.invalidate_content_cache();
                         }
                         app.content_menu = None;
+                        app.content_sort_open = false;
                         app.logs_fab_open = false;
                         if app.tab != tab {
                             app.instance_scroll_reset = true;
@@ -4231,14 +4248,18 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         .map(|cache| {
             cache.instance_id != inst.id
                 || cache.filter != app.content_filter
+                || cache.sort != app.content_sort
                 || cache.query != query
         })
         .unwrap_or(true);
     if rebuild_visible {
-        let mut keyed: Vec<(usize, String, String)> = entries
+        let filter = app.content_filter;
+        let sort = app.content_sort;
+        let paths = &app.paths;
+        let mut keyed: Vec<(usize, String, String, u64)> = entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| app.content_filter.matches(entry))
+            .filter(|(_, entry)| filter.matches(entry))
             .filter(|(_, entry)| {
                 query.is_empty()
                     || entry.title.to_lowercase().contains(&query)
@@ -4250,15 +4271,38 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
                     index,
                     entry.title.to_lowercase(),
                     entry.file_name.to_lowercase(),
+                    content_modified_secs(paths, inst, entry),
                 )
             })
             .collect();
-        keyed.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)));
+        match sort {
+            ContentSort::NameAsc => {
+                keyed.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)));
+            }
+            ContentSort::NameDesc => {
+                keyed.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+            }
+            ContentSort::Newest => {
+                keyed.sort_by(|a, b| {
+                    b.3.cmp(&a.3)
+                        .then(a.1.cmp(&b.1))
+                        .then(a.2.cmp(&b.2))
+                });
+            }
+            ContentSort::Oldest => {
+                keyed.sort_by(|a, b| {
+                    a.3.cmp(&b.3)
+                        .then(a.1.cmp(&b.1))
+                        .then(a.2.cmp(&b.2))
+                });
+            }
+        }
         app.content_visible_cache = Some(Arc::new(ContentVisibleCache {
             instance_id: inst.id.clone(),
-            filter: app.content_filter,
+            filter,
+            sort,
             query: query.clone(),
-            indices: keyed.into_iter().map(|(index, _, _)| index).collect(),
+            indices: keyed.into_iter().map(|(index, _, _, _)| index).collect(),
         }));
     }
     let Some(visible) = app.content_visible_cache.clone() else {
@@ -4437,9 +4481,185 @@ fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
 }
 
+fn content_sort_def(sort: ContentSort) -> (SvgIcon, &'static str) {
+    match sort {
+        ContentSort::NameAsc => (SvgIcon::SortNameAsc, tr("Name (A-Z)")),
+        ContentSort::NameDesc => (SvgIcon::SortNameDesc, tr("Name (Z-A)")),
+        ContentSort::Newest => (SvgIcon::SortNewest, tr("Newest first")),
+        ContentSort::Oldest => (SvgIcon::SortOldest, tr("Oldest first")),
+    }
+}
+
+fn content_sort_button(app: &mut App, ui: &mut Ui) -> Rect {
+    let (icon, label) = content_sort_def(app.content_sort);
+    let galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), theme::semi_font(11.5), theme::text())
+    });
+    let width = 10.0 + 15.0 + 6.0 + galley.size().x + 6.0 + 10.0 + 10.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let fill = if app.content_sort_open || response.hovered() {
+        Color32::from_rgb(37, 37, 43)
+    } else {
+        ASTRAL_CONTROL
+    };
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(8.0),
+        Stroke::new(1.0, ASTRAL_CONTROL),
+    );
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + 10.0 + 7.5, rect.center().y),
+        vec2(15.0, 15.0),
+    );
+    paint_svg_in_painter(app, ui.painter(), icon_rect, icon, theme::muted());
+    ui.painter().galley(
+        pos2(
+            icon_rect.right() + 6.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        theme::text(),
+    );
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            pos2(rect.right() - 10.0 - 5.0, rect.center().y),
+            vec2(10.0, 10.0),
+        ),
+        Icon::ChevronDown,
+        theme::muted(),
+        1.4,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.clicked() {
+        app.content_sort_open = !app.content_sort_open;
+    }
+    rect
+}
+
+fn content_sort_menu(app: &mut App, ctx: &egui::Context, anchor: Rect) {
+    let items = [
+        ContentSort::NameAsc,
+        ContentSort::NameDesc,
+        ContentSort::Newest,
+        ContentSort::Oldest,
+    ];
+    let width = 204.0;
+    let row_height = 34.0;
+    let padding = 6.0;
+    let height = items.len() as f32 * row_height + padding * 2.0;
+    let screen = ctx.screen_rect();
+    let y = anchor.bottom() + 6.0;
+    let y = if y + height > screen.bottom() - 8.0 {
+        (anchor.top() - 6.0 - height).max(screen.top() + 8.0)
+    } else {
+        y
+    };
+    let x = anchor
+        .left()
+        .min(screen.right() - width - 8.0)
+        .max(8.0);
+    let mut chosen = None;
+    let area = egui::Area::new(Id::new("content_sort_menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos2(x, y))
+        .show(ctx, |ui| {
+            egui::Frame::none()
+                .fill(theme::panel())
+                .stroke(Stroke::new(1.0, theme::border()))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(Margin::same(padding))
+                .shadow(egui::epaint::Shadow {
+                    offset: vec2(0.0, 6.0),
+                    blur: 18.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(110),
+                })
+                .show(ui, |ui| {
+                    let item_width = width - padding * 2.0;
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    ui.set_width(item_width);
+                    for sort in items {
+                        let active = app.content_sort == sort;
+                        let (icon, label) = content_sort_def(sort);
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(item_width, row_height), Sense::click());
+                        if response.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, Rounding::same(7.0), theme::card_hover());
+                        }
+                        let color = if response.hovered() || active {
+                            theme::text()
+                        } else {
+                            theme::muted()
+                        };
+                        paint_svg_in_painter(
+                            app,
+                            ui.painter(),
+                            Rect::from_center_size(
+                                pos2(rect.left() + 18.0, rect.center().y),
+                                vec2(16.0, 16.0),
+                            ),
+                            icon,
+                            color,
+                        );
+                        ui.painter().text(
+                            pos2(rect.left() + 38.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            label,
+                            theme::semi_font(12.0),
+                            theme::text(),
+                        );
+                        if active {
+                            paint_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    pos2(rect.right() - 16.0, rect.center().y),
+                                    vec2(12.0, 12.0),
+                                ),
+                                Icon::Check,
+                                theme::accent(),
+                                1.6,
+                            );
+                        }
+                        if response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.clicked() {
+                            chosen = Some(sort);
+                        }
+                    }
+                });
+        });
+    let menu_rect = area.response.rect;
+    if let Some(sort) = chosen {
+        app.content_sort = sort;
+        app.content_sort_open = false;
+        return;
+    }
+    if ctx.input(|i| i.pointer.any_pressed()) {
+        if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+            if !menu_rect.contains(pos) && !anchor.contains(pos) {
+                app.content_sort_open = false;
+            }
+        }
+    }
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        || ctx.input(|i| i.raw_scroll_delta != egui::Vec2::ZERO)
+    {
+        app.content_sort_open = false;
+    }
+}
+
 fn content_filters(app: &mut App, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let mut sort_rect = Rect::NOTHING;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        sort_rect = content_sort_button(app, ui);
         if content_filter_chip(ui, tr("All"), app.content_filter.is_all()).clicked() {
             app.content_filter = ContentFilter::ALL;
         }
@@ -4456,6 +4676,9 @@ fn content_filters(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+    if app.content_sort_open {
+        content_sort_menu(app, &ctx, sort_rect);
+    }
 }
 
 fn content_filter_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
@@ -4467,7 +4690,7 @@ fn content_filter_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
     let galley =
         ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), theme::regular_font(11.5), color));
     let width = galley.size().x + 24.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     let fill = if active {
         ASTRAL_CHIP_ACTIVE
     } else if response.hovered() {
@@ -4475,10 +4698,10 @@ fn content_filter_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
     } else {
         ASTRAL_CONTROL
     };
-    ui.painter().rect_filled(rect, Rounding::same(13.0), fill);
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
     ui.painter().rect_stroke(
         rect,
-        Rounding::same(13.0),
+        Rounding::same(8.0),
         Stroke::new(
             1.0,
             if active {
@@ -5216,6 +5439,32 @@ fn content_menu_item(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp
+}
+
+fn content_modified_secs(
+    paths: &crate::model::Paths,
+    inst: &Instance,
+    entry: &modrinth::ContentEntry,
+) -> u64 {
+    let folder = if inst.loader.is_horizon() && entry.project_type == "mod" {
+        "horizon-mods"
+    } else {
+        modrinth::content_dir(&entry.project_type)
+    };
+    let file_name = if entry.enabled {
+        entry.file_name.clone()
+    } else {
+        format!("{}.disabled", entry.file_name)
+    };
+    std::fs::metadata(paths.instance_dir(inst).join(folder).join(file_name))
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|duration| duration.as_secs())
+        })
+        .unwrap_or(0)
 }
 
 fn content_file_path(
