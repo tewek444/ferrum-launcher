@@ -33,6 +33,10 @@ fn main() -> eframe::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--install-mod") {
         std::process::exit(cli_install_mod());
     }
+    if std::env::args().nth(1).as_deref() == Some("--server-host") {
+        let spec = std::env::args().nth(2).unwrap_or_default();
+        std::process::exit(server::run_host(&spec));
+    }
 
     let _single_instance = win::acquire_single_instance();
     if _single_instance.is_none() {

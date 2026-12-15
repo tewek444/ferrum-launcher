@@ -2,9 +2,11 @@ use crate::mc;
 use crate::model::{Instance, Paths};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -249,15 +251,46 @@ pub fn folder_size(path: &Path) -> u64 {
     total
 }
 
+const SESSION_FILE: &str = "server-session.json";
+const LAUNCH_FILE: &str = "server-launch.json";
+const HOST_LOGS_CAP: usize = 2000;
+
+#[derive(Serialize, Deserialize, Clone)]
+struct ServerSession {
+    instance_id: String,
+    folder: String,
+    host_pid: u32,
+    server_pid: u32,
+    port: u16,
+    token: String,
+    started_unix: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct HostSpec {
+    session_path: String,
+    instance_id: String,
+    folder: String,
+    program: String,
+    args: Vec<String>,
+    token: String,
+}
+
+struct HostShared {
+    logs: VecDeque<String>,
+    subscribers: Vec<TcpStream>,
+}
+
 pub struct RunningServer {
     pub instance_id: String,
-    pub child: Child,
-    pub stdin: Option<ChildStdin>,
     pub logs: Arc<Mutex<VecDeque<String>>>,
     pub started: Instant,
     pub folder: PathBuf,
     pub pid: u32,
     pub metrics: ServerMetrics,
+    host_port: u16,
+    token: String,
+    exited: Arc<AtomicBool>,
 }
 
 impl RunningServer {
@@ -270,10 +303,8 @@ impl RunningServer {
     }
 
     pub fn send_command(&mut self, command: &str) {
-        if let Some(stdin) = self.stdin.as_mut() {
-            let _ = writeln!(stdin, "{command}");
-            let _ = stdin.flush();
-        }
+        let command = command.replace(['\r', '\n'], " ");
+        control_request(self.host_port, &self.token, &format!("CMD {command}"));
     }
 
     pub fn sample(&mut self) {
@@ -281,15 +312,325 @@ impl RunningServer {
     }
 
     pub fn request_stop(&mut self) {
-        if let Some(stdin) = self.stdin.as_mut() {
-            let _ = stdin.write_all(b"stop\n");
-            let _ = stdin.flush();
-        }
+        control_request(self.host_port, &self.token, "STOP");
     }
 
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
+        control_request(self.host_port, &self.token, "KILL");
     }
+
+    pub fn exited(&self) -> bool {
+        self.exited.load(Ordering::Relaxed)
+    }
+
+    fn attach(session: ServerSession) -> Result<Self, String> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], session.port));
+        let mut ping = connect_host(&addr)?;
+        let request = format!("PING {}\n", session.token);
+        ping.write_all(request.as_bytes())
+            .and_then(|_| ping.flush())
+            .map_err(|error| format!("ping server host: {error}"))?;
+        let mut reply = String::new();
+        BufReader::new(ping)
+            .read_line(&mut reply)
+            .map_err(|error| format!("ping server host: {error}"))?;
+        if reply.trim() != "PONG" {
+            return Err("server host rejected session".to_owned());
+        }
+        let mut stream = connect_host(&addr)?;
+        stream
+            .set_read_timeout(None)
+            .map_err(|error| error.to_string())?;
+        let request = format!("SUBSCRIBE {}\n", session.token);
+        stream
+            .write_all(request.as_bytes())
+            .and_then(|_| stream.flush())
+            .map_err(|error| format!("subscribe server host: {error}"))?;
+        let logs = Arc::new(Mutex::new(VecDeque::with_capacity(HOST_LOGS_CAP)));
+        let exited = Arc::new(AtomicBool::new(false));
+        let thread_logs = logs.clone();
+        let thread_exited = exited.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stream);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(text) = line.strip_prefix("LINE ") {
+                    if let Ok(mut logs) = thread_logs.lock() {
+                        if logs.len() >= HOST_LOGS_CAP {
+                            logs.pop_front();
+                        }
+                        logs.push_back(text.to_owned());
+                    }
+                } else if line.starts_with("EXIT") {
+                    break;
+                }
+            }
+            thread_exited.store(true, Ordering::Relaxed);
+        });
+        let elapsed = crate::model::now_secs().saturating_sub(session.started_unix);
+        let started = Instant::now()
+            .checked_sub(Duration::from_secs(elapsed))
+            .unwrap_or_else(Instant::now);
+        let folder = PathBuf::from(&session.folder);
+        let metrics = ServerMetrics::new(&folder);
+        Ok(Self {
+            instance_id: session.instance_id,
+            logs,
+            started,
+            folder,
+            pid: session.server_pid,
+            metrics,
+            host_port: session.port,
+            token: session.token,
+            exited,
+        })
+    }
+}
+
+fn connect_host(addr: &SocketAddr) -> Result<TcpStream, String> {
+    let stream = TcpStream::connect_timeout(addr, Duration::from_millis(700))
+        .map_err(|error| format!("connect server host: {error}"))?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(700)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(700)));
+    Ok(stream)
+}
+
+fn control_request(port: u16, token: &str, request: &str) {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = connect_host(&addr) else {
+        return;
+    };
+    let payload = format!("{request} {token}\n");
+    if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+    let mut reply = [0u8; 32];
+    let _ = stream.read(&mut reply);
+}
+
+pub fn attach(inst: &Instance, paths: &Paths) -> Option<RunningServer> {
+    let session_path = paths.instance_dir(inst).join(SESSION_FILE);
+    let text = std::fs::read_to_string(&session_path).ok()?;
+    let session: ServerSession = match serde_json::from_str(&text) {
+        Ok(session) => session,
+        Err(_) => {
+            let _ = std::fs::remove_file(&session_path);
+            return None;
+        }
+    };
+    if session.instance_id != inst.id {
+        let _ = std::fs::remove_file(&session_path);
+        return None;
+    }
+    match RunningServer::attach(session) {
+        Ok(server) => Some(server),
+        Err(_) => {
+            let _ = std::fs::remove_file(&session_path);
+            None
+        }
+    }
+}
+
+fn spawn_log_reader<R: Read + Send + 'static>(
+    reader: R,
+    shared: Arc<Mutex<HostShared>>,
+    prefix: &'static str,
+) {
+    std::thread::spawn(move || {
+        let reader = BufReader::new(reader);
+        for line in reader.lines().map_while(Result::ok) {
+            let text = format!("{prefix}{line}");
+            let Ok(mut shared) = shared.lock() else {
+                break;
+            };
+            if shared.logs.len() >= HOST_LOGS_CAP {
+                shared.logs.pop_front();
+            }
+            shared.logs.push_back(text.clone());
+            let message = format!("LINE {text}\n");
+            let mut index = 0;
+            while index < shared.subscribers.len() {
+                let delivered = shared.subscribers[index]
+                    .write_all(message.as_bytes())
+                    .and_then(|_| shared.subscribers[index].flush())
+                    .is_ok();
+                if delivered {
+                    index += 1;
+                } else {
+                    shared.subscribers.swap_remove(index);
+                }
+            }
+        }
+    });
+}
+
+fn handle_host_client(
+    mut stream: TcpStream,
+    token: &str,
+    shared: &Arc<Mutex<HostShared>>,
+    stdin: &mut Option<ChildStdin>,
+    child: &mut Child,
+) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(700)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(700)));
+    let Ok(clone) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(clone);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let line = line.trim_end_matches(['\r', '\n']);
+    let mut parts = line.splitn(3, ' ');
+    let Some(op) = parts.next() else {
+        return;
+    };
+    let Some(given_token) = parts.next() else {
+        return;
+    };
+    if given_token != token {
+        let _ = stream.write_all(b"ERR\n");
+        return;
+    }
+    match op {
+        "PING" => {
+            let _ = stream.write_all(b"PONG\n");
+            let _ = stream.flush();
+        }
+        "SUBSCRIBE" => {
+            if let Ok(mut shared) = shared.lock() {
+                let mut payload = String::new();
+                for entry in &shared.logs {
+                    payload.push_str("LINE ");
+                    payload.push_str(entry);
+                    payload.push('\n');
+                }
+                if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
+                    return;
+                }
+                shared.subscribers.push(stream);
+            }
+            return;
+        }
+        "STOP" => {
+            let ok = if let Some(stdin) = stdin.as_mut() {
+                writeln!(stdin, "stop").is_ok() && stdin.flush().is_ok()
+            } else {
+                false
+            };
+            let _ = stream.write_all(if ok { b"OK\n" } else { b"ERR\n" });
+        }
+        "KILL" => {
+            let _ = child.kill();
+            let _ = stream.write_all(b"OK\n");
+        }
+        "CMD" => {
+            let command = parts.next().unwrap_or_default();
+            let ok = if let Some(stdin) = stdin.as_mut() {
+                writeln!(stdin, "{command}").is_ok() && stdin.flush().is_ok()
+            } else {
+                false
+            };
+            let _ = stream.write_all(if ok { b"OK\n" } else { b"ERR\n" });
+        }
+        _ => {
+            let _ = stream.write_all(b"ERR\n");
+        }
+    }
+    let _ = stream.flush();
+}
+
+pub fn run_host(spec_path: &str) -> i32 {
+    let Ok(text) = std::fs::read_to_string(spec_path) else {
+        return 1;
+    };
+    let Ok(spec) = serde_json::from_str::<HostSpec>(&text) else {
+        return 1;
+    };
+    let _ = std::fs::remove_file(spec_path);
+    let mut command = Command::new(&spec.program);
+    command
+        .args(&spec.args)
+        .current_dir(&spec.folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::win::hide_console(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        return 1;
+    };
+    let server_pid = child.id();
+    let mut stdin = child.stdin.take();
+    let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
+        let _ = child.kill();
+        return 1;
+    };
+    let Ok(addr) = listener.local_addr() else {
+        let _ = child.kill();
+        return 1;
+    };
+    let session_path = PathBuf::from(&spec.session_path);
+    let session = ServerSession {
+        instance_id: spec.instance_id.clone(),
+        folder: spec.folder.clone(),
+        host_pid: std::process::id(),
+        server_pid,
+        port: addr.port(),
+        token: spec.token.clone(),
+        started_unix: crate::model::now_secs(),
+    };
+    let Ok(session_text) = serde_json::to_string_pretty(&session) else {
+        let _ = child.kill();
+        return 1;
+    };
+    let tmp_path = session_path.with_extension("json.tmp");
+    if std::fs::write(&tmp_path, session_text).is_err()
+        || std::fs::rename(&tmp_path, &session_path).is_err()
+    {
+        let _ = std::fs::remove_file(&tmp_path);
+        let _ = child.kill();
+        return 1;
+    }
+    let shared = Arc::new(Mutex::new(HostShared {
+        logs: VecDeque::with_capacity(HOST_LOGS_CAP),
+        subscribers: Vec::new(),
+    }));
+    if let Some(stdout) = child.stdout.take() {
+        spawn_log_reader(stdout, shared.clone(), "");
+    }
+    if let Some(stderr) = child.stderr.take() {
+        spawn_log_reader(stderr, shared.clone(), "[stderr] ");
+    }
+    let _ = listener.set_nonblocking(true);
+    loop {
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    handle_host_client(stream, &spec.token, &shared, &mut stdin, &mut child);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(120));
+    if let Ok(mut shared) = shared.lock() {
+        for mut stream in shared.subscribers.drain(..) {
+            let _ = stream.write_all(b"EXIT\n");
+            let _ = stream.flush();
+        }
+    }
+    let _ = std::fs::remove_file(&session_path);
+    0
 }
 
 pub fn detect_jar(folder: &Path) -> Option<PathBuf> {
@@ -530,7 +871,7 @@ pub fn start(
     } else {
         None
     };
-    let mut command = if let Some((program, args)) = script_java {
+    let (program, args): (PathBuf, Vec<String>) = if let Some((program, script_args)) = script_java {
         // Forge/NeoForge run scripts only wrap a `java @user_jvm_args.txt @...args.txt %*`
         // line followed by `pause`. Launcher spawns Java directly, so memory settings
         // and console input work, `nogui` is passed, and the batch never waits on pause.
@@ -546,23 +887,18 @@ pub fn start(
             }
             path
         };
-        let mut command = Command::new(java);
-        command
-            .arg(format!("-Xmx{}M", config.memory_mb.max(1024)))
-            .args(config.jvm_args.split_whitespace())
-            .args(args);
-        command
+        let mut args = vec![format!("-Xmx{}M", config.memory_mb.max(1024))];
+        args.extend(config.jvm_args.split_whitespace().map(str::to_owned));
+        args.extend(script_args);
+        (java, args)
     } else if extension == "bat" || extension == "cmd" {
-        let mut command = Command::new("cmd");
-        command
-            .arg("/C")
-            .arg(&jar)
-            .args(config.server_args.split_whitespace());
-        command
+        let mut args = vec!["/C".to_owned(), jar.display().to_string()];
+        args.extend(config.server_args.split_whitespace().map(str::to_owned));
+        (PathBuf::from("cmd"), args)
     } else if extension == "sh" {
-        let mut command = Command::new("sh");
-        command.arg(&jar).args(config.server_args.split_whitespace());
-        command
+        let mut args = vec![jar.display().to_string()];
+        args.extend(config.server_args.split_whitespace().map(str::to_owned));
+        (PathBuf::from("sh"), args)
     } else {
         let java = if config.java_path.trim().is_empty() {
             mc::detect_java(mc::required_java_for(paths, &inst.mc), None)
@@ -583,60 +919,77 @@ pub fn start(
             .unwrap_or(&jar)
             .display()
             .to_string();
-        let mut command = Command::new(&java.path);
-        command
-            .arg(format!("-Xmx{}M", config.memory_mb.max(1024)))
-            .args(config.jvm_args.split_whitespace())
-            .arg("-jar")
-            .arg(java_name)
-            .args(config.server_args.split_whitespace());
-        command
+        let mut args = vec![format!("-Xmx{}M", config.memory_mb.max(1024))];
+        args.extend(config.jvm_args.split_whitespace().map(str::to_owned));
+        args.push("-jar".to_owned());
+        args.push(java_name);
+        args.extend(config.server_args.split_whitespace().map(str::to_owned));
+        (java.path, args)
     };
-    command
-        .current_dir(&folder)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    crate::win::hide_console(&mut command);
 
-    let mut child = command.spawn().map_err(|e| format!("start server: {e}"))?;
-    let pid = child.id();
-    let stdin = child.stdin.take();
-    let logs = Arc::new(Mutex::new(VecDeque::with_capacity(2000)));
-    if let Some(stdout) = child.stdout.take() {
-        let logs = logs.clone();
-        std::thread::spawn(move || read_logs(stdout, logs, ""));
-    }
-    if let Some(stderr) = child.stderr.take() {
-        let logs = logs.clone();
-        std::thread::spawn(move || read_logs(stderr, logs, "[stderr] "));
-    }
-    Ok(RunningServer {
+    let instance_dir = paths.instance_dir(inst);
+    std::fs::create_dir_all(&instance_dir).map_err(|e| format!("create instance dir: {e}"))?;
+    let session_path = instance_dir.join(SESSION_FILE);
+    let launch_path = instance_dir.join(LAUNCH_FILE);
+    let _ = std::fs::remove_file(&session_path);
+    let spec = HostSpec {
+        session_path: session_path.display().to_string(),
         instance_id: inst.id.clone(),
-        child,
-        stdin,
-        logs,
-        started: Instant::now(),
-        metrics: ServerMetrics::new(&folder),
-        folder,
-        pid,
-    })
+        folder: folder.display().to_string(),
+        program: program.display().to_string(),
+        args,
+        token: new_host_token(),
+    };
+    let spec_text = serde_json::to_string(&spec).map_err(|e| e.to_string())?;
+    std::fs::write(&launch_path, spec_text)
+        .map_err(|e| format!("write server launch spec: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("launcher exe path: {e}"))?;
+    let mut host_command = Command::new(exe);
+    host_command
+        .arg("--server-host")
+        .arg(&launch_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::win::hide_console(&mut host_command);
+    let mut host = host_command.spawn().map_err(|error| {
+        let _ = std::fs::remove_file(&launch_path);
+        format!("start server host: {error}")
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let session = loop {
+        if let Ok(text) = std::fs::read_to_string(&session_path) {
+            if let Ok(session) = serde_json::from_str::<ServerSession>(&text) {
+                break session;
+            }
+        }
+        if let Ok(Some(status)) = host.try_wait() {
+            let _ = std::fs::remove_file(&session_path);
+            let _ = std::fs::remove_file(&launch_path);
+            return Err(format!(
+                "Server host exited during start (code {:?}).",
+                status.code()
+            ));
+        }
+        if Instant::now() >= deadline {
+            let _ = host.kill();
+            let _ = std::fs::remove_file(&session_path);
+            let _ = std::fs::remove_file(&launch_path);
+            return Err("Server host did not start in time.".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    drop(host);
+    let _ = std::fs::remove_file(&launch_path);
+    RunningServer::attach(session)
 }
 
-fn read_logs<R: std::io::Read + Send + 'static>(
-    reader: R,
-    logs: Arc<Mutex<VecDeque<String>>>,
-    prefix: &'static str,
-) {
-    let reader = BufReader::new(reader);
-    for line in reader.lines().map_while(Result::ok) {
-        if let Ok(mut logs) = logs.lock() {
-            if logs.len() >= 2000 {
-                logs.pop_front();
-            }
-            logs.push_back(format!("{prefix}{line}"));
-        }
-    }
+fn new_host_token() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{:x}{:x}", nanos, std::process::id())
 }
 
 #[cfg(test)]

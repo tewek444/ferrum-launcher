@@ -725,7 +725,21 @@ impl App {
             tray: None,
         };
         app.resume_jobs();
+        app.reattach_server();
         app
+    }
+
+    fn reattach_server(&mut self) {
+        if self.server.is_some() {
+            return;
+        }
+        for inst in self.data.instances.clone() {
+            if let Some(server) = crate::server::attach(&inst, &self.paths) {
+                self.server = Some(server);
+                self.server_stop_at = None;
+                break;
+            }
+        }
     }
 
     pub fn selected_instance(&self) -> Option<Instance> {
@@ -3029,20 +3043,15 @@ impl App {
         let mut server_exited = None;
         let mut last_server_logs = Vec::new();
         if let Some(server) = &mut self.server {
-            match server.child.try_wait() {
-                Ok(Some(status)) => {
-                    last_server_logs = server.output(600);
-                    server_exited = Some((
-                        server.instance_id.clone(),
-                        server.started.elapsed().as_secs(),
-                        status.code(),
-                    ))
-                }
-                Ok(None) => {}
-                Err(_) => {}
+            if server.exited() {
+                last_server_logs = server.output(600);
+                server_exited = Some((
+                    server.instance_id.clone(),
+                    server.started.elapsed().as_secs(),
+                ));
             }
         }
-        if let Some((id, elapsed, _code)) = server_exited {
+        if let Some((id, elapsed)) = server_exited {
             self.server = None;
             self.server_stop_at = None;
             self.server_logs_cache = Some((id.clone(), last_server_logs));
@@ -3053,19 +3062,6 @@ impl App {
         }
         if let Some(server) = &mut self.server {
             server.sample();
-        }
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        if let Some(mut server) = self.server.take() {
-            let elapsed = server.started.elapsed().as_secs();
-            if let Some(instance) = self.data.instance_mut(&server.instance_id) {
-                instance.server_uptime = instance.server_uptime.saturating_add(elapsed);
-            }
-            self.save();
-            let _ = server.child.kill();
         }
     }
 }
