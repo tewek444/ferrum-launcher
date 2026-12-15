@@ -123,7 +123,10 @@ mod process_stats {
     }
 
     const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_TERMINATE: u32 = 0x0001;
     const PROCESS_VM_READ: u32 = 0x0010;
+    const STILL_ACTIVE: u32 = 259;
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
 
@@ -131,6 +134,8 @@ mod process_stats {
     extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn CloseHandle(handle: Handle) -> i32;
+        fn GetExitCodeProcess(handle: Handle, exit_code: *mut u32) -> i32;
+        fn TerminateProcess(handle: Handle, exit_code: u32) -> i32;
         fn GetProcessTimes(
             handle: Handle,
             creation: *mut FileTime,
@@ -283,6 +288,49 @@ mod process_stats {
         found.then_some(total)
     }
 
+    pub fn process_start_unix(pid: u32) -> Option<u64> {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut exit_code = 0u32;
+        let alive =
+            unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0 && exit_code == STILL_ACTIVE;
+        let mut creation = FileTime::default();
+        let mut exit = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        let times_ok = alive
+            && unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) }
+                != 0;
+        unsafe {
+            CloseHandle(handle);
+        }
+        if !times_ok {
+            return None;
+        }
+        let unix_100ns = creation
+            .value()
+            .saturating_sub(11_644_473_600u64.saturating_mul(10_000_000));
+        Some(unix_100ns / 10_000_000)
+    }
+
+    pub fn process_alive(pid: u32) -> bool {
+        process_start_unix(pid).is_some()
+    }
+
+    pub fn terminate_process(pid: u32) -> bool {
+        let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let ok = unsafe { TerminateProcess(handle, 1) } != 0;
+        unsafe {
+            CloseHandle(handle);
+        }
+        ok
+    }
+
     pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
         let wide: Vec<u16> = path
             .as_os_str()
@@ -307,7 +355,29 @@ mod process_stats {
 }
 
 #[cfg(windows)]
-pub use process_stats::{disk_space, tree_stats as process_tree_stats};
+pub use process_stats::{
+    disk_space, process_alive, process_start_unix, terminate_process,
+    tree_stats as process_tree_stats,
+};
+
+#[cfg(not(windows))]
+pub fn process_start_unix(_pid: u32) -> Option<u64> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn process_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[cfg(not(windows))]
+pub fn terminate_process(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
 
 #[cfg(not(windows))]
 pub struct ProcStats {
@@ -334,6 +404,17 @@ mod tests {
         let stats = crate::win::process_tree_stats(std::process::id()).expect("process stats");
         assert!(stats.mem_bytes > 0);
         assert!(stats.cpu_ticks > 0);
+    }
+
+    #[test]
+    fn process_start_unix_reads_self() {
+        let pid = std::process::id();
+        let started = crate::win::process_start_unix(pid).expect("process start time");
+        let now = crate::model::now_secs();
+        assert!(started <= now);
+        assert!(now.saturating_sub(started) < 3600);
+        assert!(crate::win::process_alive(pid));
+        assert!(crate::win::process_start_unix(u32::MAX).is_none());
     }
 
     #[test]

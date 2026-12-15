@@ -401,10 +401,39 @@ impl InstallUi {
     }
 }
 
+const GAME_SESSION_FILE: &str = "game-session.json";
+
+#[derive(Serialize, Deserialize)]
+struct GameSessionState {
+    instance_id: String,
+    pid: u32,
+    started_unix: u64,
+}
+
+fn game_session_path(paths: &Paths, instance_id: &str) -> std::path::PathBuf {
+    paths.instances.join(instance_id).join(GAME_SESSION_FILE)
+}
+
 pub struct RunningGame {
     pub instance_id: String,
-    pub child: Child,
+    pub pid: u32,
+    pub child: Option<Child>,
     pub started: Instant,
+    pub session_path: std::path::PathBuf,
+}
+
+impl RunningGame {
+    pub fn exited(&mut self) -> bool {
+        if let Some(child) = &mut self.child {
+            match child.try_wait() {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(_) => true,
+            }
+        } else {
+            !crate::win::process_alive(self.pid)
+        }
+    }
 }
 
 pub enum Event {
@@ -726,6 +755,7 @@ impl App {
         };
         app.resume_jobs();
         app.reattach_server();
+        app.reattach_game();
         app
     }
 
@@ -739,6 +769,45 @@ impl App {
                 self.server_stop_at = None;
                 break;
             }
+        }
+    }
+
+    fn reattach_game(&mut self) {
+        if self.running.is_some() {
+            return;
+        }
+        for inst in self.data.instances.clone() {
+            let path = game_session_path(&self.paths, &inst.id);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(state) = serde_json::from_str::<GameSessionState>(&text) else {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            };
+            if state.instance_id != inst.id {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            let alive = crate::win::process_start_unix(state.pid)
+                .map(|created| created.abs_diff(state.started_unix) <= 5)
+                .unwrap_or(false);
+            if !alive {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            let elapsed = now_secs().saturating_sub(state.started_unix);
+            let started = Instant::now()
+                .checked_sub(Duration::from_secs(elapsed))
+                .unwrap_or_else(Instant::now);
+            self.running = Some(RunningGame {
+                instance_id: inst.id.clone(),
+                pid: state.pid,
+                child: None,
+                started,
+                session_path: path,
+            });
+            break;
         }
     }
 
@@ -2663,8 +2732,19 @@ impl App {
         let Some(mut running) = self.running.take() else {
             return;
         };
-        let _ = running.child.kill();
-        let _ = running.child.wait();
+        if let Some(mut child) = running.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        } else {
+            let _ = crate::win::terminate_process(running.pid);
+            for _ in 0..40 {
+                if !crate::win::process_alive(running.pid) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let _ = std::fs::remove_file(&running.session_path);
         let elapsed = running.started.elapsed().as_secs();
         let instance = self.data.instance(&running.instance_id).cloned();
         if let Some(instance) = self.data.instance_mut(&running.instance_id) {
@@ -2935,10 +3015,28 @@ impl App {
                                     instance.last_played = Some(now_secs());
                                 }
                                 self.save();
+                                let pid = child.id();
+                                let started_unix = crate::win::process_start_unix(pid)
+                                    .unwrap_or_else(now_secs);
+                                let session_path = game_session_path(&self.paths, &id);
+                                let state = GameSessionState {
+                                    instance_id: id.clone(),
+                                    pid,
+                                    started_unix,
+                                };
+                                if let Ok(text) = serde_json::to_string(&state) {
+                                    let _ = std::fs::write(&session_path, text);
+                                }
+                                let elapsed = now_secs().saturating_sub(started_unix);
+                                let started = Instant::now()
+                                    .checked_sub(Duration::from_secs(elapsed))
+                                    .unwrap_or_else(Instant::now);
                                 self.running = Some(RunningGame {
                                     instance_id: id,
-                                    child,
-                                    started: Instant::now(),
+                                    pid,
+                                    child: Some(child),
+                                    started,
+                                    session_path,
                                 });
                             }
                             LaunchOutcome::NeedsInstall => {
@@ -3022,20 +3120,17 @@ impl App {
         // Check the game process.
         let mut exited = None;
         if let Some(running) = &mut self.running {
-            match running.child.try_wait() {
-                Ok(Some(status)) => {
-                    exited = Some((
-                        running.instance_id.clone(),
-                        running.started.elapsed().as_secs(),
-                        status.code(),
-                    ))
-                }
-                Ok(None) => {}
-                Err(_) => {}
+            if running.exited() {
+                exited = Some((
+                    running.instance_id.clone(),
+                    running.started.elapsed().as_secs(),
+                    running.session_path.clone(),
+                ));
             }
         }
-        if let Some((id, elapsed, _code)) = exited {
+        if let Some((id, elapsed, session_path)) = exited {
             self.running = None;
+            let _ = std::fs::remove_file(&session_path);
             self.finish_running(&id, elapsed);
         }
 
