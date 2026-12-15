@@ -58,6 +58,12 @@ pub struct Instance {
     #[serde(default)]
     pub playtime: u64,
     #[serde(default)]
+    pub server_uptime: u64,
+    #[serde(default)]
+    pub server_sessions: u64,
+    #[serde(default)]
+    pub server_last_started: Option<u64>,
+    #[serde(default)]
     pub icon_path: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
@@ -103,6 +109,9 @@ impl Instance {
             created: now_secs(),
             last_played: None,
             playtime: 0,
+            server_uptime: 0,
+            server_sessions: 0,
+            server_last_started: None,
             icon_path: None,
             group: None,
             memory_mb: None,

@@ -519,8 +519,8 @@ pub struct App {
     pub launch_seq: u64,
     pub server: Option<crate::server::RunningServer>,
     pub server_settings_open: bool,
+    pub server_stats_open: bool,
     pub server_settings_draft: Option<(String, crate::server::ServerConfig)>,
-    pub server_restart: Option<String>,
     pub server_stop_at: Option<Instant>,
     pub server_command: String,
     pub server_disk: Option<(String, u64, u64, Instant)>,
@@ -685,8 +685,8 @@ impl App {
             launch_seq: 0,
             server: None,
             server_settings_open: false,
+            server_stats_open: false,
             server_settings_draft: None,
-            server_restart: None,
             server_stop_at: None,
             server_command: String::new(),
             server_disk: None,
@@ -755,6 +755,7 @@ impl App {
         self.files_rename = None;
         self.files_delete = None;
         self.server_settings_open = false;
+        self.server_stats_open = false;
         self.server_settings_draft = None;
         self.world_delete_confirm = None;
         self.logs_fab_open = false;
@@ -892,6 +893,7 @@ impl App {
         self.files_rename = None;
         self.files_delete = None;
         self.server_settings_open = false;
+        self.server_stats_open = false;
         self.server_settings_draft = None;
         self.world_delete_confirm = None;
         self.logs_fab_open = false;
@@ -1135,6 +1137,9 @@ impl App {
         copy.created = now_secs();
         copy.last_played = None;
         copy.playtime = 0;
+        copy.server_uptime = 0;
+        copy.server_sessions = 0;
+        copy.server_last_started = None;
         let new_id = copy.id.clone();
         let source_dir = self.paths.instance_dir(&source);
         let target_dir = self.paths.instances.join(&new_id);
@@ -2360,6 +2365,11 @@ impl App {
         };
         let config = crate::server::ServerConfig::load(&self.paths, &inst);
         if let Ok(server) = crate::server::start(&inst, &self.paths, &config) {
+            if let Some(instance) = self.data.instance_mut(id) {
+                instance.server_sessions = instance.server_sessions.saturating_add(1);
+                instance.server_last_started = Some(now_secs());
+            }
+            self.save();
             self.server = Some(server);
             self.server_stop_at = None;
         }
@@ -2370,17 +2380,6 @@ impl App {
             server.request_stop();
             self.server_stop_at = Some(Instant::now());
             
-        }
-    }
-
-    pub fn restart_server(&mut self, id: &str) {
-        if let Some(server) = &mut self.server {
-            server.request_stop();
-            self.server_restart = Some(id.to_owned());
-            self.server_stop_at = None;
-            
-        } else {
-            self.start_server(id);
         }
     }
 
@@ -3043,23 +3042,29 @@ impl App {
                 Err(_) => {}
             }
         }
-        if let Some((id, _elapsed, _code)) = server_exited {
+        if let Some((id, elapsed, _code)) = server_exited {
             self.server = None;
             self.server_stop_at = None;
             self.server_logs_cache = Some((id.clone(), last_server_logs));
-            if let Some(restart_id) = self.server_restart.take() {
-                if restart_id == id {
-                    self.start_server(&id);
-                    return;
-                }
+            if let Some(instance) = self.data.instance_mut(&id) {
+                instance.server_uptime = instance.server_uptime.saturating_add(elapsed);
             }
+            self.save();
+        }
+        if let Some(server) = &mut self.server {
+            server.sample();
         }
     }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
-        if let Some(server) = &mut self.server {
+        if let Some(mut server) = self.server.take() {
+            let elapsed = server.started.elapsed().as_secs();
+            if let Some(instance) = self.data.instance_mut(&server.instance_id) {
+                instance.server_uptime = instance.server_uptime.saturating_add(elapsed);
+            }
+            self.save();
             let _ = server.child.kill();
         }
     }

@@ -115,6 +115,7 @@ enum SvgIcon {
     X,
     Eraser,
     ArrowDown,
+    Chart,
 }
 
 impl SvgIcon {
@@ -144,6 +145,7 @@ impl SvgIcon {
             SvgIcon::X => "x",
             SvgIcon::Eraser => "eraser",
             SvgIcon::ArrowDown => "arrow-down",
+            SvgIcon::Chart => "chart",
         }
     }
 
@@ -198,6 +200,7 @@ impl SvgIcon {
             SvgIcon::X => include_str!("assets/icons/ui/x.svg"),
             SvgIcon::Eraser => include_str!("assets/icons/ui/eraser.svg"),
             SvgIcon::ArrowDown => include_str!("assets/icons/ui/arrow-down.svg"),
+            SvgIcon::Chart => include_str!("assets/icons/ui/chart.svg"),
         }
     }
 
@@ -227,6 +230,7 @@ impl SvgIcon {
             SvgIcon::X => include_str!("assets/icons/ui/x.svg"),
             SvgIcon::Eraser => include_str!("assets/icons/ui/eraser.svg"),
             SvgIcon::ArrowDown => include_str!("assets/icons/ui/arrow-down.svg"),
+            SvgIcon::Chart => include_str!("assets/icons/ui/chart.svg"),
         }
     }
 }
@@ -413,6 +417,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     }
     if app.server_settings_open {
         server_settings_overlay(app, ctx);
+    }
+    if app.server_stats_open {
+        server_stats_overlay(app, ctx);
     }
     if app.files_new_folder.is_some() || app.files_rename.is_some() || app.files_delete.is_some() {
         files_modal_overlay(app, ctx);
@@ -6163,7 +6170,6 @@ fn server_view(app: &mut App, inst: &Instance, folder: &std::path::Path) -> Serv
         .as_mut()
         .filter(|server| server.instance_id == inst.id)
     {
-        server.sample();
         view.running = true;
         view.uptime = server.started.elapsed().as_secs();
         view.address = server.metrics.address.clone();
@@ -6241,7 +6247,7 @@ fn server_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
 
     if view.running {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(700));
+            .request_repaint_after(std::time::Duration::from_millis(500));
     }
 }
 
@@ -6400,8 +6406,9 @@ fn server_metrics_column(
     height: f32,
     inst: &Instance,
     view: &ServerView,
-    _config: &crate::server::ServerConfig,
+    config: &crate::server::ServerConfig,
 ) {
+    let folder = config.folder_path(&app.paths, inst);
     ui.vertical(|ui| {
         ui.set_width(width);
         ui.set_height(height);
@@ -6411,7 +6418,7 @@ fn server_metrics_column(
             .floor()
             .clamp(26.0, 140.0);
         let last_card_h = (height - controls_h * 2.0 - 20.0 - card_h * 2.0).max(26.0);
-        server_controls(app, ui, inst, width, controls_h, view);
+        server_controls(app, ui, inst, width, controls_h, view, &folder);
         server_settings_row(app, ui, inst, width, controls_h);
         server_address_card(app, ui, width, card_h, &view.address);
         server_info_card(
@@ -6446,13 +6453,14 @@ fn server_controls(
     width: f32,
     height: f32,
     view: &ServerView,
+    folder: &std::path::Path,
 ) {
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let gap = 5.0;
     let btn_h = height;
     let top = area.top().round();
     let icon_w = height;
-    let primary_w = (width - icon_w - gap).max(60.0);
+    let primary_w = (width - icon_w * 2.0 - gap * 2.0).max(60.0);
     let mut x = area.left().round();
     let mut next = |w: f32| {
         let rect = Rect::from_min_size(pos2(x, top), vec2(w, btn_h));
@@ -6504,13 +6512,27 @@ fn server_controls(
         app,
         ui,
         next(icon_w),
-        SvgIcon::Restart,
-        view.running,
-        "server_restart",
+        SvgIcon::Chart,
+        true,
+        "server_stats",
     )
+    .on_hover_text(tr("Statistics"))
     .clicked()
     {
-        app.restart_server(&inst.id);
+        app.server_stats_open = true;
+    }
+    if server_icon_button(
+        app,
+        ui,
+        next(icon_w),
+        SvgIcon::FolderOpen,
+        true,
+        "server_folder",
+    )
+    .on_hover_text(tr("Open folder"))
+    .clicked()
+    {
+        open_folder(folder);
     }
 }
 
@@ -6872,7 +6894,7 @@ fn server_chart(
     bottom_label: &str,
     legend: Option<(SvgIcon, Color32, SvgIcon, Color32)>,
 ) {
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let rect = Rect::from_min_max(
         pos2(rect.min.x.round(), rect.min.y.round()),
         pos2((rect.min.x + size.x).round(), (rect.min.y + size.y).round()),
@@ -6971,6 +6993,7 @@ fn server_chart(
             painter.circle_filled(pos2(graph.right(), y), 2.0, *color);
         }
     }
+    response.on_hover_text(tr("Charts show the last ~2 minutes"));
 }
 
 fn chart_points(data: &[f32], rect: Rect, max: f32) -> Vec<egui::Pos2> {
@@ -6999,6 +7022,20 @@ fn format_uptime(secs: u64) -> String {
         (secs / 60) % 60,
         secs % 60
     )
+}
+
+fn format_uptime_long(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs / 3600) % 24;
+    let minutes = (secs / 60) % 60;
+    let seconds = secs % 60;
+    if days > 0 {
+        format!("{days}d {hours:02}h {minutes:02}m")
+    } else if secs >= 3600 {
+        format!("{hours:02}h {minutes:02}m {seconds:02}s")
+    } else {
+        format!("{minutes:02}m {seconds:02}s")
+    }
 }
 
 
@@ -10339,6 +10376,163 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
         app.save_server_config(&inst_id, config);
     } else {
         app.server_settings_draft = Some((inst_id, config));
+    }
+}
+
+fn server_stat_row(ui: &mut Ui, label: &str, value: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(8.0), theme::card());
+    let center_y = rect.center().y.round();
+    painter.text(
+        pos2(rect.left() + 12.0, center_y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular_font(11.5),
+        theme::muted(),
+    );
+    let clip = Rect::from_min_max(
+        pos2(rect.left() + 150.0, rect.top()),
+        pos2(rect.right() - 12.0, rect.bottom()),
+    );
+    painter.with_clip_rect(clip).text(
+        pos2(rect.right() - 12.0, center_y),
+        Align2::RIGHT_CENTER,
+        value,
+        theme::semi_font(11.5),
+        theme::text(),
+    );
+}
+
+fn localized_gamemode(gamemode: &str) -> String {
+    match gamemode.to_ascii_lowercase().as_str() {
+        "survival" => tr("Survival").to_owned(),
+        "creative" => tr("Creative").to_owned(),
+        "adventure" => tr("Adventure").to_owned(),
+        "spectator" => tr("Spectator").to_owned(),
+        _ => gamemode.to_owned(),
+    }
+}
+
+fn server_stats_overlay(app: &mut App, ctx: &egui::Context) {
+    if !app.server_stats_open {
+        return;
+    }
+    let Some(inst) = app.selected_instance() else {
+        app.server_stats_open = false;
+        return;
+    };
+    let config = crate::server::ServerConfig::load(&app.paths, &inst);
+    let folder = config.folder_path(&app.paths, &inst);
+    let (address, gamemode) = crate::server::server_summary(&folder);
+    let running = app
+        .server
+        .as_ref()
+        .filter(|server| server.instance_id == inst.id);
+    let session = running.map(|server| server.started.elapsed().as_secs());
+    let address = running
+        .map(|server| server.metrics.address.clone())
+        .unwrap_or(address);
+    let gamemode = running
+        .map(|server| server.metrics.gamemode.clone())
+        .unwrap_or(gamemode);
+    let total = inst.server_uptime.saturating_add(session.unwrap_or(0));
+    let sessions = inst.server_sessions;
+    let average = if sessions > 0 { total / sessions } else { 0 };
+    let last = inst
+        .server_last_started
+        .map(format_relative)
+        .unwrap_or_else(|| tr("Never").to_owned());
+    let mods = std::fs::read_dir(folder.join("mods"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| {
+                    entry
+                        .path()
+                        .extension()
+                        .map(|ext| ext.eq_ignore_ascii_case("jar"))
+                        .unwrap_or(false)
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let rows: Vec<(&'static str, String)> = vec![
+        (
+            tr("Current session"),
+            session
+                .map(format_uptime)
+                .unwrap_or_else(|| tr("Not running").to_owned()),
+        ),
+        (tr("Total uptime"), format_uptime_long(total)),
+        (tr("Starts"), sessions.to_string()),
+        (
+            tr("Average session"),
+            if sessions > 0 {
+                format_uptime_long(average)
+            } else {
+                "—".to_owned()
+            },
+        ),
+        (tr("Last start"), last),
+        (tr("Address"), address),
+        (tr("Game mode"), localized_gamemode(&gamemode)),
+        (
+            tr("Allocated memory"),
+            format!("{:.1} GiB", config.memory_mb.max(1024) as f32 / 1024.0),
+        ),
+        (tr("Mods"), mods.to_string()),
+        (tr("Server folder"), folder.display().to_string()),
+    ];
+    let mut close = false;
+    modal_overlay(app, ctx, 540.0, 552.0, |ui, app| {
+        close = modal_header(
+            app,
+            ui,
+            tr("Server statistics"),
+            Some(HeaderIcon::Vector(Icon::Clock)),
+        );
+        let footer_h = 60.0;
+        let body_h = (ui.available_height() - footer_h).max(200.0);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), body_h),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(20.0);
+                            ui.vertical(|ui| {
+                                ui.set_width((ui.available_width() - 20.0).max(280.0));
+                                ui.spacing_mut().item_spacing.y = 5.0;
+                                for (label, value) in &rows {
+                                    server_stat_row(ui, label, value);
+                                }
+                                ui.add_space(8.0);
+                            });
+                        });
+                    });
+            },
+        );
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), footer_h), Sense::hover());
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top() + 0.5,
+            Stroke::new(1.0, theme::border_soft()),
+        );
+        let close_rect = Rect::from_center_size(
+            pos2(rect.right() - 24.0 - 42.0, rect.center().y),
+            vec2(84.0, 36.0),
+        );
+        if secondary_button_at(ui, close_rect, tr("Close")).clicked() {
+            close = true;
+        }
+    });
+    if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.server_stats_open = false;
     }
 }
 
