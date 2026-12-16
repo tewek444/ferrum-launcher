@@ -377,7 +377,6 @@ impl Default for CreateForm {
 
 pub struct InstallUi {
     pub instance_id: String,
-    pub instance_name: String,
     pub phase: String,
     pub current: u64,
     pub total: u64,
@@ -391,7 +390,6 @@ impl InstallUi {
     fn new(inst: &Instance, launch_after: bool) -> Self {
         Self {
             instance_id: inst.id.clone(),
-            instance_name: inst.name.clone(),
             phase: "Preparing".to_owned(),
             current: 0,
             total: 0,
@@ -399,14 +397,6 @@ impl InstallUi {
             done: false,
             launch_after,
             done_at: None,
-        }
-    }
-
-    pub fn progress_fraction(&self) -> f32 {
-        if self.total == 0 {
-            0.0
-        } else {
-            (self.current as f32 / self.total as f32).clamp(0.0, 1.0)
         }
     }
 }

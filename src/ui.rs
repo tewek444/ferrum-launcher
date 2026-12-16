@@ -1517,7 +1517,6 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
             }
         }
     }
-    panel_notifications(app, ui);
     ui.add_space(16.0);
     ui.separator();
     ui.add_space(14.0);
@@ -1936,110 +1935,6 @@ fn account_card(app: &mut App, ui: &mut Ui) -> Rect {
         app.account_buf = app.data.account.clone();
     }
     rect
-}
-
-fn panel_notifications(app: &mut App, ui: &mut Ui) {
-    if let Some(busy) = app.content_busy.as_ref().filter(|busy| !busy.done) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, Rounding::same(9.0), theme::card());
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(1.0, theme::border_soft()),
-        );
-        paint_spinner(
-            ui.painter(),
-            Rect::from_min_size(rect.min + vec2(12.0, 14.0), vec2(18.0, 18.0)),
-            ui.input(|i| i.time) as f32,
-            if busy.error.is_some() {
-                theme::red()
-            } else {
-                theme::accent()
-            },
-        );
-        ui.painter().text(
-            pos2(rect.left() + 40.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            if let Some(error) = &busy.error {
-                error.as_str()
-            } else {
-                busy.title.as_str()
-            },
-            theme::regular_font(11.0),
-            if busy.error.is_some() {
-                theme::red()
-            } else {
-                theme::text()
-            },
-        );
-        ui.add_space(6.0);
-    }
-
-    let install = app
-        .installs
-        .iter()
-        .find(|install| !install.done || install.error.is_some())
-        .or_else(|| app.installs.first());
-    if let Some(install) = install {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 76.0), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, Rounding::same(9.0), theme::card());
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(1.0, theme::border_soft()),
-        );
-        ui.painter().text(
-            pos2(rect.left() + 12.0, rect.top() + 20.0),
-            Align2::LEFT_CENTER,
-            &install.instance_name,
-            theme::semi_font(11.5),
-            theme::text(),
-        );
-        ui.painter().text(
-            pos2(rect.right() - 12.0, rect.top() + 20.0),
-            Align2::RIGHT_CENTER,
-            &install.phase,
-            theme::regular_font(10.0),
-            if install.error.is_some() {
-                theme::red()
-            } else {
-                theme::muted()
-            },
-        );
-        let bar = Rect::from_min_size(rect.min + vec2(12.0, 38.0), vec2(rect.width() - 24.0, 6.0));
-        ui.painter()
-            .rect_filled(bar, Rounding::same(3.0), theme::card_active());
-        let fraction = install
-            .progress_fraction()
-            .max(if install.done { 1.0 } else { 0.03 });
-        ui.painter().rect_filled(
-            Rect::from_min_size(bar.min, vec2(bar.width() * fraction, bar.height())),
-            Rounding::same(3.0),
-            if install.error.is_some() {
-                theme::red()
-            } else {
-                theme::accent()
-            },
-        );
-        ui.painter().text(
-            pos2(rect.left() + 12.0, rect.bottom() - 16.0),
-            Align2::LEFT_CENTER,
-            if install.done {
-                tr("Installed").to_owned()
-            } else {
-                format!(
-                    "{} / {}",
-                    format_bytes(install.current),
-                    format_bytes(install.total)
-                )
-            },
-            theme::regular_font(10.0),
-            theme::muted(),
-        );
-        ui.add_space(6.0);
-    }
 }
 
 fn placeholder_banner(ui: &mut Ui, rect: Rect, caption: &str) {
