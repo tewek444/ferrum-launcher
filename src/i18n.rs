@@ -278,8 +278,9 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Checking for updates…", "Проверка обновлений…"),
             ("No updates", "Обновлений нет"),
             ("Update available", "Доступно обновление"),
-            ("Update check failed", "Не удалось проверить обновления"),
-            ("Download update", "Скачать обновление"),
+            ("Update check failed", "Ошибка проверки"),
+            ("Check", "Проверить"),
+            ("Download", "Скачать"),
             ("Color theme", "Тема оформления"),
             (
                 "Select your preferred color theme for Ferrum Launcher.",

@@ -1557,7 +1557,7 @@ fn update_status_line(status: &UpdateStatus) -> (String, Color32) {
     match status {
         UpdateStatus::Idle => (tr("Check for updates").to_owned(), theme::muted()),
         UpdateStatus::Checking => (tr("Checking for updates…").to_owned(), theme::muted()),
-        UpdateStatus::UpToDate => (tr("No updates").to_owned(), ASTRAL_SECONDARY),
+        UpdateStatus::UpToDate => (tr("No updates").to_owned(), theme::muted()),
         UpdateStatus::Available { version, .. } => (
             format!("{} {}", tr("Update available"), version),
             theme::accent(),
@@ -1566,12 +1566,23 @@ fn update_status_line(status: &UpdateStatus) -> (String, Color32) {
     }
 }
 
-fn update_button_tooltip(status: &UpdateStatus) -> &'static str {
+fn update_button_content(status: &UpdateStatus) -> (String, Icon, bool) {
     match status {
-        UpdateStatus::Available { .. } => tr("Download update"),
-        UpdateStatus::Checking => tr("Checking for updates…"),
-        _ => tr("Check for updates"),
+        UpdateStatus::Available { .. } => (tr("Download").to_owned(), Icon::Download, true),
+        UpdateStatus::Checking => (tr("Check").to_owned(), Icon::Refresh, false),
+        _ => (tr("Check").to_owned(), Icon::Refresh, true),
     }
+}
+
+fn update_button_width(ui: &Ui, label: &str) -> f32 {
+    let text = ui
+        .fonts(|fonts| {
+            fonts
+                .layout_no_wrap(label.to_owned(), theme::semi_font(12.0), theme::text())
+                .size()
+                .x
+        });
+    (text + 14.0 + 5.0 + 18.0).max(84.0)
 }
 
 fn update_action(app: &mut App, ctx: &egui::Context) {
@@ -1580,6 +1591,7 @@ fn update_action(app: &mut App, ctx: &egui::Context) {
             let url = url.clone();
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
+        UpdateStatus::Checking => {}
         _ => app.check_updates(),
     }
 }
@@ -1590,55 +1602,60 @@ fn paint_update_button(
     app: &mut App,
     salt: &str,
 ) -> bool {
+    let (label, icon, enabled) = update_button_content(&app.update_status);
     let resp = ui.interact(rect, Id::new(("update_check", salt)), Sense::click());
+    let hovered = enabled && resp.hovered();
     let available = matches!(app.update_status, UpdateStatus::Available { .. });
     let fill = if available {
-        if resp.hovered() {
+        if hovered {
             theme::accent_hover()
         } else {
             theme::accent()
         }
-    } else if resp.hovered() {
+    } else if hovered {
         theme::card_hover()
     } else {
-        ASTRAL_HEADER
+        theme::card()
     };
     let stroke = if available {
         theme::accent()
-    } else if resp.hovered() {
-        ASTRAL_SURFACE_5
+    } else if !enabled {
+        theme::border_soft()
     } else {
         theme::border()
     };
-    ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
-    ui.painter()
-        .rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, stroke));
-    let icon = if available {
-        Icon::Download
-    } else {
-        Icon::Refresh
-    };
-    let icon_color = if available {
+    let fg = if available {
         theme::on_accent()
-    } else if resp.hovered() {
+    } else if enabled {
         theme::text()
     } else {
-        ASTRAL_CHIP_TEXT
+        theme::muted()
     };
+    ui.painter()
+        .rect_filled(rect, Rounding::same(8.0), fill);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0, stroke));
     paint_icon(
         ui.painter(),
-        Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
+        Rect::from_center_size(
+            pos2(rect.left() + 9.0 + 7.0, rect.center().y),
+            vec2(14.0, 14.0),
+        ),
         icon,
-        icon_color,
+        fg,
         1.5,
     );
-    if resp.hovered() {
+    ui.painter().text(
+        pos2(rect.left() + 9.0 + 14.0 + 5.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &label,
+        theme::semi_font(12.0),
+        fg,
+    );
+    if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let clicked = resp.clicked();
-    let tip = update_button_tooltip(&app.update_status);
-    let _ = resp.on_hover_text(tip);
-    if clicked {
+    if enabled && resp.clicked() {
         update_action(app, ui.ctx());
         return true;
     }
@@ -1693,16 +1710,15 @@ fn paint_fitted_text(
 
 fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
     let painter = ui.painter().clone();
-    let compact = rect.width() < 250.0;
-    let logo_size = if compact { 30.0 } else { 36.0 };
-    let pad_left = if compact { 9.0 } else { 12.0 };
-    let pad_right = if compact { 8.0 } else { 10.0 };
-    let button_size = if compact { 30.0 } else { 34.0 };
-    let gap = if compact { 8.0 } else { 10.0 };
-    painter.rect_filled(rect, Rounding::same(12.0), theme::card());
+    let logo_size = 34.0;
+    let pad_left = 12.0;
+    let pad_right = 10.0;
+    let gap = 9.0;
+    let button_h = 34.0;
+    painter.rect_filled(rect, Rounding::same(10.0), theme::card());
     painter.rect_stroke(
         rect,
-        Rounding::same(12.0),
+        Rounding::same(10.0),
         Stroke::new(1.0, theme::border_soft()),
     );
     let logo_rect = Rect::from_center_size(
@@ -1711,15 +1727,17 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
     );
     paint_logo(&painter, logo_rect);
 
-    let button = Rect::from_center_size(
+    let (label, _, _) = update_button_content(&app.update_status);
+    let button_w = update_button_width(ui, &label);
+    let button = Rect::from_min_size(
         pos2(
-            rect.right() - pad_right - button_size / 2.0,
-            rect.center().y,
+            rect.right() - pad_right - button_w,
+            rect.center().y - button_h / 2.0,
         ),
-        vec2(button_size, button_size),
+        vec2(button_w, button_h),
     );
     let text_left = logo_rect.right() + gap;
-    let text_right = button.left() - 6.0;
+    let text_right = button.left() - 8.0;
     let text_clip = Rect::from_min_max(
         pos2(text_left, rect.top()),
         pos2(text_right, rect.bottom()),
@@ -1728,7 +1746,7 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
     let (status_text, status_color) = update_status_line(&app.update_status);
     let text_painter = painter.with_clip_rect(text_clip);
     let max_text_w = (text_right - text_left).max(10.0);
-    let line_gap = if compact { 9.0 } else { 10.0 };
+    let line_gap = 10.0;
     paint_fitted_text(
         ui,
         &text_painter,
@@ -1736,7 +1754,7 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
         rect.center().y - line_gap,
         max_text_w,
         &title,
-        theme::semi_font(if compact { 10.75 } else { 11.5 }),
+        theme::semi_font(11.5),
         theme::text(),
     );
     paint_fitted_text(
@@ -1746,7 +1764,7 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
         rect.center().y + line_gap,
         max_text_w,
         &status_text,
-        theme::regular_font(if compact { 9.0 } else { 9.5 }),
+        theme::regular_font(9.5),
         status_color,
     );
     paint_update_button(ui, button, app, salt);
@@ -11651,14 +11669,39 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
         ui.add_space(2.0);
     }
 
-    let area = ui.max_rect();
-    let margin = 8.0;
-    let footer_h = 58.0;
-    let footer = Rect::from_min_size(
-        pos2(area.left() + margin, area.bottom() - 10.0 - footer_h),
-        vec2((area.width() - margin * 2.0).max(120.0), footer_h),
-    );
-    update_footer(app, ui, footer, "settings_footer");
+    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            let (logo_rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            paint_logo(ui.painter(), logo_rect);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(format!("Ferrum Launcher {}", env!("CARGO_PKG_VERSION")))
+                        .font(theme::semi_font(10.5))
+                        .color(theme::text()),
+                );
+                ui.label(
+                    RichText::new(&app.os_version)
+                        .font(theme::regular_font(9.5))
+                        .color(theme::muted()),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(14.0);
+                let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                paint_icon(ui.painter(), rect, Icon::Download, theme::muted(), 1.4);
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    
+                }
+            });
+        });
+        ui.add_space(6.0);
+    });
 }
 
 fn settings_title(ui: &mut Ui, title: &str, _subtitle: &str) {

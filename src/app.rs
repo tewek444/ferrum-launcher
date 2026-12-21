@@ -588,6 +588,7 @@ pub struct App {
     pub theme_choice: ThemeChoice,
     pub pending_theme: Option<ThemeChoice>,
     pub advanced_rendering: bool,
+    pub os_version: String,
     pub update_status: UpdateStatus,
     pub java_list: Vec<JavaInfo>,
     pub mc_versions: Vec<String>,
@@ -758,6 +759,7 @@ impl App {
             theme_choice,
             pending_theme: None,
             advanced_rendering: true,
+            os_version: detect_os_version(),
             update_status: UpdateStatus::Idle,
             java_list,
             mc_versions,
@@ -3486,6 +3488,28 @@ fn copy_dir(source: &std::path::Path, target: &std::path::Path) -> std::io::Resu
         }
     }
     Ok(())
+}
+
+fn detect_os_version() -> String {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "ver"]);
+        crate::win::hide_console(&mut command);
+        if let Ok(output) = command.output() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            if let Some(start) = text.find("Version ") {
+                if let Some(end) = text[start..].find(']') {
+                    return format!("Windows {}", &text[start + 8..start + end]);
+                }
+            }
+        }
+        "Windows".to_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::consts::OS.to_owned()
+    }
 }
 
 fn log_error(root: &std::path::Path, message: &str) {
