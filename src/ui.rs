@@ -2236,34 +2236,43 @@ fn catalog_categories(project_type: &str) -> &'static [(&'static str, &'static s
     }
 }
 
-fn catalog_type_tabs(ui: &mut Ui, current: &str) -> Option<String> {
-    let mut selected = None;
+/// Shared tab strip used both by the instance page tabs and by the content
+/// catalog type tabs (Mods / Resource packs / Datapacks / Shaders).
+fn astral_tab_bar(
+    app: &mut App,
+    ui: &mut Ui,
+    items: &[(&str, Option<TabIcon>)],
+    active_index: Option<usize>,
+) -> Option<usize> {
+    let mut clicked = None;
     egui::Frame::none()
         .fill(ASTRAL_HEADER)
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::symmetric(2.0, 2.0))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             ui.horizontal(|ui| {
-                for (kind, label) in [
-                    ("mod", tr("Mods")),
-                    ("resourcepack", tr("Resource packs")),
-                    ("datapack", tr("Datapacks")),
-                    ("shader", tr("Shaders")),
-                ] {
-                    let active = current == kind;
+                for (index, (label, icon)) in items.iter().enumerate() {
+                    let active = active_index == Some(index);
                     let font = theme::semi_font(13.0);
                     let text_color = if active {
                         theme::accent()
                     } else {
                         ASTRAL_WHITE
                     };
+                    let icon_color = if active {
+                        theme::accent()
+                    } else {
+                        ASTRAL_PRIMARY
+                    };
                     let text_w = ui
-                        .fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), text_color))
+                        .fonts(|f| f.layout_no_wrap((*label).to_owned(), font.clone(), text_color))
                         .size()
                         .x;
-                    let (rect, resp) =
-                        ui.allocate_exact_size(vec2(text_w + 26.0, 30.0), Sense::click());
+                    let pad = 9.0;
+                    let icon_slot = if icon.is_some() { 16.0 + 7.0 } else { 0.0 };
+                    let size = vec2(icon_slot + text_w + pad * 2.0, 30.0);
+                    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                     if active {
                         ui.painter()
                             .rect_filled(rect, Rounding::same(9.0), ASTRAL_TAB_ACTIVE);
@@ -2271,10 +2280,26 @@ fn catalog_type_tabs(ui: &mut Ui, current: &str) -> Option<String> {
                         ui.painter()
                             .rect_filled(rect, Rounding::same(9.0), ASTRAL_CONTROL);
                     }
+                    let mut text_x = rect.left() + pad;
+                    if let Some(icon) = icon {
+                        let icon_rect = Rect::from_center_size(
+                            pos2(rect.left() + pad + 8.0, rect.center().y),
+                            vec2(16.0, 16.0),
+                        );
+                        match icon {
+                            TabIcon::Drawn(icon) => {
+                                paint_icon(ui.painter(), icon_rect, *icon, icon_color, 1.4)
+                            }
+                            TabIcon::Svg(icon) => {
+                                paint_svg_icon(app, ui, icon_rect, *icon, Some(icon_color))
+                            }
+                        }
+                        text_x += icon_slot;
+                    }
                     ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        label,
+                        pos2(text_x, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        *label,
                         font,
                         text_color,
                     );
@@ -2282,12 +2307,26 @@ fn catalog_type_tabs(ui: &mut Ui, current: &str) -> Option<String> {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if resp.clicked() {
-                        selected = Some(kind.to_owned());
+                        clicked = Some(index);
                     }
                 }
             });
         });
-    selected
+    clicked
+}
+
+fn catalog_type_tabs(app: &mut App, ui: &mut Ui, current: &str) -> Option<String> {
+    let tabs = [
+        ("mod", tr("Mods")),
+        ("resourcepack", tr("Resource packs")),
+        ("datapack", tr("Datapacks")),
+        ("shader", tr("Shaders")),
+    ];
+    let items: Vec<(&str, Option<TabIcon>)> =
+        tabs.iter().map(|(_, label)| (*label, None)).collect();
+    let active = tabs.iter().position(|(kind, _)| *kind == current);
+    let clicked = astral_tab_bar(app, ui, &items, active)?;
+    tabs.get(clicked).map(|(kind, _)| (*kind).to_owned())
 }
 
 fn catalog_section_label(ui: &mut Ui, label: &str) {
@@ -2921,7 +2960,7 @@ fn catalog_results_cards(
             ));
         }
 
-        let mut chip_x = text_x;
+        let mut chip_x = rect.left() + 14.0;
         let total_chips = chips.len();
         for (idx, (label, icon, highlight)) in chips.iter().enumerate() {
             let text_color = if *highlight {
@@ -3320,6 +3359,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
 
     if catalog.project.is_none() {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
             let (back_rect, back_resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
             let back_fill = if back_resp.hovered() {
                 theme::card_hover()
@@ -3341,46 +3381,46 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             if back_resp.clicked() {
                 close = true;
             }
-            ui.add_space(10.0);
-            if let Some(kind) = catalog_type_tabs(ui, &catalog.project_type) {
+            if let Some(kind) = catalog_type_tabs(app, ui, &catalog.project_type) {
                 new_type = Some(kind);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let sort_label = match catalog.sort {
-                    crate::app::CatalogSort::Relevance => tr("Relevance"),
-                    crate::app::CatalogSort::Downloads => tr("Downloads"),
-                    crate::app::CatalogSort::Newest => tr("Newest"),
-                    crate::app::CatalogSort::Updated => tr("Updated"),
-                };
-                ui.scope(|ui| {
-                    let mut style: egui::Style = ui.style().as_ref().clone();
-                    style
-                        .text_styles
-                        .insert(egui::TextStyle::Button, theme::semi_font(12.0));
-                    style.spacing.interact_size.y = 28.0;
-                    ui.set_style(style);
-                    egui::ComboBox::from_id_salt("catalog_sort")
-                        .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
-                        .width(158.0)
-                        .show_ui(ui, |ui| {
-                            for sort in [
-                                crate::app::CatalogSort::Relevance,
-                                crate::app::CatalogSort::Downloads,
-                                crate::app::CatalogSort::Newest,
-                                crate::app::CatalogSort::Updated,
-                            ] {
-                                if ui
-                                    .selectable_label(catalog.sort == sort, tr(sort.label()))
-                                    .clicked()
-                                {
-                                    new_sort = Some(sort);
-                                }
+            let sort_label = match catalog.sort {
+                crate::app::CatalogSort::Relevance => tr("Relevance"),
+                crate::app::CatalogSort::Downloads => tr("Downloads"),
+                crate::app::CatalogSort::Newest => tr("Newest"),
+                crate::app::CatalogSort::Updated => tr("Updated"),
+            };
+            ui.scope(|ui| {
+                let mut style: egui::Style = ui.style().as_ref().clone();
+                style
+                    .text_styles
+                    .insert(egui::TextStyle::Button, theme::semi_font(12.0));
+                style.spacing.interact_size.y = 28.0;
+                ui.set_style(style);
+                egui::ComboBox::from_id_salt("catalog_sort")
+                    .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
+                    .width(158.0)
+                    .show_ui(ui, |ui| {
+                        for sort in [
+                            crate::app::CatalogSort::Relevance,
+                            crate::app::CatalogSort::Downloads,
+                            crate::app::CatalogSort::Newest,
+                            crate::app::CatalogSort::Updated,
+                        ] {
+                            if ui
+                                .selectable_label(catalog.sort == sort, tr(sort.label()))
+                                .clicked()
+                            {
+                                new_sort = Some(sort);
                             }
-                        });
-                });
+                        }
+                    });
             });
         });
-        ui.add_space(12.0);
+        // 7 px comes from the vertical item spacing after the row, so 5 px
+        // here matches the 12 px gap between the instance tabs and the search
+        // row on the Content tab.
+        ui.add_space(5.0);
 
         let pages = if catalog.total_hits > 0 {
             ((catalog.total_hits + 19) / 20).max(1)
@@ -3397,7 +3437,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             &mut do_search,
             &mut new_page,
         );
-        ui.add_space(12.0);
+        ui.add_space(5.0);
 
         catalog_results_cards(app, ui, inst, &catalog, &installed);
         if !catalog.results.is_empty() {
@@ -6042,79 +6082,27 @@ fn tabs(app: &mut App, ui: &mut Ui) {
     if !visible.contains(&app.tab) {
         app.tab = InstanceTab::Content;
     }
-    egui::Frame::none()
-        .fill(ASTRAL_HEADER)
-        .rounding(Rounding::same(12.0))
-        .inner_margin(Margin::symmetric(2.0, 2.0))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-            ui.horizontal(|ui| {
-                for tab in visible {
-                    let label = tab_name(tab);
-                    let icon = tab_icon(tab);
-                    let active = app.tab == tab;
-                    let font = theme::semi_font(13.0);
-                    let text_color = if active {
-                        theme::accent()
-                    } else {
-                        ASTRAL_WHITE
-                    };
-                    let icon_color = if active {
-                        theme::accent()
-                    } else {
-                        ASTRAL_PRIMARY
-                    };
-                    let text_w = ui
-                        .fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), text_color))
-                        .size()
-                        .x;
-                    let pad = 9.0;
-                    let size = vec2(16.0 + 7.0 + text_w + pad * 2.0, 30.0);
-                    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-                    if active {
-                        ui.painter()
-                            .rect_filled(rect, Rounding::same(9.0), ASTRAL_TAB_ACTIVE);
-                    } else if resp.hovered() {
-                        ui.painter()
-                            .rect_filled(rect, Rounding::same(9.0), ASTRAL_CONTROL);
-                    }
-                    let icon_rect = Rect::from_center_size(
-                        pos2(rect.left() + pad + 8.0, rect.center().y),
-                        vec2(16.0, 16.0),
-                    );
-                    match icon {
-                        TabIcon::Drawn(icon) => {
-                            paint_icon(ui.painter(), icon_rect, icon, icon_color, 1.4)
-                        }
-                        TabIcon::Svg(icon) => {
-                            paint_svg_icon(app, ui, icon_rect, icon, Some(icon_color))
-                        }
-                    }
-                    ui.painter().text(
-                        pos2(rect.left() + pad + 23.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        label,
-                        font,
-                        text_color,
-                    );
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        if tab == InstanceTab::Content {
-                            app.invalidate_content_cache();
-                        }
-                        app.content_menu = None;
-                        app.content_sort_open = false;
-                        app.logs_fab_open = false;
-                        if app.tab != tab {
-                            app.instance_scroll_reset = true;
-                        }
-                        app.tab = tab;
-                    }
-                }
-            });
-        });
+    let items: Vec<(&str, Option<TabIcon>)> = visible
+        .iter()
+        .map(|tab| (tab_name(*tab), Some(tab_icon(*tab))))
+        .collect();
+    let active = visible.iter().position(|tab| *tab == app.tab);
+    let Some(index) = astral_tab_bar(app, ui, &items, active) else {
+        return;
+    };
+    let Some(tab) = visible.get(index).copied() else {
+        return;
+    };
+    if tab == InstanceTab::Content {
+        app.invalidate_content_cache();
+    }
+    app.content_menu = None;
+    app.content_sort_open = false;
+    app.logs_fab_open = false;
+    if app.tab != tab {
+        app.instance_scroll_reset = true;
+    }
+    app.tab = tab;
 }
 
 fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance, content_count: usize) {
