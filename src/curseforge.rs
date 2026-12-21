@@ -598,22 +598,31 @@ fn html_to_markdown(html: &str) -> String {
                                 out.push_str(&href);
                                 out.push(')');
                             }
-                        } else {
-                            let lower = trimmed.to_lowercase();
-                            if let Some(index) = lower.find("href") {
-                                let rest = &trimmed[index + 4..];
-                                if let Some(eq) = rest.find('=') {
-                                    let value = rest[eq + 1..].trim();
-                                    let value = value.trim_matches('"').trim_matches('\'');
-                                    if value.starts_with("http://") || value.starts_with("https://") {
-                                        anchor_href = Some(value.to_owned());
-                                        out.push('[');
-                                    }
+                        } else if let Some(href) =
+                            crate::modrinth::html_attr(trimmed, "href")
+                        {
+                            let href = href.trim().to_owned();
+                            if href.starts_with("http://") || href.starts_with("https://") {
+                                anchor_href = Some(href);
+                                out.push('[');
+                            }
+                        }
+                    }
+                    "img" => {
+                        if !closing {
+                            let src = crate::modrinth::html_attr(trimmed, "data-src")
+                                .or_else(|| crate::modrinth::html_attr(trimmed, "src"));
+                            if let Some(src) = src {
+                                let src = src.trim();
+                                if src.starts_with("http://") || src.starts_with("https://") {
+                                    ensure_newlines(&mut out, 2);
+                                    out.push_str("![](");
+                                    out.push_str(src);
+                                    out.push_str(")\n\n");
                                 }
                             }
                         }
                     }
-                    "img" => {}
                     _ => {}
                 }
             }

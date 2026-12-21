@@ -2195,10 +2195,10 @@ fn format_compact_count(value: u64) -> String {
 
 fn paint_installed_badge(ui: &mut Ui, rect: Rect, hovered: bool) {
     let fill = if hovered { ASTRAL_ROW_SELECTED } else { ASTRAL_HEADER };
-    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
     ui.painter().rect_stroke(
         rect,
-        Rounding::same(8.0),
+        Rounding::same(9.0),
         Stroke::new(
             1.0,
             theme::accent().gamma_multiply(if hovered { 0.8 } else { 0.5 }),
@@ -2855,21 +2855,30 @@ fn translated_curseforge_category(name: &str) -> String {
 }
 
 fn catalog_tag_label(slug: &str) -> String {
+    let lower = slug.trim().to_lowercase();
+    if lower.is_empty() {
+        return String::new();
+    }
     for project_type in ["mod", "resourcepack", "shader", "datapack"] {
         for (candidate, label) in catalog_categories(project_type) {
-            if *candidate == slug {
+            if *candidate == lower || candidate.eq_ignore_ascii_case(slug.trim()) {
                 return tr(label).to_owned();
             }
         }
     }
-    match slug {
-        "neoforge" => "NeoForge".to_owned(),
+    match lower.as_str() {
+        "neoforge" | "neo forge" => "NeoForge".to_owned(),
         "fabric" => "Fabric".to_owned(),
         "quilt" => "Quilt".to_owned(),
-        "forge" => "Forge".to_owned(),
-        "client" => tr("Client").to_owned(),
-        "server" => tr("Server").to_owned(),
-        _ => category_title(slug),
+        "forge" | "minecraft forge" => "Forge".to_owned(),
+        _ => {
+            let translated = translated_curseforge_category(slug);
+            if translated != slug {
+                translated
+            } else {
+                category_title(slug)
+            }
+        }
     }
 }
 
@@ -4031,7 +4040,7 @@ fn render_project_tab_content(
             } else {
                 project.body.as_str()
             };
-            render_project_markdown(ui, body);
+            render_project_markdown(app, ui, body, Some(&catalog.icon_paths));
             ui.add_space(16.0);
         }
         CatalogProjectTab::Gallery => {
@@ -4217,7 +4226,7 @@ fn catalog_project_page(
                     }
                     if is_installed {
                         let (badge_rect, _) =
-                            ui.allocate_exact_size(vec2(112.0, 30.0), Sense::hover());
+                            ui.allocate_exact_size(vec2(112.0, 40.0), Sense::hover());
                         paint_installed_badge(ui, badge_rect, false);
                     }
                     let (install_rect, _) =
@@ -4446,9 +4455,7 @@ fn render_project_versions(
                         let (button_rect, _) =
                             ui.allocate_exact_size(vec2(116.0, 32.0), Sense::hover());
                         if installed_versions.contains(&version.id) {
-                            let badge_rect =
-                                Rect::from_center_size(button_rect.center(), vec2(116.0, 28.0));
-                            paint_installed_badge(ui, badge_rect, false);
+                            paint_installed_badge(ui, button_rect, false);
                         } else {
                             let response = install_action_button(
                                 ui,
@@ -4612,7 +4619,7 @@ fn render_project_versions(
                                 Layout::top_down(Align::Min),
                                 |ui| {
                                     ui.set_width(max_width);
-                                    render_project_markdown(ui, &changelog);
+                                    render_project_markdown(app, ui, &changelog, None);
                                 },
                             );
                         }
@@ -4813,6 +4820,10 @@ enum MdBlock {
         spans: Vec<MdSpan>,
     },
     CodeBlock(String),
+    Image {
+        url: String,
+        alt: String,
+    },
     Rule,
 }
 
@@ -4832,6 +4843,7 @@ struct MdParserState {
     strike: usize,
     link: Option<String>,
     skip_image: usize,
+    image: Option<(String, String)>,
     in_code: Option<String>,
     heading: Option<(u8, Vec<MdSpan>)>,
     paragraph: Vec<MdSpan>,
@@ -4969,7 +4981,18 @@ fn parse_md_blocks(source: &str) -> Vec<MdBlock> {
                     let is_url = url.contains("://") || url.starts_with("mailto:");
                     state.link = is_url.then_some(url);
                 }
-                Tag::Image { .. } => state.skip_image += 1,
+                Tag::Image { dest_url, .. } => {
+                    let url = dest_url.to_string();
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        let spans = std::mem::take(&mut state.paragraph);
+                        if !spans.is_empty() {
+                            state.finish_paragraph(spans);
+                        }
+                        state.image = Some((url, String::new()));
+                    } else {
+                        state.skip_image += 1;
+                    }
+                }
                 _ => {}
             },
             Event::End(tag_end) => match tag_end {
@@ -5010,11 +5033,19 @@ fn parse_md_blocks(source: &str) -> Vec<MdBlock> {
                 TagEnd::Emphasis => state.italic = state.italic.saturating_sub(1),
                 TagEnd::Strikethrough => state.strike = state.strike.saturating_sub(1),
                 TagEnd::Link => state.link = None,
-                TagEnd::Image => state.skip_image = state.skip_image.saturating_sub(1),
+                TagEnd::Image => {
+                    if let Some((url, alt)) = state.image.take() {
+                        state.blocks.push(MdBlock::Image { url, alt });
+                    } else {
+                        state.skip_image = state.skip_image.saturating_sub(1);
+                    }
+                }
                 _ => {}
             },
             Event::Text(text) => {
-                if let Some(code) = state.in_code.as_mut() {
+                if let Some((_, alt)) = state.image.as_mut() {
+                    alt.push_str(&text);
+                } else if let Some(code) = state.in_code.as_mut() {
                     code.push_str(&text);
                 } else if state.skip_image == 0 {
                     state.push_span(&text, false);
@@ -5023,19 +5054,23 @@ fn parse_md_blocks(source: &str) -> Vec<MdBlock> {
             Event::Code(text) => {
                 if let Some(code) = state.in_code.as_mut() {
                     code.push_str(&text);
-                } else if state.skip_image == 0 {
+                } else if state.skip_image == 0 && state.image.is_none() {
                     state.push_span(&text, true);
                 }
             }
             Event::SoftBreak => {
-                if let Some(code) = state.in_code.as_mut() {
+                if let Some((_, alt)) = state.image.as_mut() {
+                    alt.push(' ');
+                } else if let Some(code) = state.in_code.as_mut() {
                     code.push('\n');
                 } else if state.skip_image == 0 {
                     state.push_span(" ", false);
                 }
             }
             Event::HardBreak => {
-                if let Some(code) = state.in_code.as_mut() {
+                if let Some((_, alt)) = state.image.as_mut() {
+                    alt.push('\n');
+                } else if let Some(code) = state.in_code.as_mut() {
                     code.push('\n');
                 } else if state.skip_image == 0 {
                     state.push_span("\n", false);
@@ -5195,7 +5230,12 @@ fn md_render_spans(
     }
 }
 
-fn render_project_markdown(ui: &mut Ui, source: &str) {
+fn render_project_markdown(
+    app: &mut App,
+    ui: &mut Ui,
+    source: &str,
+    icon_paths: Option<&std::collections::HashMap<String, String>>,
+) {
     let source = source.trim();
     if source.is_empty() {
         return;
@@ -5301,6 +5341,13 @@ fn render_project_markdown(ui: &mut Ui, source: &str) {
                         );
                     });
             }
+            MdBlock::Image { url, alt } => {
+                if !first {
+                    ui.add_space(12.0);
+                }
+                render_markdown_image(app, ui, &url, &alt, icon_paths);
+                ui.add_space(4.0);
+            }
             MdBlock::Rule => {
                 ui.add_space(12.0);
                 let (rect, _) =
@@ -5311,6 +5358,90 @@ fn render_project_markdown(ui: &mut Ui, source: &str) {
             }
         }
         first = false;
+    }
+}
+
+fn render_markdown_image(
+    app: &mut App,
+    ui: &mut Ui,
+    url: &str,
+    alt: &str,
+    icon_paths: Option<&std::collections::HashMap<String, String>>,
+) {
+    let max_width = ui.available_width().max(120.0);
+    let texture = app.icon_texture_for(ui.ctx(), url).or_else(|| {
+        let path = icon_paths?.get(url)?;
+        app.texture_for(ui.ctx(), path)
+    });
+    if let Some(texture) = texture {
+        let natural = app
+            .texture_size(texture)
+            .unwrap_or_else(|| vec2(max_width, max_width * 0.56));
+        let aspect = if natural.y > 1.0 && natural.x > 1.0 {
+            natural.x / natural.y
+        } else {
+            16.0 / 9.0
+        };
+        let mut width = max_width;
+        let mut height = width / aspect;
+        let max_height = max_width * 1.1;
+        if height > max_height {
+            height = max_height;
+            width = height * aspect;
+        }
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(width.max(80.0), height.max(60.0)), Sense::click());
+        paint_rounded_texture(ui, rect, 10.0, texture, Color32::WHITE);
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(10.0),
+            Stroke::new(
+                1.0,
+                if resp.hovered() {
+                    ASTRAL_SURFACE_5
+                } else {
+                    ASTRAL_CONTROL
+                },
+            ),
+        );
+        let mut resp = resp;
+        if !alt.trim().is_empty() {
+            resp = resp.on_hover_text(alt.trim());
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+    } else {
+        let height = (max_width * 0.42).clamp(110.0, 220.0);
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(max_width, height), Sense::click());
+        let t = ui.input(|i| i.time) as f32;
+        let alpha = 0.05 + 0.04 * ((t * 2.0).sin() * 0.5 + 0.5);
+        ui.painter().rect_filled(
+            rect,
+            Rounding::same(10.0),
+            blend_color(Color32::WHITE, alpha, ASTRAL_ROW),
+        );
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(10.0),
+            Stroke::new(1.0, ASTRAL_CONTROL),
+        );
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(rect.center(), vec2(24.0, 24.0)),
+            Icon::Grid,
+            theme::dim(),
+            1.4,
+        );
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(140));
+        if resp.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
     }
 }
 

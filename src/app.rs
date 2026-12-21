@@ -1067,6 +1067,13 @@ impl App {
         self.texture_for(ctx, &path)
     }
 
+    pub fn texture_size(&self, id: egui::TextureId) -> Option<egui::Vec2> {
+        self.textures
+            .values()
+            .find(|texture| texture.id() == id)
+            .map(|texture| texture.size_vec2())
+    }
+
     pub fn ensure_content_icons(&mut self, entries: &[crate::modrinth::ContentEntry]) {
         let mut urls = Vec::new();
         for entry in entries {
@@ -3013,17 +3020,36 @@ impl App {
                                 if let Some(icon) = project.icon_url.clone() {
                                     gallery_urls.push(icon);
                                 }
+                                gallery_urls.extend(crate::modrinth::markdown_image_urls(
+                                    &project.body,
+                                ));
+                                for version in &versions {
+                                    if let Some(changelog) = version.changelog.as_deref() {
+                                        gallery_urls.extend(crate::modrinth::markdown_image_urls(
+                                            changelog,
+                                        ));
+                                    }
+                                }
                                 view.project = Some(project);
                                 view.versions = versions;
                             }
                             Err(error) => view.error = Some(error),
                         }
                         if !gallery_urls.is_empty() {
+                            let mut unique: Vec<String> = Vec::new();
+                            for url in gallery_urls {
+                                if unique.len() >= 40 {
+                                    break;
+                                }
+                                if !unique.iter().any(|existing| existing == &url) {
+                                    unique.push(url);
+                                }
+                            }
                             let http = self.http.clone();
                             let paths = self.paths.clone();
                             let tx = self.tx.clone();
                             std::thread::spawn(move || {
-                                for url in gallery_urls {
+                                for url in unique {
                                     if let Some(path) = download_icon(&http, &paths, &url) {
                                         let _ = tx.send(Event::CatalogIcon { url, path });
                                     }

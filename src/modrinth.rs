@@ -397,6 +397,90 @@ pub fn ensure_content_entries(paths: &Paths, inst: &Instance) -> Vec<ContentEntr
     entries
 }
 
+/// Extract image URLs from markdown or simple HTML bodies so they can be
+/// downloaded and shown inline on the project page.
+pub fn markdown_image_urls(source: &str) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    let mut push = |raw: &str, urls: &mut Vec<String>| {
+        let url = raw
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .replace("&amp;", "&");
+        if (url.starts_with("http://") || url.starts_with("https://"))
+            && !urls.iter().any(|existing| existing == &url)
+        {
+            urls.push(url);
+        }
+    };
+    let bytes = source.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
+            if let Some(close) = source[i + 2..].find(']') {
+                let after = i + 2 + close + 1;
+                if source[after..].starts_with('(') {
+                    if let Some(end) = source[after + 1..].find(')') {
+                        let inner = &source[after + 1..after + 1 + end];
+                        let url = inner.split_whitespace().next().unwrap_or("");
+                        push(url, &mut urls);
+                        i = after + 1 + end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    let lower = source.to_lowercase();
+    let mut search = 0usize;
+    while search < lower.len() {
+        let Some(pos) = lower[search..].find("<img") else {
+            break;
+        };
+        let start = search + pos;
+        let end = lower[start..]
+            .find('>')
+            .map(|offset| start + offset)
+            .unwrap_or(source.len());
+        let tag = &source[start..end];
+        if let Some(src) = html_attr(tag, "data-src").or_else(|| html_attr(tag, "src")) {
+            push(&src, &mut urls);
+        }
+        search = (end + 1).min(lower.len());
+    }
+    urls
+}
+
+pub fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_lowercase();
+    let needle = format!("{}=", name.to_lowercase());
+    let mut search = 0usize;
+    while let Some(pos) = lower[search..].find(&needle) {
+        let abs = search + pos;
+        let boundary_ok = abs == 0
+            || matches!(
+                lower.as_bytes()[abs - 1],
+                b' ' | b'\t' | b'\n' | b'\r'
+            );
+        if boundary_ok {
+            let rest = tag[abs + needle.len()..].trim_start();
+            let quote = rest.chars().next()?;
+            let value = if quote == '"' || quote == '\'' {
+                rest[1..].split(quote).next().unwrap_or("")
+            } else {
+                rest.split_whitespace().next().unwrap_or("")
+            };
+            return Some(value.replace("&amp;", "&"));
+        }
+        search = abs + needle.len();
+        if search >= lower.len() {
+            break;
+        }
+    }
+    None
+}
+
 /// Runs in a background thread: reads AstralRinth metadata and mod jars,
 /// updates the entries file and lets the UI pick it up on the next repaint.
 pub fn enrich_content_entries(
