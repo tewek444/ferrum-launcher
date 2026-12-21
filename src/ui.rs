@@ -478,14 +478,21 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
         && ctx.input(|i| !i.raw.hovered_files.is_empty())
     {
         if let Some(rect) = app.content_table_rect {
-            ctx.layer_painter(egui::LayerId::new(
+            let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 Id::new("content_drop_overlay"),
-            ))
-            .rect_filled(
+            ));
+            painter.rect_filled(
                 rect,
                 Rounding::same(14.0),
                 Color32::from_rgba_unmultiplied(5, 5, 7, 190),
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                tr("Release to add"),
+                theme::semi_font(15.0),
+                ASTRAL_WHITE,
             );
             ctx.request_repaint();
         }
@@ -2237,14 +2244,12 @@ fn catalog_categories(project_type: &str) -> &'static [(&'static str, &'static s
 }
 
 /// Shared tab strip used both by the instance page tabs and by the content
-/// catalog type tabs (Mods / Resource packs / Datapacks / Shaders). When
-/// `fill_width` is true the panel stretches to the available width.
+/// catalog type tabs (Mods / Resource packs / Datapacks / Shaders).
 fn astral_tab_bar(
     app: &mut App,
     ui: &mut Ui,
     items: &[(&str, Option<TabIcon>)],
     active_index: Option<usize>,
-    fill_width: bool,
 ) -> Option<usize> {
     let mut clicked = None;
     egui::Frame::none()
@@ -2253,9 +2258,6 @@ fn astral_tab_bar(
         .inner_margin(Margin::symmetric(2.0, 2.0))
         .show(ui, |ui| {
             let max_w = ui.available_width();
-            if fill_width {
-                ui.set_min_width(max_w);
-            }
             let icon_slot = |icon: &Option<TabIcon>| if icon.is_some() { 16.0 + 7.0 } else { 0.0 };
             let mut font_size = 13.0f32;
             let mut pad = 9.0f32;
@@ -2349,12 +2351,7 @@ fn astral_tab_bar(
     clicked
 }
 
-fn catalog_type_tabs(
-    app: &mut App,
-    ui: &mut Ui,
-    current: &str,
-    fill_width: bool,
-) -> Option<String> {
+fn catalog_type_tabs(app: &mut App, ui: &mut Ui, current: &str) -> Option<String> {
     let tabs = [
         ("mod", tr("Mods")),
         ("resourcepack", tr("Resource packs")),
@@ -2364,7 +2361,7 @@ fn catalog_type_tabs(
     let items: Vec<(&str, Option<TabIcon>)> =
         tabs.iter().map(|(_, label)| (*label, None)).collect();
     let active = tabs.iter().position(|(kind, _)| *kind == current);
-    let clicked = astral_tab_bar(app, ui, &items, active, fill_width)?;
+    let clicked = astral_tab_bar(app, ui, &items, active)?;
     tabs.get(clicked).map(|(kind, _)| (*kind).to_owned())
 }
 
@@ -3420,8 +3417,9 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             if back_resp.clicked() {
                 close = true;
             }
-            // Sort sits at the right edge; the tab panel fills the space
-            // between the Back button and the sort dropdown (5 px gaps).
+            if let Some(kind) = catalog_type_tabs(app, ui, &catalog.project_type) {
+                new_type = Some(kind);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let sort_label = match catalog.sort {
                     crate::app::CatalogSort::Relevance => tr("Relevance"),
@@ -3455,20 +3453,6 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                             }
                         });
                 });
-                let tab_w = ui.available_width();
-                if tab_w > 0.0 {
-                    ui.allocate_ui_with_layout(
-                        vec2(tab_w, 34.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            if let Some(kind) =
-                                catalog_type_tabs(app, ui, &catalog.project_type, true)
-                            {
-                                new_type = Some(kind);
-                            }
-                        },
-                    );
-                }
             });
         });
         // 7 px comes from the vertical item spacing after the row, so 5 px
@@ -6141,7 +6125,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
         .map(|tab| (tab_name(*tab), Some(tab_icon(*tab))))
         .collect();
     let active = visible.iter().position(|tab| *tab == app.tab);
-    let Some(index) = astral_tab_bar(app, ui, &items, active, false) else {
+    let Some(index) = astral_tab_bar(app, ui, &items, active) else {
         return;
     };
     let Some(tab) = visible.get(index).copied() else {
