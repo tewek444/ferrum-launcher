@@ -6,7 +6,7 @@ use crate::model::{
 use crate::net::Http;
 use crate::theme;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -330,11 +330,21 @@ pub struct ContentDeleteRequest {
     pub entries: Vec<crate::modrinth::ContentEntry>,
 }
 
-pub struct ContentBusy {
-    pub title: String,
-    pub done: bool,
-    pub error: Option<String>,
-    pub started: Instant,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ContentJobPhase {
+    Running,
+    Queued,
+}
+
+struct ContentJob {
+    key: String,
+    project_key: String,
+    run: Box<dyn FnOnce() -> Result<String, String> + Send>,
+}
+
+struct ContentActive {
+    key: String,
+    project_key: String,
 }
 
 pub struct InstanceSettingsDraft {
@@ -541,7 +551,8 @@ pub struct App {
     pub textures: HashMap<String, egui::TextureHandle>,
     pub world_delete_confirm: Option<(String, String)>,
     pub catalog: Option<CatalogState>,
-    pub content_busy: Option<ContentBusy>,
+    content_queue: VecDeque<ContentJob>,
+    content_active: Option<ContentActive>,
     pub installs: Vec<InstallUi>,
     pub running: Option<RunningGame>,
     pub launching: Option<String>,
@@ -709,7 +720,8 @@ impl App {
             textures: HashMap::new(),
             world_delete_confirm: None,
             catalog: None,
-            content_busy: None,
+            content_queue: VecDeque::new(),
+            content_active: None,
             installs: Vec::new(),
             running: None,
             launching: None,
@@ -1903,9 +1915,66 @@ impl App {
         self.open_catalog_project(hit);
     }
 
-    fn install_horizon(&mut self, project_id: &str, version: Option<String>) {
-        if self.content_busy.is_some() {
-            
+    pub fn content_job_phase(&self, key: &str) -> Option<ContentJobPhase> {
+        if let Some(active) = &self.content_active {
+            if active.key == key || active.project_key == key {
+                return Some(ContentJobPhase::Running);
+            }
+        }
+        if self
+            .content_queue
+            .iter()
+            .any(|job| job.key == key || job.project_key == key)
+        {
+            Some(ContentJobPhase::Queued)
+        } else {
+            None
+        }
+    }
+
+    fn enqueue_content_job(
+        &mut self,
+        key: String,
+        project_key: String,
+        run: Box<dyn FnOnce() -> Result<String, String> + Send>,
+    ) {
+        if self.content_job_phase(&project_key).is_some() {
+            return;
+        }
+        self.content_queue.push_back(ContentJob {
+            key,
+            project_key,
+            run,
+        });
+        self.start_next_content_job();
+    }
+
+    fn start_next_content_job(&mut self) {
+        if self.content_active.is_some() {
+            return;
+        }
+        let Some(job) = self.content_queue.pop_front() else {
+            return;
+        };
+        self.content_active = Some(ContentActive {
+            key: job.key,
+            project_key: job.project_key,
+        });
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = (job.run)();
+            let _ = tx.send(Event::ContentDone { result });
+        });
+    }
+
+    fn install_horizon(
+        &mut self,
+        key: String,
+        project_key: String,
+        project_id: &str,
+        version: Option<String>,
+    ) {
+        if self.content_job_phase(&project_key).is_some() {
             return;
         }
         let Some(instance_id) = self.catalog.as_ref().map(|c| c.instance_id.clone()) else {
@@ -1920,36 +1989,26 @@ impl App {
             .and_then(|index| index.projects.iter().find(|project| project.id == project_id))
             .cloned()
         else {
-            
             return;
         };
-        
-        self.content_busy = Some(ContentBusy {
-            title: format!("Installing {}", project.name),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
         let http = self.http.clone();
         let paths = self.paths.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = crate::horizon_mods::install(
-                &http,
-                &paths,
-                &inst,
-                &project,
-                version.as_deref(),
-            );
-            let _ = tx.send(Event::ContentDone { result });
-        });
+        self.enqueue_content_job(
+            key,
+            project_key,
+            Box::new(move || {
+                crate::horizon_mods::install(
+                    &http,
+                    &paths,
+                    &inst,
+                    &project,
+                    version.as_deref(),
+                )
+            }),
+        );
     }
 
     pub fn install_catalog_project(&mut self, hit: crate::modrinth::SearchHit) {
-        if self.content_busy.is_some() {
-            
-            return;
-        }
         let Some(catalog) = self.catalog.as_ref() else {
             return;
         };
@@ -1959,59 +2018,55 @@ impl App {
             return;
         };
         if let Some(id) = crate::horizon_mods::parse_project_id(&hit.project_id) {
-            self.install_horizon(id, None);
+            let key = hit.project_id.clone();
+            self.install_horizon(key.clone(), key, id, None);
+            return;
+        }
+        if self.content_job_phase(&hit.project_id).is_some() {
             return;
         }
         let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
         let title = hit.title.clone();
         let key = self.data.curseforge_api_key.clone();
         let is_cf = hit.project_id.starts_with("cf:");
-        self.content_busy = Some(ContentBusy {
-            title: format!("Installing {title}"),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
-        let http = self.http.clone();
-        let paths = self.paths.clone();
-        let tx = self.tx.clone();
         let project_id = hit.project_id.clone();
         let icon = hit.icon_url.clone();
-        std::thread::spawn(move || {
-            let result = if is_cf {
-                crate::curseforge::install(
-                    &http,
-                    &key,
-                    &paths,
-                    &inst,
-                    &project_id,
-                    None,
-                    &title,
-                    icon.as_deref(),
-                    &project_type,
-                )
-            } else {
-                crate::modrinth::install_project(
-                    &http,
-                    &paths,
-                    &inst,
-                    &project_id,
-                    &title,
-                    icon.as_deref(),
-                    &project_type,
-                    &inst.mc,
-                    loader.as_deref(),
-                )
-            };
-            let _ = tx.send(Event::ContentDone { result });
-        });
+        let http = self.http.clone();
+        let paths = self.paths.clone();
+        self.enqueue_content_job(
+            project_id.clone(),
+            project_id.clone(),
+            Box::new(move || {
+                if is_cf {
+                    crate::curseforge::install(
+                        &http,
+                        &key,
+                        &paths,
+                        &inst,
+                        &project_id,
+                        None,
+                        &title,
+                        icon.as_deref(),
+                        &project_type,
+                    )
+                } else {
+                    crate::modrinth::install_project(
+                        &http,
+                        &paths,
+                        &inst,
+                        &project_id,
+                        &title,
+                        icon.as_deref(),
+                        &project_type,
+                        &inst.mc,
+                        loader.as_deref(),
+                    )
+                }
+            }),
+        );
     }
 
     pub fn install_catalog_version(&mut self, version_id: &str) {
-        if self.content_busy.is_some() {
-            
-            return;
-        }
         let Some(catalog) = self.catalog.as_ref() else {
             return;
         };
@@ -2026,54 +2081,60 @@ impl App {
                 .split_once(':')
                 .map(|(project, version)| (project, Some(version.to_owned())))
                 .unwrap_or((rest, None));
-            self.install_horizon(project_id, version);
+            let project_key = view.hit.project_id.clone();
+            self.install_horizon(
+                version_id.to_owned(),
+                project_key,
+                project_id,
+                version,
+            );
+            return;
+        }
+        if self.content_job_phase(version_id).is_some() {
             return;
         }
         let project_type = catalog.project_type.clone();
         let title = view.hit.title.clone();
         let icon = view.hit.icon_url.clone();
         let project_id = view.hit.project_id.clone();
+        let version_id_owned = version_id.to_owned();
         let version_id = version_id.to_owned();
         let key = self.data.curseforge_api_key.clone();
         let is_cf = version_id.starts_with("cf:");
-        self.content_busy = Some(ContentBusy {
-            title: format!("Installing {title}"),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
         let http = self.http.clone();
         let paths = self.paths.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = if is_cf {
-                let file_id = version_id.strip_prefix("cf:").unwrap_or(&version_id);
-                crate::curseforge::install(
-                    &http,
-                    &key,
-                    &paths,
-                    &inst,
-                    &project_id,
-                    Some(file_id),
-                    &title,
-                    icon.as_deref(),
-                    &project_type,
-                )
-            } else {
-                crate::modrinth::install_project_version(
-                    &http,
-                    &paths,
-                    &inst,
-                    &project_id,
-                    &version_id,
-                    &title,
-                    icon.as_deref(),
-                    &project_type,
-                    crate::modrinth::modrinth_loader(inst.loader),
-                )
-            };
-            let _ = tx.send(Event::ContentDone { result });
-        });
+        self.enqueue_content_job(
+            version_id_owned,
+            project_id.clone(),
+            Box::new(move || {
+                if is_cf {
+                    let file_id = version_id.strip_prefix("cf:").unwrap_or(&version_id);
+                    crate::curseforge::install(
+                        &http,
+                        &key,
+                        &paths,
+                        &inst,
+                        &project_id,
+                        Some(file_id),
+                        &title,
+                        icon.as_deref(),
+                        &project_type,
+                    )
+                } else {
+                    crate::modrinth::install_project_version(
+                        &http,
+                        &paths,
+                        &inst,
+                        &project_id,
+                        &version_id,
+                        &title,
+                        icon.as_deref(),
+                        &project_type,
+                        crate::modrinth::modrinth_loader(inst.loader),
+                    )
+                }
+            }),
+        );
     }
 
     pub fn import_prism_instance(&mut self) {
@@ -2248,35 +2309,31 @@ impl App {
             
             return;
         }
-        if self.content_busy.is_some() {
-            
+        let key = format!("switch:{}", picker.project_id);
+        if self.content_job_phase(&key).is_some() {
             return;
         }
         self.content_version_picker = None;
         let loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
-        self.content_busy = Some(ContentBusy {
-            title: format!("Switching {} to {}", picker.title, version.version_number),
-            done: false,
-            error: None,
-            started: Instant::now(),
-        });
         let http = self.http.clone();
         let paths = self.paths.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = crate::modrinth::install_project_version(
-                &http,
-                &paths,
-                &inst,
-                &picker.project_id,
-                &version.id,
-                &picker.title,
-                picker.icon_url.as_deref(),
-                &picker.project_type,
-                loader.as_deref(),
-            );
-            let _ = tx.send(Event::ContentDone { result });
-        });
+        self.enqueue_content_job(
+            key,
+            picker.project_id.clone(),
+            Box::new(move || {
+                crate::modrinth::install_project_version(
+                    &http,
+                    &paths,
+                    &inst,
+                    &picker.project_id,
+                    &version.id,
+                    &picker.title,
+                    picker.icon_url.as_deref(),
+                    &picker.project_type,
+                    loader.as_deref(),
+                )
+            }),
+        );
     }
 
 
@@ -3063,22 +3120,11 @@ impl App {
                 }
                 Event::ContentDone { result, .. } => {
                     self.invalidate_content_cache();
-                    match result {
-                        Ok(message) => {
-                            if let Some(busy) = self.content_busy.as_mut() {
-                                busy.done = true;
-                                busy.title = message.clone();
-                            }
-                            
-                        }
-                        Err(error) => {
-                            if let Some(busy) = self.content_busy.as_mut() {
-                                busy.done = true;
-                                busy.error = Some(error.clone());
-                            }
-                            
-                        }
+                    self.content_active = None;
+                    if let Err(error) = result {
+                        log_error(&self.paths.root, &format!("content install: {error}"));
                     }
+                    self.start_next_content_job();
                 }
                 Event::InstallError { id, message } => {
                     if let Some(install) = self
@@ -3116,12 +3162,6 @@ impl App {
         });
         if self.installs.len() != before {
             self.save_jobs();
-        }
-
-        if let Some(busy) = &self.content_busy {
-            if busy.done && busy.started.elapsed() > Duration::from_secs(8) {
-                self.content_busy = None;
-            }
         }
 
         // Check the game process.

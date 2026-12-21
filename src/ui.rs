@@ -1,6 +1,6 @@
 use crate::app::{
-    App, ContentFilter, ContentSort, ContentVisibleCache, CreateStep, FileItem, FileSort,
-    InstanceSettingsTab, InstanceTab, Page, SettingsTab, ThemeChoice, VersionMode,
+    App, ContentFilter, ContentJobPhase, ContentSort, ContentVisibleCache, CreateStep, FileItem,
+    FileSort, InstanceSettingsTab, InstanceTab, Page, SettingsTab, ThemeChoice, VersionMode,
 };
 use crate::i18n::{self, tr};
 use crate::mc;
@@ -2169,18 +2169,255 @@ fn loader_label(icon: SvgIcon) -> &'static str {
 }
 
 fn format_compact_count(value: u64) -> String {
+    let ru = i18n::lang() == i18n::Lang::Ru;
+    let with_suffix = |number: f64, suffix: &str| {
+        let text = format!("{number:.1}");
+        let text = if ru { text.replace('.', ",") } else { text };
+        format!("{text} {suffix}")
+    };
     if value >= 1_000_000 {
-        format!("{:.2}M", value as f64 / 1_000_000.0)
+        with_suffix(value as f64 / 1_000_000.0, if ru { "млн" } else { "M" })
     } else if value >= 1_000 {
-        format!("{:.1}k", value as f64 / 1_000.0)
+        with_suffix(value as f64 / 1_000.0, if ru { "тыс." } else { "k" })
     } else {
         value.to_string()
+    }
+}
+
+fn paint_installed_badge(ui: &mut Ui, rect: Rect, hovered: bool) {
+    let fill = if hovered { ASTRAL_ROW_SELECTED } else { ASTRAL_HEADER };
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(8.0),
+        Stroke::new(
+            1.0,
+            theme::accent().gamma_multiply(if hovered { 0.8 } else { 0.5 }),
+        ),
+    );
+    let label = tr("Installed");
+    let galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), theme::semi_font(11.0), theme::accent())
+    });
+    let total = 12.0 + 6.0 + galley.size().x;
+    let start_x = rect.center().x - total / 2.0;
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(start_x + 6.0, rect.center().y), vec2(12.0, 12.0)),
+        Icon::Check,
+        theme::accent(),
+        1.6,
+    );
+    ui.painter().galley(
+        pos2(start_x + 18.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme::accent(),
+    );
+}
+
+fn install_action_button(
+    ui: &mut Ui,
+    rect: Rect,
+    phase: Option<ContentJobPhase>,
+    salt: (&str, &str),
+) -> Response {
+    let enabled = phase.is_none();
+    let resp = ui.interact(
+        rect,
+        Id::new((
+            "content_install",
+            salt.0,
+            salt.1,
+            rect.min.x as i32,
+            rect.min.y as i32,
+        )),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    match phase {
+        Some(ContentJobPhase::Running) => {
+            let time = ui.input(|i| i.time) as f32;
+            let pulse = 0.5 + 0.5 * (time * 5.0).sin();
+            let fill = blend_color(
+                Color32::from_rgb(255, 255, 255),
+                0.05 + 0.07 * pulse,
+                theme::accent(),
+            );
+            ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
+            let sweep_clip = Rect::from_min_max(
+                pos2(rect.left() + 4.0, rect.top() + 4.0),
+                pos2(rect.right() - 4.0, rect.bottom() - 4.0),
+            );
+            let sweep_painter = ui.painter().with_clip_rect(sweep_clip);
+            let progress = (time * 0.85).fract();
+            let cx = sweep_clip.left() - 14.0
+                + progress * (sweep_clip.width() + 28.0);
+            for (half_w, alpha) in [(11.0, 0.10), (5.0, 0.18)] {
+                let bar = Rect::from_min_max(
+                    pos2(cx - half_w, sweep_clip.top()),
+                    pos2(cx + half_w, sweep_clip.bottom()),
+                );
+                sweep_painter.rect_filled(
+                    bar,
+                    Rounding::same(3.0),
+                    Color32::from_white_alpha((alpha * 255.0) as u8),
+                );
+            }
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                tr("Installing…"),
+                theme::semi_font(12.5),
+                theme::on_accent(),
+            );
+            ui.ctx().request_repaint();
+        }
+        Some(ContentJobPhase::Queued) => {
+            ui.painter()
+                .rect_filled(rect, Rounding::same(9.0), ASTRAL_CONTROL);
+            ui.painter()
+                .rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, ASTRAL_SURFACE_5));
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                tr("Queued"),
+                theme::semi_font(12.5),
+                theme::muted(),
+            );
+        }
+        None => {
+            let fill = if resp.hovered() {
+                theme::accent_hover()
+            } else {
+                theme::accent()
+            };
+            ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                tr("Install"),
+                theme::semi_font(12.5),
+                theme::on_accent(),
+            );
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+    }
+    resp
+}
+
+struct SearchFieldOutput {
+    changed: bool,
+    lost_focus: bool,
+    enter: bool,
+    icon_clicked: bool,
+    clear_clicked: bool,
+}
+
+fn search_field_with_clear(
+    ui: &mut Ui,
+    id_salt: &str,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    height: f32,
+) -> SearchFieldOutput {
+    let search_rect = Rect::from_min_size(ui.cursor().min, vec2(width, height));
+    ui.painter()
+        .rect_filled(search_rect, Rounding::same(9.0), ASTRAL_CONTROL);
+    let has_query = !text.is_empty();
+    let mut response = ui.add_sized(
+        [width, height],
+        egui::TextEdit::singleline(&mut *text)
+            .id_salt(id_salt)
+            .frame(false)
+            .vertical_align(Align::Center)
+            .margin(Margin {
+                left: 34.0,
+                right: if has_query { 34.0 } else { 12.0 },
+                top: 0.0,
+                bottom: 0.0,
+            })
+            .hint_text(hint)
+            .font(theme::regular_font(13.0)),
+    );
+    let search_icon_rect = Rect::from_center_size(
+        pos2(search_rect.left() + 17.0, search_rect.center().y),
+        vec2(24.0, 24.0),
+    );
+    let search_icon_resp = ui.interact(
+        search_icon_rect,
+        Id::new((id_salt, "search_icon")),
+        Sense::click(),
+    );
+    paint_icon(
+        ui.painter(),
+        search_icon_rect.shrink(4.0),
+        Icon::Search,
+        if search_icon_resp.hovered() {
+            theme::text()
+        } else {
+            ASTRAL_ICON
+        },
+        1.5,
+    );
+    if search_icon_resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if search_icon_resp.clicked() {
+        response.request_focus();
+    }
+    let mut clear_clicked = false;
+    if has_query {
+        let clear_rect = Rect::from_center_size(
+            pos2(search_rect.right() - 17.0, search_rect.center().y),
+            vec2(22.0, 22.0),
+        );
+        let clear = ui.interact(
+            clear_rect,
+            Id::new((id_salt, "clear")),
+            Sense::click(),
+        );
+        if clear.hovered() {
+            ui.painter()
+                .rect_filled(clear_rect, Rounding::same(6.0), theme::card_hover());
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        paint_icon(
+            ui.painter(),
+            clear_rect.shrink(5.0),
+            Icon::Close,
+            if clear.hovered() {
+                theme::text()
+            } else {
+                ASTRAL_ICON
+            },
+            1.5,
+        );
+        if clear.clicked() {
+            text.clear();
+            clear_clicked = true;
+        }
+        clear.on_hover_text(tr("Clear"));
+    }
+    let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    SearchFieldOutput {
+        changed: response.changed() || clear_clicked,
+        lost_focus: response.lost_focus(),
+        enter,
+        icon_clicked: search_icon_resp.clicked(),
+        clear_clicked,
     }
 }
 
 fn catalog_results_cards(
     app: &mut App,
     ui: &mut Ui,
+    inst: &Instance,
     catalog: &crate::app::CatalogState,
     installed: &HashSet<String>,
 ) {
@@ -2195,7 +2432,12 @@ fn catalog_results_cards(
     if catalog.results.is_empty() && !catalog.loading && catalog.error.is_none() {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
         ui.painter()
-            .rect_filled(rect, Rounding::same(12.0), theme::card());
+            .rect_filled(rect, Rounding::same(12.0), ASTRAL_ROW);
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(12.0),
+            Stroke::new(1.0, ASTRAL_CONTROL),
+        );
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
@@ -2205,84 +2447,125 @@ fn catalog_results_cards(
         );
     }
 
+    let current_loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
     for hit in &catalog.results {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 118.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 126.0), Sense::hover());
         let painter = ui.painter().clone();
-        let hovered = ui
-            .input(|i| i.pointer.hover_pos())
-            .map(|p| rect.contains(p))
-            .unwrap_or(false);
+        let is_installed = installed.contains(&hit.project_id);
+        let install_rect = Rect::from_center_size(
+            pos2(rect.right() - 76.0, rect.top() + 24.0),
+            vec2(108.0, 28.0),
+        );
+        let badge_rect = install_rect;
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let hovered = pointer.map_or(false, |p| {
+            rect.contains(p) && (is_installed || !install_rect.contains(p))
+        });
+        let card_resp = ui.interact(
+            rect,
+            Id::new(("catalog_open", hit.project_id.as_str())),
+            Sense::click(),
+        );
+
         painter.rect_filled(
             rect,
-            Rounding::same(11.0),
+            Rounding::same(12.0),
             if hovered {
-                theme::card()
+                ASTRAL_ROW_HOVER
             } else {
-                theme::panel()
+                ASTRAL_ROW
             },
         );
         painter.rect_stroke(
             rect,
-            Rounding::same(11.0),
-            Stroke::new(
-                1.0,
-                if hovered {
-                    theme::card_hover()
-                } else {
-                    theme::card()
-                },
-            ),
+            Rounding::same(12.0),
+            Stroke::new(1.0, ASTRAL_CONTROL),
         );
         let icon_rect = Rect::from_min_size(rect.min + vec2(14.0, 20.0), vec2(64.0, 64.0));
         paint_catalog_icon(app, ui, &painter, icon_rect, hit, &catalog.icon_paths);
 
         let text_x = icon_rect.right() + 14.0;
         let text_right = rect.right() - 175.0;
-        let text = painter.with_clip_rect(Rect::from_min_max(
-            pos2(text_x, rect.top() + 8.0),
-            pos2(text_right, rect.top() + 76.0),
-        ));
+        let text_avail = (text_right - text_x).max(60.0);
 
-        let title_font = theme::semi_font(14.5);
-        let title_width = ui
-            .fonts(|f| f.layout_no_wrap(hit.title.clone(), title_font.clone(), theme::text()))
-            .size()
-            .x;
-        text.text(
-            pos2(text_x, rect.top() + 22.0),
-            Align2::LEFT_CENTER,
-            &hit.title,
-            title_font.clone(),
+        let title_galley = ui.fonts(|fonts| {
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = text_avail;
+            job.wrap.max_rows = 1;
+            job.wrap.overflow_character = Some('…');
+            job.append(
+                &hit.title,
+                0.0,
+                egui::TextFormat {
+                    font_id: theme::semi_font(14.5),
+                    color: theme::text(),
+                    ..Default::default()
+                },
+            );
+            fonts.layout_job(job)
+        });
+        let title_width = title_galley.size().x;
+        painter.galley(
+            pos2(
+                text_x,
+                rect.top() + 22.0 - title_galley.size().y / 2.0,
+            ),
+            title_galley,
             theme::text(),
         );
         if !hit.author.trim().is_empty() {
-            text.text(
-                pos2(text_x + title_width + 8.0, rect.top() + 23.0),
-                Align2::LEFT_CENTER,
-                format!("{} {}", tr("by"), hit.author),
-                theme::regular_font(10.5),
-                theme::muted(),
-            );
+            let author_avail = text_avail - title_width - 8.0;
+            if author_avail > 16.0 {
+                let author_text = format!("{} {}", tr("by"), hit.author);
+                let author_galley = ui.fonts(|fonts| {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.wrap.max_width = author_avail;
+                    job.wrap.max_rows = 1;
+                    job.wrap.overflow_character = Some('…');
+                    job.append(
+                        &author_text,
+                        0.0,
+                        egui::TextFormat {
+                            font_id: theme::regular_font(10.5),
+                            color: ASTRAL_SECONDARY,
+                            ..Default::default()
+                        },
+                    );
+                    fonts.layout_job(job)
+                });
+                painter.galley(
+                    pos2(
+                        text_x + title_width + 8.0,
+                        rect.top() + 23.0 - author_galley.size().y / 2.0,
+                    ),
+                    author_galley,
+                    ASTRAL_SECONDARY,
+                );
+            }
         }
 
         let mut description = egui::text::LayoutJob::default();
-        description.wrap.max_width = (text_right - text_x).max(80.0);
+        description.wrap.max_width = text_avail;
         description.wrap.max_rows = 2;
         description.wrap.overflow_character = Some('…');
         description.append(
             &hit.description,
             0.0,
             egui::TextFormat {
-                font_id: theme::regular_font(11.0),
-                color: theme::muted(),
+                font_id: theme::regular_font(11.5),
+                color: ASTRAL_SECONDARY,
                 ..Default::default()
             },
         );
         let description = ui.fonts(|fonts| fonts.layout_job(description));
-        painter.galley(pos2(text_x, rect.top() + 38.0), description, theme::muted());
+        painter.galley(
+            pos2(text_x, rect.top() + 38.0),
+            description,
+            ASTRAL_SECONDARY,
+        );
 
         let stat_font = theme::regular_font(10.5);
-        let stat_color = theme::muted();
+        let stat_color = ASTRAL_SECONDARY;
         let stat_y = rect.top() + 64.0;
         let mut stat_x = rect.right() - 16.0;
         if hit.follows > 0 {
@@ -2333,13 +2616,16 @@ fn catalog_results_cards(
         }
 
         let chip_font = theme::regular_font(9.5);
-        let chip_y = rect.bottom() - 24.0;
-        let chip_center_y = chip_y + 10.0;
+        let chip_height = 22.0;
+        let chip_y = rect.bottom() - 34.0;
+        let chip_center_y = chip_y + chip_height / 2.0;
         let mut chips_right = rect.right() - 16.0;
         if let Some(updated) = crate::model::parse_rfc3339_secs(&hit.date_modified) {
             let text = crate::model::format_relative(updated);
             let width = ui
-                .fonts(|f| f.layout_no_wrap(text.clone(), chip_font.clone(), theme::muted()))
+                .fonts(|f| {
+                    f.layout_no_wrap(text.clone(), chip_font.clone(), ASTRAL_TEXT_MUTED)
+                })
                 .size()
                 .x;
             let right = rect.right() - 16.0;
@@ -2348,29 +2634,34 @@ fn catalog_results_cards(
                 Align2::RIGHT_CENTER,
                 &text,
                 chip_font.clone(),
-                theme::muted(),
+                ASTRAL_TEXT_MUTED,
             );
             paint_icon(
                 &painter,
-                Rect::from_center_size(pos2(right - width - 7.0, chip_center_y), vec2(11.0, 11.0)),
+                Rect::from_center_size(
+                    pos2(right - width - 7.0, chip_center_y),
+                    vec2(11.0, 11.0),
+                ),
                 Icon::Clock,
-                theme::muted(),
+                ASTRAL_TEXT_MUTED,
                 1.1,
             );
             chips_right = right - width - 7.0 - 11.0 - 10.0;
         }
 
-        let mut chips: Vec<(String, Option<ChipIcon>)> = Vec::new();
+        let mut chips: Vec<(String, Option<ChipIcon>, bool)> = Vec::new();
         if hit.client_side == "required" || hit.client_side == "optional" {
             chips.push((
                 tr("Client side").to_owned(),
                 Some(ChipIcon::Vector(Icon::Monitor)),
+                false,
             ));
         }
         if hit.server_side == "required" || hit.server_side == "optional" {
             chips.push((
                 tr("Server side").to_owned(),
                 Some(ChipIcon::Vector(Icon::Server)),
+                false,
             ));
         }
         for slug in &hit.categories {
@@ -2385,16 +2676,21 @@ fn catalog_results_cards(
             let label = catalog_tag_label(slug);
             if !chips
                 .iter()
-                .any(|(existing, _)| existing.eq_ignore_ascii_case(&label))
+                .any(|(existing, _, _)| existing.eq_ignore_ascii_case(&label))
             {
-                chips.push((label, None));
+                chips.push((label, None, false));
             }
         }
         for slug in &hit.categories {
-            if let Some(icon) = loader_svg(&slug.to_lowercase()) {
+            let lower = slug.trim().to_lowercase();
+            if let Some(icon) = loader_svg(&lower) {
                 let label = loader_label(icon);
-                if !chips.iter().any(|(existing, _)| existing.as_str() == label) {
-                    chips.push((label.to_owned(), Some(ChipIcon::Loader(icon))));
+                if !chips
+                    .iter()
+                    .any(|(existing, _, _)| existing.as_str() == label)
+                {
+                    let highlight = current_loader.as_deref() == Some(lower.as_str());
+                    chips.push((label.to_owned(), Some(ChipIcon::Loader(icon)), highlight));
                 }
             }
         }
@@ -2407,26 +2703,72 @@ fn catalog_results_cards(
                     _ => tr("Mod").to_owned(),
                 },
                 None,
+                false,
             ));
         }
 
         let mut chip_x = text_x;
-        for (label, icon) in chips {
+        let total_chips = chips.len();
+        for (idx, (label, icon, highlight)) in chips.iter().enumerate() {
+            let text_color = if *highlight {
+                theme::accent()
+            } else {
+                ASTRAL_CHIP_TEXT
+            };
             let text_width = ui
-                .fonts(|f| f.layout_no_wrap(label.clone(), chip_font.clone(), ASTRAL_CHIP_TEXT))
+                .fonts(|f| f.layout_no_wrap(label.clone(), chip_font.clone(), text_color))
                 .size()
                 .x;
             let icon_space = if icon.is_some() { 17.0 } else { 0.0 };
             let chip_width = text_width + 14.0 + icon_space;
-            if chip_x + chip_width > chips_right {
+            let chip_rect =
+                Rect::from_min_size(pos2(chip_x, chip_y), vec2(chip_width, chip_height));
+            if chip_rect.right() > chips_right {
+                let remaining = total_chips - idx;
+                let more = format!("+{remaining}");
+                let more_width = ui
+                    .fonts(|f| {
+                        f.layout_no_wrap(more.clone(), chip_font.clone(), ASTRAL_TEXT_MUTED)
+                    })
+                    .size()
+                    .x
+                    + 14.0;
+                let more_rect =
+                    Rect::from_min_size(pos2(chip_x, chip_y), vec2(more_width, chip_height));
+                if more_rect.right() <= chips_right {
+                    painter.rect_filled(more_rect, Rounding::same(8.0), ASTRAL_HEADER);
+                    painter.rect_stroke(
+                        more_rect,
+                        Rounding::same(8.0),
+                        Stroke::new(1.0, ASTRAL_CONTROL),
+                    );
+                    painter.text(
+                        more_rect.center(),
+                        Align2::CENTER_CENTER,
+                        &more,
+                        chip_font.clone(),
+                        ASTRAL_TEXT_MUTED,
+                    );
+                }
                 break;
             }
-            let chip_rect = Rect::from_min_size(pos2(chip_x, chip_y), vec2(chip_width, 20.0));
-            painter.rect_filled(chip_rect, Rounding::same(10.0), theme::card());
+            let chip_fill = if *highlight {
+                ASTRAL_CHIP_ACTIVE
+            } else {
+                ASTRAL_HEADER
+            };
+            painter.rect_filled(chip_rect, Rounding::same(8.0), chip_fill);
             painter.rect_stroke(
                 chip_rect,
-                Rounding::same(10.0),
-                Stroke::new(1.0, theme::card_hover()),
+                Rounding::same(8.0),
+                Stroke::new(
+                    1.0,
+                    if *highlight {
+                        theme::accent().gamma_multiply(0.45)
+                    } else {
+                        ASTRAL_CONTROL
+                    },
+                ),
             );
             let mut content_x = chip_rect.left() + 7.0;
             if let Some(icon) = icon {
@@ -2435,9 +2777,9 @@ fn catalog_results_cards(
                     vec2(12.0, 12.0),
                 );
                 match icon {
-                    ChipIcon::Loader(icon) => paint_svg_icon(app, ui, icon_rect, icon, None),
+                    ChipIcon::Loader(icon) => paint_svg_icon(app, ui, icon_rect, *icon, None),
                     ChipIcon::Vector(icon) => {
-                        paint_icon(&painter, icon_rect, icon, ASTRAL_CHIP_TEXT, 1.2)
+                        paint_icon(&painter, icon_rect, *icon, text_color, 1.2)
                     }
                 }
                 content_x += 17.0;
@@ -2447,69 +2789,28 @@ fn catalog_results_cards(
                 Align2::LEFT_CENTER,
                 label,
                 chip_font.clone(),
-                ASTRAL_CHIP_TEXT,
+                text_color,
             );
             chip_x += chip_width + 4.0;
         }
 
-        let is_installed = installed.contains(&hit.project_id);
         if is_installed {
-            let badge = Rect::from_center_size(
-                pos2(rect.right() - 76.0, rect.top() + 24.0),
-                vec2(108.0, 28.0),
-            );
-            painter.rect_filled(badge, Rounding::same(8.0), theme::panel());
-            painter.rect_stroke(
-                badge,
-                Rounding::same(8.0),
-                Stroke::new(1.0, theme::accent().gamma_multiply(0.55)),
-            );
-            paint_icon(
-                &painter,
-                Rect::from_center_size(
-                    pos2(badge.left() + 15.0, badge.center().y),
-                    vec2(12.0, 12.0),
-                ),
-                Icon::Check,
-                theme::accent(),
-                1.6,
-            );
-            painter.text(
-                pos2(badge.center().x + 8.0, badge.center().y),
-                Align2::CENTER_CENTER,
-                tr("Installed"),
-                theme::semi_font(11.0),
-                theme::accent(),
-            );
+            let badge_hover = pointer.map_or(false, |p| badge_rect.contains(p));
+            paint_installed_badge(ui, badge_rect, badge_hover);
         } else {
-            let install_rect = Rect::from_center_size(
-                pos2(rect.right() - 76.0, rect.top() + 24.0),
-                vec2(108.0, 28.0),
-            );
-            let install = accent_button_at(
+            let phase = app.content_job_phase(&hit.project_id);
+            let install = install_action_button(
                 ui,
                 install_rect,
-                tr("Install"),
-                app.content_busy
-                    .as_ref()
-                    .map(|busy| busy.done)
-                    .unwrap_or(true),
-                theme::accent(),
-                theme::on_accent(),
-                Some(("catalog_install", hit.project_id.as_str())),
+                phase,
+                ("catalog_install", hit.project_id.as_str()),
             );
             if install.clicked() {
                 app.install_catalog_project(hit.clone());
             }
         }
 
-        let click_rect = Rect::from_min_max(rect.min, pos2(rect.right() - 134.0, rect.max.y));
-        let card_resp = ui.interact(
-            click_rect,
-            Id::new(("catalog_open", hit.project_id.as_str())),
-            Sense::click(),
-        );
-        if card_resp.hovered() {
+        if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if card_resp.clicked() {
@@ -2689,9 +2990,9 @@ fn paint_catalog_icon(
             app.texture_for(ui.ctx(), path)
         });
     if let Some(texture) = texture {
-        painter.rect_filled(rect, Rounding::same(9.0), theme::card());
+        painter.rect_filled(rect, Rounding::same(9.0), ASTRAL_HEADER);
         paint_rounded_texture(ui, rect.shrink(1.0), 8.0, texture, Color32::WHITE);
-        painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
+        painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, ASTRAL_CONTROL));
         return;
     }
     let seed = seed(&hit.title);
@@ -2714,6 +3015,81 @@ fn paint_catalog_icon(
         theme::text(),
     );
     painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
+}
+
+fn catalog_search_row(
+    app: &mut App,
+    ui: &mut Ui,
+    query: &mut String,
+    catalog: &crate::app::CatalogState,
+    pages: u32,
+    id_salt: &str,
+    do_search: &mut bool,
+    new_page: &mut Option<u32>,
+) {
+    ui.horizontal(|ui| {
+        let pagination_w = if pages > 0 { 140.0 } else { 0.0 };
+        let search_w = (ui.available_width() - pagination_w - 10.0).max(160.0);
+        let out = search_field_with_clear(
+            ui,
+            id_salt,
+            query,
+            tr("Search content…"),
+            search_w,
+            34.0,
+        );
+        if out.clear_clicked {
+            if let Some(catalog_mut) = app.catalog.as_mut() {
+                catalog_mut.query.clear();
+                catalog_mut.page = 0;
+                catalog_mut.query_edit_at = None;
+            }
+            *do_search = true;
+        } else if out.changed {
+            if let Some(catalog_mut) = app.catalog.as_mut() {
+                catalog_mut.query = query.clone();
+                catalog_mut.page = 0;
+                catalog_mut.query_edit_at = Some(std::time::Instant::now());
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(320));
+        }
+        if out.enter || out.icon_clicked {
+            *do_search = true;
+        }
+        if out.lost_focus && *query != catalog.query {
+            *do_search = true;
+        }
+        if pages > 0 {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if catalog_page_button(
+                    ui,
+                    Icon::Forward,
+                    catalog.page + 1 < pages,
+                    &format!("{id_salt}_next"),
+                )
+                .clicked()
+                {
+                    *new_page = Some(catalog.page + 1);
+                }
+                ui.label(
+                    RichText::new(format!("{} / {}", catalog.page + 1, pages))
+                        .font(theme::regular_font(11.5))
+                        .color(theme::muted()),
+                );
+                if catalog_page_button(
+                    ui,
+                    Icon::Back,
+                    catalog.page > 0,
+                    &format!("{id_salt}_prev"),
+                )
+                .clicked()
+                {
+                    *new_page = Some(catalog.page - 1);
+                }
+            });
+        }
+    });
 }
 
 fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
@@ -2820,95 +3196,32 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
         } else {
             0
         };
-        ui.horizontal(|ui| {
-            let pagination_w = if pages > 0 { 140.0 } else { 0.0 };
-            let search_w = (ui.available_width() - pagination_w - 10.0).max(160.0);
-            let search_rect = Rect::from_min_size(ui.cursor().min, vec2(search_w, 34.0));
-            ui.painter()
-                .rect_filled(search_rect, Rounding::same(9.0), ASTRAL_CONTROL);
-            let response = ui.add_sized(
-                [search_w, 34.0],
-                egui::TextEdit::singleline(&mut query)
-                    .frame(false)
-                    .vertical_align(Align::Center)
-                    .margin(Margin {
-                        left: 34.0,
-                        right: 12.0,
-                        top: 0.0,
-                        bottom: 0.0,
-                    })
-                    .hint_text(tr("Search content…"))
-                    .font(theme::regular_font(13.0)),
-            );
-            if response.changed() {
-                if let Some(catalog) = app.catalog.as_mut() {
-                    catalog.query = query.clone();
-                    catalog.page = 0;
-                    catalog.query_edit_at = Some(std::time::Instant::now());
-                }
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(320));
-            }
-            if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                do_search = true;
-            }
-            if response.lost_focus() && query != catalog.query {
-                do_search = true;
-            }
-            let search_icon_rect = Rect::from_center_size(
-                pos2(search_rect.left() + 17.0, search_rect.center().y),
-                vec2(24.0, 24.0),
-            );
-            let search_icon_resp = ui.interact(
-                search_icon_rect,
-                Id::new("catalog_search_icon"),
-                Sense::click(),
-            );
-            paint_icon(
-                ui.painter(),
-                search_icon_rect.shrink(4.0),
-                Icon::Search,
-                if search_icon_resp.hovered() {
-                    theme::text()
-                } else {
-                    ASTRAL_ICON
-                },
-                1.5,
-            );
-            if search_icon_resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if search_icon_resp.clicked() {
-                do_search = true;
-            }
-            if pages > 0 {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if catalog_page_button(
-                        ui,
-                        Icon::Forward,
-                        catalog.page + 1 < pages,
-                        "catalog_next",
-                    )
-                    .clicked()
-                    {
-                        new_page = Some(catalog.page + 1);
-                    }
-                    ui.label(
-                        RichText::new(format!("{} / {}", catalog.page + 1, pages))
-                            .font(theme::regular_font(11.5))
-                            .color(theme::muted()),
-                    );
-                    if catalog_page_button(ui, Icon::Back, catalog.page > 0, "catalog_prev")
-                        .clicked()
-                    {
-                        new_page = Some(catalog.page - 1);
-                    }
-                });
-            }
-        });
+        catalog_search_row(
+            app,
+            ui,
+            &mut query,
+            &catalog,
+            pages,
+            "catalog_search_top",
+            &mut do_search,
+            &mut new_page,
+        );
         ui.add_space(12.0);
 
-        catalog_results_cards(app, ui, &catalog, &installed);
+        catalog_results_cards(app, ui, inst, &catalog, &installed);
+        if !catalog.results.is_empty() {
+            ui.add_space(12.0);
+            catalog_search_row(
+                app,
+                ui,
+                &mut query,
+                &catalog,
+                pages,
+                "catalog_search_bottom",
+                &mut do_search,
+                &mut new_page,
+            );
+        }
         ui.add_space(24.0);
     } else {
         ui.horizontal(|ui| {
@@ -2978,7 +3291,15 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                         );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if accent_button(ui, tr("Install"), true).clicked() {
+                            let (install_rect, _) =
+                                ui.allocate_exact_size(vec2(112.0, 32.0), Sense::hover());
+                            let install = install_action_button(
+                                ui,
+                                install_rect,
+                                app.content_job_phase(&view.hit.project_id),
+                                ("catalog_detail_install", view.hit.project_id.as_str()),
+                            );
+                            if install.clicked() {
                                 app.install_catalog_project(view.hit.clone());
                             }
                             if secondary_icon_button(ui, tr("Open in browser"), Icon::Globe)
@@ -3053,14 +3374,11 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                         pos2(row.right() - 60.0, row.center().y),
                         vec2(104.0, 30.0),
                     );
-                    let response = accent_button_at(
+                    let response = install_action_button(
                         ui,
                         install_rect,
-                        tr("Install"),
-                        true,
-                        theme::accent(),
-                        theme::on_accent(),
-                        Some(("version_install", &version.id)),
+                        app.content_job_phase(&version.id),
+                        ("version_install", version.id.as_str()),
                     );
                     if response.clicked() {
                         app.install_catalog_version(&version.id);
@@ -3127,14 +3445,15 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
 
         ui.horizontal(|ui| {
             let search_w = (ui.available_width() - 92.0).max(180.0);
-            let response = ui.add_sized(
-                [search_w, 36.0],
-                egui::TextEdit::singleline(&mut query)
-                    .hint_text(tr("Search content…"))
-                    .vertical_align(Align::Center)
-                    .margin(Margin::symmetric(10.0, 8.0)),
+            let out = search_field_with_clear(
+                ui,
+                "horizon_search",
+                &mut query,
+                tr("Search content…"),
+                search_w,
+                36.0,
             );
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if out.enter || out.icon_clicked || out.clear_clicked {
                 do_search = true;
             }
             if accent_button(ui, tr("Search"), true).clicked() {
@@ -3247,23 +3566,40 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
             let painter = ui.painter().clone();
+            let is_installed = installed.contains(&hit.project_id);
+            let install_rect = Rect::from_center_size(
+                pos2(rect.right() - 76.0, rect.center().y),
+                vec2(104.0, 30.0),
+            );
+            let badge_rect = Rect::from_center_size(install_rect.center(), vec2(104.0, 28.0));
+            let browser = Rect::from_center_size(
+                pos2(rect.right() - 146.0, rect.center().y),
+                vec2(30.0, 30.0),
+            );
+            let pointer = ui.input(|i| i.pointer.hover_pos());
+            let hovered = pointer.map_or(false, |p| {
+                rect.contains(p)
+                    && (is_installed
+                        || (!install_rect.contains(p) && !browser.contains(p)))
+            });
+            let card_resp = ui.interact(
+                rect,
+                Id::new(("catalog_open", hit.project_id.as_str())),
+                Sense::click(),
+            );
             painter.rect_filled(
                 rect,
-                Rounding::same(11.0),
-                if ui
-                    .input(|i| i.pointer.hover_pos())
-                    .map(|p| rect.contains(p))
-                    .unwrap_or(false)
-                {
-                    theme::card_hover()
+                Rounding::same(12.0),
+                if hovered {
+                    ASTRAL_ROW_HOVER
                 } else {
-                    theme::card()
+                    ASTRAL_ROW
                 },
             );
             painter.rect_stroke(
                 rect,
-                Rounding::same(11.0),
-                Stroke::new(1.0, theme::border_soft()),
+                Rounding::same(12.0),
+                Stroke::new(1.0, ASTRAL_CONTROL),
             );
             let icon_rect = Rect::from_min_size(rect.min + vec2(14.0, 20.0), vec2(64.0, 64.0));
             paint_catalog_icon(app, ui, &painter, icon_rect, hit, &catalog.icon_paths);
@@ -3283,7 +3619,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                 pos2(icon_rect.right() + 14.0, rect.top() + 46.0),
                 Align2::LEFT_CENTER,
                 format!(
-                    "{}  •  {} {}  •  {}",
+                    "{}  ·  {} {}  ·  {}",
                     hit.author,
                     format_downloads(hit.downloads),
                     tr("downloads"),
@@ -3295,54 +3631,30 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                     }
                 ),
                 theme::regular_font(10.5),
-                theme::muted(),
+                ASTRAL_SECONDARY,
             );
             text.text(
                 pos2(icon_rect.right() + 14.0, rect.top() + 72.0),
                 Align2::LEFT_CENTER,
                 &hit.description,
-                theme::regular_font(11.0),
-                theme::muted(),
+                theme::regular_font(11.5),
+                ASTRAL_SECONDARY,
             );
 
-            let is_installed = installed.contains(&hit.project_id);
-            let install_rect = Rect::from_center_size(
-                pos2(rect.right() - 76.0, rect.center().y),
-                vec2(104.0, 32.0),
-            );
-            let install = accent_button_at(
-                ui,
-                install_rect,
-                if is_installed {
-                    tr("Installed")
-                } else {
-                    tr("Install")
-                },
-                !is_installed
-                    && app
-                        .content_busy
-                        .as_ref()
-                        .map(|busy| busy.done)
-                        .unwrap_or(true),
-                if is_installed {
-                    theme::card_active()
-                } else {
-                    theme::accent()
-                },
-                if is_installed {
-                    theme::muted()
-                } else {
-                    theme::on_accent()
-                },
-                Some(("catalog_install", hit.project_id.as_str())),
-            );
-            if install.clicked() {
-                app.install_catalog_project(hit.clone());
+            if is_installed {
+                let badge_hover = pointer.map_or(false, |p| badge_rect.contains(p));
+                paint_installed_badge(ui, badge_rect, badge_hover);
+            } else {
+                let install = install_action_button(
+                    ui,
+                    install_rect,
+                    app.content_job_phase(&hit.project_id),
+                    ("catalog_install", hit.project_id.as_str()),
+                );
+                if install.clicked() {
+                    app.install_catalog_project(hit.clone());
+                }
             }
-            let browser = Rect::from_center_size(
-                pos2(rect.right() - 146.0, rect.center().y),
-                vec2(30.0, 30.0),
-            );
             let browser_resp = ui.interact(
                 browser,
                 Id::new(("catalog_browser", hit.project_id.as_str())),
@@ -3350,7 +3662,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             );
             if browser_resp.hovered() {
                 ui.painter()
-                    .rect_filled(browser, Rounding::same(7.0), theme::card_active());
+                    .rect_filled(browser, Rounding::same(7.0), ASTRAL_CONTROL);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             paint_icon(
@@ -3369,13 +3681,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                     .open_url(egui::OpenUrl::new_tab(catalog_project_url(hit)));
             }
 
-            let click_rect = Rect::from_min_max(rect.min, pos2(browser.left() - 4.0, rect.max.y));
-            let card_resp = ui.interact(
-                click_rect,
-                Id::new(("catalog_open", hit.project_id.as_str())),
-                Sense::click(),
-            );
-            if card_resp.hovered() {
+            if hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             if card_resp.clicked() {
@@ -3928,66 +4234,15 @@ fn toolbar(app: &mut App, ui: &mut Ui, inst: &Instance, content_count: usize) {
         let browse_label = tr("Browse content");
         let browse_w = astral_toolbar_button_width(ui, browse_label);
         let search_w = (ui.available_width() - 34.0 - browse_w - 10.0).max(180.0);
-        let search_rect = Rect::from_min_size(ui.cursor().min, vec2(search_w, 34.0));
-        ui.painter()
-            .rect_filled(search_rect, Rounding::same(9.0), ASTRAL_CONTROL);
         let hint = format!("{} {} {}...", tr("Search"), content_count, tr("projects"));
-        let has_query = !app.mod_search.is_empty();
-        ui.add_sized(
-            [search_w, 34.0],
-            egui::TextEdit::singleline(&mut app.mod_search)
-                .frame(false)
-                .vertical_align(Align::Center)
-                .margin(Margin {
-                    left: 34.0,
-                    right: if has_query { 34.0 } else { 12.0 },
-                    top: 0.0,
-                    bottom: 0.0,
-                })
-                .hint_text(hint)
-                .font(theme::regular_font(13.0)),
+        let _ = search_field_with_clear(
+            ui,
+            "content_search",
+            &mut app.mod_search,
+            &hint,
+            search_w,
+            34.0,
         );
-        paint_icon(
-            ui.painter(),
-            Rect::from_center_size(
-                pos2(search_rect.left() + 19.0, search_rect.center().y),
-                vec2(16.0, 16.0),
-            ),
-            Icon::Search,
-            ASTRAL_ICON,
-            1.4,
-        );
-        if has_query {
-            let clear_rect = Rect::from_center_size(
-                pos2(search_rect.right() - 17.0, search_rect.center().y),
-                vec2(22.0, 22.0),
-            );
-            let clear = ui.interact(
-                clear_rect,
-                Id::new("content_search_clear"),
-                Sense::click(),
-            );
-            if clear.hovered() {
-                ui.painter()
-                    .rect_filled(clear_rect, Rounding::same(6.0), theme::card_hover());
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            paint_icon(
-                ui.painter(),
-                clear_rect.shrink(5.0),
-                Icon::Close,
-                if clear.hovered() {
-                    theme::text()
-                } else {
-                    ASTRAL_ICON
-                },
-                1.5,
-            );
-            if clear.clicked() {
-                app.mod_search.clear();
-            }
-            clear.on_hover_text(tr("Clear"));
-        }
 
         if astral_icon_button(ui, Icon::Folder, tr("Open folder")).clicked() {
             open_folder(&app.paths.instance_dir(inst));
