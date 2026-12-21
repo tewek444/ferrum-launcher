@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Oled,
-    Dark,
     Light,
     System,
 }
@@ -22,7 +21,6 @@ pub fn set_mode(mode: Mode) {
         MODE.store(
             match mode {
                 Mode::Oled => 0,
-                Mode::Dark => 1,
                 Mode::Light => 2,
                 Mode::System => 3,
             },
@@ -35,14 +33,6 @@ pub fn is_light() -> bool {
     match MODE.load(Ordering::Relaxed) {
         2 => true,
         3 => SYSTEM_LIGHT.load(Ordering::Relaxed),
-        _ => false,
-    }
-}
-
-fn is_oled() -> bool {
-    match MODE.load(Ordering::Relaxed) {
-        0 => true,
-        3 => !SYSTEM_LIGHT.load(Ordering::Relaxed),
         _ => false,
     }
 }
@@ -73,80 +63,64 @@ fn system_is_light() -> bool {
 pub fn bg() -> Color32 {
     if is_light() {
         Color32::from_rgb(244, 245, 248)
-    } else if is_oled() {
-        Color32::from_rgb(0, 0, 0)
     } else {
-        Color32::from_rgb(16, 17, 22)
+        Color32::from_rgb(0, 0, 0)
     }
 }
 
 pub fn sidebar() -> Color32 {
     if is_light() {
         Color32::from_rgb(235, 236, 241)
-    } else if is_oled() {
-        Color32::from_rgb(16, 16, 19)
     } else {
-        Color32::from_rgb(20, 21, 27)
+        Color32::from_rgb(16, 16, 19)
     }
 }
 
 pub fn panel() -> Color32 {
     if is_light() {
         Color32::from_rgb(252, 252, 255)
-    } else if is_oled() {
-        Color32::from_rgb(16, 16, 19)
     } else {
-        Color32::from_rgb(24, 25, 31)
+        Color32::from_rgb(16, 16, 19)
     }
 }
 
 pub fn card() -> Color32 {
     if is_light() {
         Color32::from_rgb(247, 247, 251)
-    } else if is_oled() {
-        Color32::from_rgb(27, 27, 32)
     } else {
-        Color32::from_rgb(31, 32, 40)
+        Color32::from_rgb(27, 27, 32)
     }
 }
 
 pub fn card_hover() -> Color32 {
     if is_light() {
         Color32::from_rgb(238, 239, 245)
-    } else if is_oled() {
-        Color32::from_rgb(37, 37, 43)
     } else {
-        Color32::from_rgb(40, 41, 50)
+        Color32::from_rgb(37, 37, 43)
     }
 }
 
 pub fn card_active() -> Color32 {
     if is_light() {
         Color32::from_rgb(228, 230, 238)
-    } else if is_oled() {
-        Color32::from_rgb(46, 46, 54)
     } else {
-        Color32::from_rgb(49, 50, 61)
+        Color32::from_rgb(46, 46, 54)
     }
 }
 
 pub fn border() -> Color32 {
     if is_light() {
         Color32::from_rgb(214, 216, 224)
-    } else if is_oled() {
-        Color32::from_rgb(38, 38, 47)
     } else {
-        Color32::from_rgb(58, 59, 72)
+        Color32::from_rgb(38, 38, 47)
     }
 }
 
 pub fn border_soft() -> Color32 {
     if is_light() {
         Color32::from_rgb(228, 230, 236)
-    } else if is_oled() {
-        Color32::from_rgb(29, 29, 36)
     } else {
-        Color32::from_rgb(43, 44, 55)
+        Color32::from_rgb(29, 29, 36)
     }
 }
 

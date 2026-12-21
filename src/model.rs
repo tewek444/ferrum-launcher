@@ -188,7 +188,7 @@ fn default_true() -> bool {
 }
 
 fn default_theme() -> String {
-    "oled".to_owned()
+    "dark".to_owned()
 }
 
 fn default_memory() -> u32 {

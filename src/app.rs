@@ -219,7 +219,6 @@ pub enum SettingsTab {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemeChoice {
     Oled,
-    Dark,
     Light,
     System,
 }
@@ -619,17 +618,18 @@ impl App {
         crate::migrate::repair_playtimes(&mut data);
         crate::i18n::set_lang(crate::i18n::lang_from_code(&data.lang));
         let theme_choice = match data.theme.as_str() {
-            "dark" => ThemeChoice::Dark,
             "light" => ThemeChoice::Light,
             "system" => ThemeChoice::System,
             _ => ThemeChoice::Oled,
         };
         theme::set_mode(match theme_choice {
-            ThemeChoice::Dark => theme::Mode::Dark,
             ThemeChoice::Light => theme::Mode::Light,
             ThemeChoice::System => theme::Mode::System,
             ThemeChoice::Oled => theme::Mode::Oled,
         });
+        if theme_choice == ThemeChoice::Oled {
+            data.theme = "dark".to_owned();
+        }
         theme::install_fonts(&cc.egui_ctx);
         theme::install_style(&cc.egui_ctx);
 
@@ -1435,8 +1435,7 @@ impl App {
         self.theme_choice = choice;
         self.pending_theme = Some(choice);
         self.data.theme = match choice {
-            ThemeChoice::Oled => "oled",
-            ThemeChoice::Dark => "dark",
+            ThemeChoice::Oled => "dark",
             ThemeChoice::Light => "light",
             ThemeChoice::System => "system",
         }
@@ -3503,7 +3502,6 @@ impl eframe::App for App {
         if let Some(choice) = self.pending_theme.take() {
             theme::set_mode(match choice {
                 ThemeChoice::Oled => theme::Mode::Oled,
-                ThemeChoice::Dark => theme::Mode::Dark,
                 ThemeChoice::Light => theme::Mode::Light,
                 ThemeChoice::System => theme::Mode::System,
             });

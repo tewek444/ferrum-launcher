@@ -11571,12 +11571,12 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = gap;
         if theme_card(
             ui,
-            ThemeChoice::Dark,
+            ThemeChoice::Oled,
             tr("Dark"),
             card_w,
-            current == ThemeChoice::Dark,
+            current == ThemeChoice::Oled,
         ) {
-            app.set_theme(ThemeChoice::Dark, &ctx);
+            app.set_theme(ThemeChoice::Oled, &ctx);
         }
         if theme_card(
             ui,
@@ -11587,18 +11587,6 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         ) {
             app.set_theme(ThemeChoice::Light, &ctx);
         }
-        if theme_card(
-            ui,
-            ThemeChoice::Oled,
-            tr("OLED"),
-            card_w,
-            current == ThemeChoice::Oled,
-        ) {
-            app.set_theme(ThemeChoice::Oled, &ctx);
-        }
-    });
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
         if theme_card(
             ui,
             ThemeChoice::System,
@@ -11728,12 +11716,6 @@ fn paint_theme_preview(painter: &egui::Painter, rect: Rect, choice: ThemeChoice)
             Color32::from_rgb(252, 252, 255),
             Color32::from_rgb(225, 225, 232),
             Color32::from_rgb(185, 185, 195),
-        ),
-        ThemeChoice::Dark => (
-            Color32::from_rgb(18, 18, 22),
-            Color32::from_rgb(31, 31, 37),
-            Color32::from_rgb(23, 23, 28),
-            Color32::from_rgb(70, 70, 82),
         ),
         _ => (
             Color32::from_rgb(4, 4, 5),
