@@ -2659,6 +2659,19 @@ fn clean_project_text(input: &str) -> String {
     clean.trim().to_owned()
 }
 
+fn paint_rounded_texture(
+    ui: &Ui,
+    rect: Rect,
+    rounding: f32,
+    texture: egui::TextureId,
+    tint: Color32,
+) {
+    egui::Image::new(egui::load::SizedTexture::new(texture, rect.size()))
+        .rounding(Rounding::same(rounding))
+        .tint(tint)
+        .paint_at(ui, rect);
+}
+
 fn paint_catalog_icon(
     app: &mut App,
     ui: &Ui,
@@ -2677,12 +2690,7 @@ fn paint_catalog_icon(
         });
     if let Some(texture) = texture {
         painter.rect_filled(rect, Rounding::same(9.0), theme::card());
-        painter.image(
-            texture,
-            rect.shrink(1.0),
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        paint_rounded_texture(ui, rect.shrink(1.0), 8.0, texture, Color32::WHITE);
         painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
         return;
     }
@@ -8201,10 +8209,11 @@ fn create_icon_block(ui: &mut Ui, app: &mut App) {
         let mut painted = false;
         if let Some(path) = app.create.icon_path.clone() {
             if let Some(texture) = app.texture_for(ui.ctx(), &path) {
-                painter.image(
-                    texture,
+                paint_rounded_texture(
+                    ui,
                     icon_rect.shrink(6.0),
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    6.0,
+                    texture,
                     Color32::WHITE,
                 );
                 painted = true;
@@ -10921,10 +10930,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     Stroke::new(1.0, ASTRAL_SURFACE_5),
                 );
                 if let Some(texture) = icon_texture {
-                    painter.image(
-                        texture,
+                    paint_rounded_texture(
+                        ui,
                         icon_rect.shrink(4.0),
-                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        8.0,
+                        texture,
                         Color32::WHITE,
                     );
                 } else if let Some(texture) = cube_icon {
