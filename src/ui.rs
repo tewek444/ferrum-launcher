@@ -2374,6 +2374,12 @@ fn catalog_type_tab_items() -> Vec<(&'static str, Option<TabIcon>)> {
     .collect()
 }
 
+/// Outer width of the compact catalog tab panel (content + 2 px margins).
+fn catalog_type_tabs_width(ui: &Ui, max_content_w: f32) -> f32 {
+    let items = catalog_type_tab_items();
+    tab_bar_layout(ui, &items, max_content_w).3 + 4.0
+}
+
 fn catalog_type_tabs(
     app: &mut App,
     ui: &mut Ui,
@@ -3470,13 +3476,16 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
         };
         let sort_text = format!("{}: {}", tr("Sort by"), sort_label);
         let back_w = 34.0;
-        // Content already has 24 px padding from the main frame edge on both
-        // sides (PAD in instance_page_body), so the header needs no extra pad.
+        // The page content is already inset 24 px from both frame edges (PAD).
+        // Inside it: Back | 5 | compact tabs (untouched) | 5 | Sort, where Sort
+        // stretches to fill the rest so its right edge stays 24 px from the frame.
         let gap = 5.0;
         let avail_w = ui.available_width();
-        let sort_w = catalog_sort_width(ui, &sort_text);
+        let min_sort_w = catalog_sort_width(ui, &sort_text);
         let max_tab_content =
-            (avail_w - back_w - sort_w - gap * 2.0 - 4.0).max(0.0);
+            (avail_w - back_w - min_sort_w - gap * 2.0 - 4.0).max(0.0);
+        let tab_w = catalog_type_tabs_width(ui, max_tab_content);
+        let sort_w = (avail_w - back_w - gap * 2.0 - tab_w).max(min_sort_w);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let (back_rect, back_resp) =
@@ -3517,7 +3526,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                 ui.set_style(style);
                 egui::ComboBox::from_id_salt("catalog_sort")
                     .selected_text(sort_text.clone())
-                    .width(158.0)
+                    .width(sort_w)
                     .show_ui(ui, |ui| {
                         for sort in [
                             crate::app::CatalogSort::Relevance,
