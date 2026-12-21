@@ -2237,12 +2237,14 @@ fn catalog_categories(project_type: &str) -> &'static [(&'static str, &'static s
 }
 
 /// Shared tab strip used both by the instance page tabs and by the content
-/// catalog type tabs (Mods / Resource packs / Datapacks / Shaders).
+/// catalog type tabs (Mods / Resource packs / Datapacks / Shaders). When
+/// `fill_width` is true the panel stretches to the available width.
 fn astral_tab_bar(
     app: &mut App,
     ui: &mut Ui,
     items: &[(&str, Option<TabIcon>)],
     active_index: Option<usize>,
+    fill_width: bool,
 ) -> Option<usize> {
     let mut clicked = None;
     egui::Frame::none()
@@ -2250,11 +2252,44 @@ fn astral_tab_bar(
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::symmetric(2.0, 2.0))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            let max_w = ui.available_width();
+            if fill_width {
+                ui.set_min_width(max_w);
+            }
+            let icon_slot = |icon: &Option<TabIcon>| if icon.is_some() { 16.0 + 7.0 } else { 0.0 };
+            let mut font_size = 13.0f32;
+            let mut pad = 9.0f32;
+            let mut spacing = 8.0f32;
+            loop {
+                let mut total = 0.0f32;
+                for (index, (label, icon)) in items.iter().enumerate() {
+                    let text_w = ui
+                        .fonts(|f| {
+                            f.layout_no_wrap(
+                                (*label).to_owned(),
+                                theme::semi_font(font_size),
+                                ASTRAL_WHITE,
+                            )
+                        })
+                        .size()
+                        .x;
+                    total += icon_slot(icon) + text_w + pad * 2.0;
+                    if index + 1 < items.len() {
+                        total += spacing;
+                    }
+                }
+                if total <= max_w || font_size <= 9.5 {
+                    break;
+                }
+                font_size -= 0.5;
+                pad = (pad - 0.4).max(4.0);
+                spacing = (spacing - 0.4).max(3.0);
+            }
+            ui.spacing_mut().item_spacing = vec2(spacing, 0.0);
             ui.horizontal(|ui| {
                 for (index, (label, icon)) in items.iter().enumerate() {
                     let active = active_index == Some(index);
-                    let font = theme::semi_font(13.0);
+                    let font = theme::semi_font(font_size);
                     let text_color = if active {
                         theme::accent()
                     } else {
@@ -2269,9 +2304,8 @@ fn astral_tab_bar(
                         .fonts(|f| f.layout_no_wrap((*label).to_owned(), font.clone(), text_color))
                         .size()
                         .x;
-                    let pad = 9.0;
-                    let icon_slot = if icon.is_some() { 16.0 + 7.0 } else { 0.0 };
-                    let size = vec2(icon_slot + text_w + pad * 2.0, 30.0);
+                    let slot = icon_slot(icon);
+                    let size = vec2(slot + text_w + pad * 2.0, 30.0);
                     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                     if active {
                         ui.painter()
@@ -2294,7 +2328,7 @@ fn astral_tab_bar(
                                 paint_svg_icon(app, ui, icon_rect, *icon, Some(icon_color))
                             }
                         }
-                        text_x += icon_slot;
+                        text_x += slot;
                     }
                     ui.painter().text(
                         pos2(text_x, rect.center().y),
@@ -2315,7 +2349,12 @@ fn astral_tab_bar(
     clicked
 }
 
-fn catalog_type_tabs(app: &mut App, ui: &mut Ui, current: &str) -> Option<String> {
+fn catalog_type_tabs(
+    app: &mut App,
+    ui: &mut Ui,
+    current: &str,
+    fill_width: bool,
+) -> Option<String> {
     let tabs = [
         ("mod", tr("Mods")),
         ("resourcepack", tr("Resource packs")),
@@ -2325,7 +2364,7 @@ fn catalog_type_tabs(app: &mut App, ui: &mut Ui, current: &str) -> Option<String
     let items: Vec<(&str, Option<TabIcon>)> =
         tabs.iter().map(|(_, label)| (*label, None)).collect();
     let active = tabs.iter().position(|(kind, _)| *kind == current);
-    let clicked = astral_tab_bar(app, ui, &items, active)?;
+    let clicked = astral_tab_bar(app, ui, &items, active, fill_width)?;
     tabs.get(clicked).map(|(kind, _)| (*kind).to_owned())
 }
 
@@ -3381,40 +3420,55 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             if back_resp.clicked() {
                 close = true;
             }
-            if let Some(kind) = catalog_type_tabs(app, ui, &catalog.project_type) {
-                new_type = Some(kind);
-            }
-            let sort_label = match catalog.sort {
-                crate::app::CatalogSort::Relevance => tr("Relevance"),
-                crate::app::CatalogSort::Downloads => tr("Downloads"),
-                crate::app::CatalogSort::Newest => tr("Newest"),
-                crate::app::CatalogSort::Updated => tr("Updated"),
-            };
-            ui.scope(|ui| {
-                let mut style: egui::Style = ui.style().as_ref().clone();
-                style
-                    .text_styles
-                    .insert(egui::TextStyle::Button, theme::semi_font(12.0));
-                style.spacing.interact_size.y = 28.0;
-                ui.set_style(style);
-                egui::ComboBox::from_id_salt("catalog_sort")
-                    .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
-                    .width(158.0)
-                    .show_ui(ui, |ui| {
-                        for sort in [
-                            crate::app::CatalogSort::Relevance,
-                            crate::app::CatalogSort::Downloads,
-                            crate::app::CatalogSort::Newest,
-                            crate::app::CatalogSort::Updated,
-                        ] {
-                            if ui
-                                .selectable_label(catalog.sort == sort, tr(sort.label()))
-                                .clicked()
-                            {
-                                new_sort = Some(sort);
+            // Sort sits at the right edge; the tab panel fills the space
+            // between the Back button and the sort dropdown (5 px gaps).
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let sort_label = match catalog.sort {
+                    crate::app::CatalogSort::Relevance => tr("Relevance"),
+                    crate::app::CatalogSort::Downloads => tr("Downloads"),
+                    crate::app::CatalogSort::Newest => tr("Newest"),
+                    crate::app::CatalogSort::Updated => tr("Updated"),
+                };
+                ui.scope(|ui| {
+                    let mut style: egui::Style = ui.style().as_ref().clone();
+                    style
+                        .text_styles
+                        .insert(egui::TextStyle::Button, theme::semi_font(12.0));
+                    style.spacing.interact_size.y = 28.0;
+                    ui.set_style(style);
+                    egui::ComboBox::from_id_salt("catalog_sort")
+                        .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
+                        .width(158.0)
+                        .show_ui(ui, |ui| {
+                            for sort in [
+                                crate::app::CatalogSort::Relevance,
+                                crate::app::CatalogSort::Downloads,
+                                crate::app::CatalogSort::Newest,
+                                crate::app::CatalogSort::Updated,
+                            ] {
+                                if ui
+                                    .selectable_label(catalog.sort == sort, tr(sort.label()))
+                                    .clicked()
+                                {
+                                    new_sort = Some(sort);
+                                }
                             }
-                        }
-                    });
+                        });
+                });
+                let tab_w = ui.available_width();
+                if tab_w > 0.0 {
+                    ui.allocate_ui_with_layout(
+                        vec2(tab_w, 34.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            if let Some(kind) =
+                                catalog_type_tabs(app, ui, &catalog.project_type, true)
+                            {
+                                new_type = Some(kind);
+                            }
+                        },
+                    );
+                }
             });
         });
         // 7 px comes from the vertical item spacing after the row, so 5 px
@@ -6087,7 +6141,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
         .map(|tab| (tab_name(*tab), Some(tab_icon(*tab))))
         .collect();
     let active = visible.iter().position(|tab| *tab == app.tab);
-    let Some(index) = astral_tab_bar(app, ui, &items, active) else {
+    let Some(index) = astral_tab_bar(app, ui, &items, active, false) else {
         return;
     };
     let Some(tab) = visible.get(index).copied() else {

@@ -151,7 +151,7 @@ impl InstanceTabs {
 pub struct Instance {
     pub id: String,
     pub name: String,
-    /// Folder name inside `instances/`, e.g. `18f3+My_Instance`.
+    /// Folder name inside `instances/`, e.g. `7c2a+My_Instance`.
     #[serde(default)]
     pub dir: String,
     #[serde(default = "default_mc")]
@@ -257,11 +257,11 @@ impl Instance {
     pub fn folder_prefix(&self) -> String {
         let current = self.folder_name();
         if let Some((prefix, _)) = current.split_once('+') {
-            if !prefix.is_empty() && prefix.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            if !prefix.is_empty() {
                 return prefix.to_owned();
             }
         }
-        folder_prefix(&self.id)
+        String::new()
     }
 
     pub fn meta_line(&self) -> String {
@@ -575,13 +575,76 @@ pub fn new_id() -> String {
     format!("{:x}", nanos)
 }
 
-fn folder_prefix(id: &str) -> String {
+/// First 4 characters of the legacy time-based id. Only used to detect and
+/// migrate folders created before random prefixes were introduced.
+fn legacy_id_prefix(id: &str) -> String {
     let prefix: String = id.chars().take(4).collect();
     if prefix.is_empty() {
         "inst".to_owned()
     } else {
         prefix
     }
+}
+
+fn random_prefix_fallback() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(nanos);
+    hasher.write_u64(seq);
+    format!("{:04x}", (hasher.finish() & 0xffff) as u16)
+}
+
+/// Four random lowercase hex characters from the OS random source.
+pub fn random_prefix() -> String {
+    let mut bytes = [0u8; 2];
+    if getrandom::getrandom(&mut bytes).is_ok() {
+        format!("{:02x}{:02x}", bytes[0], bytes[1])
+    } else {
+        random_prefix_fallback()
+    }
+}
+
+fn random_prefix_excluding(excluded: &[&str]) -> String {
+    for _ in 0..128 {
+        let prefix = random_prefix();
+        if !excluded
+            .iter()
+            .any(|other| other.eq_ignore_ascii_case(&prefix))
+        {
+            return prefix;
+        }
+    }
+    for n in 0..=0xffffu32 {
+        let prefix = format!("{n:04x}");
+        if !excluded
+            .iter()
+            .any(|other| other.eq_ignore_ascii_case(&prefix))
+        {
+            return prefix;
+        }
+    }
+    "0000".to_owned()
+}
+
+fn fresh_prefix(id: &str, data: &Data, ignore_id: Option<&str>) -> String {
+    let legacy = legacy_id_prefix(id);
+    let others: Vec<String> = data
+        .instances
+        .iter()
+        .filter(|other| Some(other.id.as_str()) != ignore_id)
+        .map(|other| other.folder_prefix())
+        .filter(|prefix| !prefix.is_empty())
+        .collect();
+    let mut excluded: Vec<&str> = vec![legacy.as_str()];
+    excluded.extend(others.iter().map(String::as_str));
+    random_prefix_excluding(&excluded)
 }
 
 /// Turns an instance name into a readable, Windows-safe folder component.
@@ -619,11 +682,28 @@ pub fn folder_slug(name: &str) -> String {
 }
 
 pub fn default_folder_name(id: &str, name: &str) -> String {
-    format!("{}+{}", folder_prefix(id), folder_slug(name))
+    let legacy = legacy_id_prefix(id);
+    let prefix = random_prefix_excluding(&[legacy.as_str()]);
+    format!("{prefix}+{}", folder_slug(name))
+}
+
+/// Folders created before 0.9.9 used the time-based hex id as the prefix
+/// (`18ed+Name`, `18f33+Name`) or the raw id as the folder name. They are
+/// migrated to a fresh random 4-character prefix.
+fn is_legacy_folder(id: &str, dir: &str) -> bool {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    match trimmed.split_once('+') {
+        Some((prefix, _)) => !prefix.is_empty() && id.starts_with(prefix),
+        None => true,
+    }
 }
 
 /// Picks `<prefix>+<slug>` without colliding with other instances or folders
-/// already present on disk.
+/// already present on disk. With `prefix_hint` = None a fresh random prefix is
+/// generated; with Some(...) (renaming an instance) the existing prefix is kept.
 pub fn unique_folder_name(
     paths: &Paths,
     data: &Data,
@@ -648,25 +728,25 @@ pub fn unique_folder_name(
         }
         paths.instances.join(candidate).exists()
     };
-    let base_prefix = prefix_hint
-        .map(str::to_owned)
-        .filter(|prefix| !prefix.trim().is_empty())
-        .unwrap_or_else(|| folder_prefix(id));
+    let fixed_prefix = prefix_hint
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty());
+    let base_prefix = match fixed_prefix {
+        Some(prefix) => prefix.to_owned(),
+        None => fresh_prefix(id, data, ignore_id),
+    };
     let first = format!("{base_prefix}+{slug}");
     if !in_use(&first) {
         return first;
     }
-    let id_chars: Vec<char> = id.chars().collect();
-    let base_len = base_prefix.chars().count();
-    let max_len = id_chars.len().min(16);
-    let mut len = base_len + 1;
-    while len <= max_len {
-        let prefix: String = id_chars[..len].iter().collect();
-        let candidate = format!("{prefix}+{slug}");
-        if !in_use(&candidate) {
-            return candidate;
+    if fixed_prefix.is_none() {
+        for _ in 0..64 {
+            let prefix = fresh_prefix(id, data, ignore_id);
+            let candidate = format!("{prefix}+{slug}");
+            if !in_use(&candidate) {
+                return candidate;
+            }
         }
-        len += 1;
     }
     for suffix in 2..10_000u32 {
         let candidate = format!("{base_prefix}+{slug}_{suffix}");
@@ -677,8 +757,9 @@ pub fn unique_folder_name(
     format!("{base_prefix}+{slug}_{}", now_secs())
 }
 
-/// Keeps instance folders named `<prefix>+<Sanitized_Name>` and in sync with
-/// the display name. Legacy folders named by raw id are migrated as well.
+/// Keeps instance folders named `<random4>+<Sanitized_Name>` and in sync with
+/// the display name. Legacy folders named by raw id or by the old id-derived
+/// prefix are migrated to a random 4-character prefix.
 /// Returns `(old_path, new_path)` for folders that were actually renamed.
 pub fn sync_instance_folders(data: &mut Data, paths: &Paths) -> Vec<(PathBuf, PathBuf)> {
     let mut renames: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -689,12 +770,22 @@ pub fn sync_instance_folders(data: &mut Data, paths: &Paths) -> Vec<(PathBuf, Pa
             continue;
         };
         let current = inst.folder_name().to_owned();
-        let prefix = inst.folder_prefix();
+        let legacy = is_legacy_folder(&inst.id, &inst.dir);
+        let prefix = if legacy {
+            String::new()
+        } else {
+            inst.folder_prefix()
+        };
+        let prefix_hint = if prefix.is_empty() {
+            None
+        } else {
+            Some(prefix.as_str())
+        };
         let new_dir = unique_folder_name(
             paths,
             data,
             &inst.id,
-            Some(&prefix),
+            prefix_hint,
             &inst.name,
             Some(&inst.id),
             Some(&current),
@@ -968,15 +1059,26 @@ mod tests {
     }
 
     #[test]
-    fn instance_folder_names_are_readable() {
+    fn instance_folder_names_are_random_and_readable() {
+        use std::collections::HashSet;
         assert_eq!(folder_slug("26.4.1 Fabric"), "26.4.1_Fabric");
         assert_eq!(folder_slug("  My  Cool/Mod: v2  "), "My_Cool_Mod_v2");
         assert_eq!(folder_slug("Мой инстанс"), "Мой_инстанс");
         assert_eq!(folder_slug("???"), "instance");
-        assert_eq!(
-            default_folder_name("18f339c5c6096ee8", "26.4.1 Fabric"),
-            "18f3+26.4.1_Fabric"
-        );
+
+        let mut prefixes = HashSet::new();
+        for _ in 0..24 {
+            let dir = default_folder_name("18f339c5c6096ee8", "26.4.1 Fabric");
+            let (prefix, slug) = dir.split_once('+').unwrap();
+            assert_eq!(prefix.len(), 4, "prefix must be 4 chars: {dir}");
+            assert!(prefix
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+            assert_ne!(prefix, "18f3", "prefix must not come from the id: {dir}");
+            assert_eq!(slug, "26.4.1_Fabric");
+            prefixes.insert(prefix.to_owned());
+        }
+        assert!(prefixes.len() > 1, "prefixes should vary: {prefixes:?}");
     }
 
     #[test]
@@ -997,43 +1099,58 @@ mod tests {
         let legacy_dir = paths.instances.join(&legacy.id);
         std::fs::create_dir_all(&legacy_dir).unwrap();
         std::fs::write(legacy_dir.join("marker.txt"), "x").unwrap();
+
+        // Folder created by 0.9.7/0.9.8: id-derived prefix (collision-extended).
+        let mut old_prefixed = Instance::new("Second", "1.20.1", Loader::Fabric, "0.16.0");
+        old_prefixed.id = "18f33b48b52f4b2c".to_owned();
+        old_prefixed.dir = "18f33+Second".to_owned();
+        let old_prefixed_dir = paths.instances.join("18f33+Second");
+        std::fs::create_dir_all(&old_prefixed_dir).unwrap();
+        std::fs::write(old_prefixed_dir.join("marker2.txt"), "y").unwrap();
+
         let mut data = Data::default();
         data.instances.push(legacy);
+        data.instances.push(old_prefixed);
 
         let renames = sync_instance_folders(&mut data, &paths);
-        assert_eq!(renames.len(), 1);
-        let inst = data.instance("18f339c5c6096ee8").unwrap();
-        assert_eq!(inst.dir, "18f3+Old_Name");
-        assert!(!paths.instances.join("18f339c5c6096ee8").exists());
-        assert!(paths
-            .instances
-            .join("18f3+Old_Name")
-            .join("marker.txt")
-            .exists());
+        assert_eq!(renames.len(), 2);
 
+        let inst = data.instance("18f339c5c6096ee8").unwrap().clone();
+        let (prefix, slug) = inst.dir.split_once('+').unwrap();
+        assert_eq!(slug, "Old_Name");
+        assert_eq!(prefix.len(), 4);
+        assert_ne!(prefix, "18f3");
+        assert!(!paths.instances.join("18f339c5c6096ee8").exists());
+        assert!(paths.instance_dir(&inst).join("marker.txt").exists());
+
+        let second = data.instance("18f33b48b52f4b2c").unwrap().clone();
+        let (prefix2, slug2) = second.dir.split_once('+').unwrap();
+        assert_eq!(slug2, "Second");
+        assert_eq!(prefix2.len(), 4);
+        assert_ne!(prefix2, "18f33");
+        assert_ne!(prefix, prefix2);
+        assert!(!paths.instances.join("18f33+Second").exists());
+        assert!(paths.instance_dir(&second).join("marker2.txt").exists());
+
+        // Renaming keeps the random prefix.
         data.instance_mut("18f339c5c6096ee8").unwrap().name = "New Name".to_owned();
         let renames = sync_instance_folders(&mut data, &paths);
         assert_eq!(renames.len(), 1);
-        let inst = data.instance("18f339c5c6096ee8").unwrap();
-        assert_eq!(inst.dir, "18f3+New_Name");
-        assert!(paths
-            .instances
-            .join("18f3+New_Name")
-            .join("marker.txt")
-            .exists());
+        let inst = data.instance("18f339c5c6096ee8").unwrap().clone();
+        assert_eq!(inst.dir, format!("{prefix}+New_Name"));
+        assert!(paths.instance_dir(&inst).join("marker.txt").exists());
+        assert!(sync_instance_folders(&mut data, &paths).is_empty());
 
-        let mut second = Instance::new("New Name", "1.20.1", Loader::Fabric, "0.16.0");
-        second.dir = unique_folder_name(
-            &paths,
-            &data,
-            &second.id,
-            Some("18f3"),
-            &second.name,
-            None,
-            None,
-        );
-        assert_ne!(second.dir, "18f3+New_Name");
-        assert!(second.dir.ends_with("+New_Name"));
+        // Same display name gets a different random prefix.
+        let mut copy = Instance::new("New Name", "1.20.1", Loader::Fabric, "0.16.0");
+        copy.dir = unique_folder_name(&paths, &data, &copy.id, None, &copy.name, None, None);
+        let (copy_prefix, copy_slug) = copy.dir.split_once('+').unwrap();
+        assert_eq!(copy_slug, "New_Name");
+        assert_eq!(copy_prefix.len(), 4);
+        assert_ne!(copy_prefix, prefix);
+        assert_ne!(copy.dir, inst.dir);
+        data.instances.push(copy);
+        assert!(sync_instance_folders(&mut data, &paths).is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }
