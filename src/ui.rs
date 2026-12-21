@@ -11941,7 +11941,8 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     ui.add_space(4.0);
     let mut tabs = app.data.default_tabs.clone();
     tabs.normalize();
-    if instance_tabs_editor(ui, "default_tabs", &mut tabs, true) {
+    let reset_icons = reset_icon_textures(app, &ctx);
+    if instance_tabs_editor(ui, "default_tabs", &mut tabs, true, &reset_icons) {
         app.data.default_tabs = tabs;
         app.save();
         if let Some(inst) = app.selected_instance() {
@@ -13330,6 +13331,7 @@ fn current_java_path(
 struct TabsDragState {
     index: usize,
     start_x: f32,
+    grab_dx: f32,
     active: bool,
 }
 
@@ -13344,83 +13346,109 @@ fn tab_bar_icon(tab: InstanceTab) -> Icon {
     }
 }
 
+struct ResetIconTextures {
+    idle: Option<egui::TextureId>,
+    hover: Option<egui::TextureId>,
+}
+
+fn reset_icon_textures(app: &mut App, ctx: &egui::Context) -> ResetIconTextures {
+    ResetIconTextures {
+        idle: svg_icon_texture(app, ctx, SvgIcon::Restart, Some(theme::muted())),
+        hover: svg_icon_texture(app, ctx, SvgIcon::Restart, Some(theme::text())),
+    }
+}
+
 fn tabs_order_bar(
     ui: &mut Ui,
     salt: &str,
     order: &mut Vec<InstanceTab>,
     visible: [bool; 6],
     enabled: bool,
-) -> bool {
+    reset_icons: &ResetIconTextures,
+) -> (bool, bool) {
     let avail = ui.available_width().max(160.0);
     let bar_h = 34.0;
     let pill_h = 26.0;
     let icon_size = 13.0;
     let gap = 4.0;
+    let inner_pad = 3.0;
+    let reset_size = 28.0;
+    let reset_gap = 7.0;
+    let bar_avail = (avail - reset_size - reset_gap).max(120.0);
     let mut font_size = 11.0f32;
     let mut pad = 7.0f32;
     let mut spacing = 4.0f32;
-    let mut widths: Vec<f32>;
+    let mut widths_by_tab = [0.0f32; 6];
     loop {
-        widths = order
+        for tab in InstanceTab::ALL {
+            let text_w = ui
+                .fonts(|f| {
+                    f.layout_no_wrap(
+                        tab_name(tab).to_owned(),
+                        theme::semi_font(font_size),
+                        ASTRAL_WHITE,
+                    )
+                    .size()
+                    .x
+                });
+            widths_by_tab[tab.index()] = pad * 2.0 + icon_size + gap + text_w;
+        }
+        let total: f32 = InstanceTab::ALL
             .iter()
-            .map(|tab| {
-                let text_w = ui
-                    .fonts(|f| {
-                        f.layout_no_wrap(
-                            tab_name(*tab).to_owned(),
-                            theme::semi_font(font_size),
-                            ASTRAL_WHITE,
-                        )
-                        .size()
-                        .x
-                    });
-                pad * 2.0 + icon_size + gap + text_w
-            })
-            .collect();
-        let total: f32 = widths.iter().sum::<f32>()
-            + spacing * (order.len().saturating_sub(1)) as f32
-            + 6.0;
-        if total <= avail || font_size <= 9.0 {
+            .map(|tab| widths_by_tab[tab.index()])
+            .sum::<f32>()
+            + spacing * (InstanceTab::ALL.len().saturating_sub(1)) as f32
+            + inner_pad * 2.0;
+        if total <= bar_avail || font_size <= 9.0 {
             break;
         }
         font_size -= 0.5;
         pad = (pad - 0.4).max(4.0);
         spacing = (spacing - 0.4).max(2.0);
     }
-    let total: f32 = widths.iter().sum::<f32>()
-        + spacing * (order.len().saturating_sub(1)) as f32
-        + 6.0;
-    let bar_w = total.min(avail);
+    let total: f32 = InstanceTab::ALL
+        .iter()
+        .map(|tab| widths_by_tab[tab.index()])
+        .sum::<f32>()
+        + spacing * (InstanceTab::ALL.len().saturating_sub(1)) as f32
+        + inner_pad * 2.0;
+    let bar_w = total.min(bar_avail);
     let (alloc, _) = ui.allocate_exact_size(vec2(avail, bar_h), Sense::hover());
     let bar_rect = Rect::from_min_size(alloc.min, vec2(bar_w, bar_h));
-    ui.painter()
-        .rect_filled(bar_rect, Rounding::same(10.0), ASTRAL_HEADER);
-    ui.painter().rect_stroke(
+    let painter = ui.painter().clone();
+    painter.rect_filled(bar_rect, Rounding::same(10.0), ASTRAL_HEADER);
+    painter.rect_stroke(
         bar_rect,
         Rounding::same(10.0),
         Stroke::new(1.0, ASTRAL_SURFACE_5),
     );
 
-    let build_rects = |widths: &[f32]| -> Vec<Rect> {
-        let mut rects = Vec::with_capacity(widths.len());
-        let mut x = bar_rect.left() + 3.0;
-        for width in widths {
-            rects.push(Rect::from_min_size(
-                pos2(x, bar_rect.center().y - pill_h / 2.0),
-                vec2(*width, pill_h),
-            ));
-            x += *width + spacing;
-        }
-        rects
-    };
-    let rects = build_rects(&widths);
+    let origin_x = bar_rect.left() + inner_pad;
+    let top_y = bar_rect.center().y - pill_h / 2.0;
+    let mut slot_by_tab = [0.0f32; 6];
+    let mut cursor = 0.0f32;
+    let mut rects: Vec<Rect> = Vec::with_capacity(order.len());
+    for tab in order.iter().copied() {
+        slot_by_tab[tab.index()] = cursor;
+        rects.push(Rect::from_min_size(
+            pos2(origin_x + cursor, top_y),
+            vec2(widths_by_tab[tab.index()], pill_h),
+        ));
+        cursor += widths_by_tab[tab.index()] + spacing;
+    }
+
+    let anim_id = Id::new(("tabs_bar_anim", salt));
+    let mut anim: [f32; 6] = ui
+        .memory(|m| m.data.get_temp::<[f32; 6]>(anim_id))
+        .unwrap_or(slot_by_tab);
 
     let id = Id::new(("tabs_order_bar", salt));
-    let (pointer, down, pressed) = ui.input(|i| {
+    let (pointer, down, pressed, dt) = ui.input(|i| {
         (
             i.pointer.interact_pos(),
             i.pointer.primary_down(),
             i.pointer.primary_pressed(),
+            i.stable_dt.clamp(0.001, 0.05),
         )
     });
     let hovered_index = pointer.and_then(|p| rects.iter().position(|rect| rect.contains(p)));
@@ -13429,9 +13457,11 @@ fn tabs_order_bar(
     if enabled {
         if pressed {
             if let Some(index) = hovered_index {
+                let pointer_x = pointer.map(|p| p.x).unwrap_or(0.0);
                 state = Some(TabsDragState {
                     index,
-                    start_x: pointer.map(|p| p.x).unwrap_or(0.0),
+                    start_x: pointer_x,
+                    grab_dx: (pointer_x - rects[index].left()).clamp(0.0, rects[index].width()),
                     active: false,
                 });
             }
@@ -13473,31 +13503,49 @@ fn tabs_order_bar(
         state = None;
     }
 
-    let mut paint_widths: Vec<f32> = Vec::with_capacity(order.len());
-    for tab in order.iter() {
-        let text_w = ui
-            .fonts(|f| {
-                f.layout_no_wrap(
-                    tab_name(*tab).to_owned(),
-                    theme::semi_font(font_size),
-                    ASTRAL_WHITE,
-                )
-                .size()
-                .x
-            });
-        paint_widths.push(pad * 2.0 + icon_size + gap + text_w);
-    }
-    let paint_rects = build_rects(&paint_widths);
-    let drag_index = state.and_then(|drag| if drag.active { Some(drag.index) } else { None });
-    for (index, tab) in order.iter().enumerate() {
-        let rect = paint_rects[index];
-        let highlight = drag_index == Some(index)
-            || (enabled && drag_index.is_none() && hovered_index == Some(index));
-        let hidden = !visible[tab.index()];
-        if highlight {
-            ui.painter()
-                .rect_filled(rect, Rounding::same(8.0), ASTRAL_TAB_ACTIVE);
+    let active_drag = state.filter(|drag| drag.active);
+    let mut targets = slot_by_tab;
+    if let Some(drag) = active_drag {
+        if let (Some(p), Some(tab)) = (pointer, order.get(drag.index).copied()) {
+            let width = widths_by_tab[tab.index()];
+            let max_offset = (bar_w - inner_pad * 2.0 - width).max(0.0);
+            let grabbed_left = p.x - drag.grab_dx - origin_x;
+            targets[tab.index()] = grabbed_left.clamp(0.0, max_offset);
         }
+    }
+    let follow = 1.0 - (-dt * 24.0).exp();
+    let mut animating = false;
+    for tab in InstanceTab::ALL {
+        let index = tab.index();
+        let target = targets[index];
+        let diff = target - anim[index];
+        if diff.abs() > 0.05 {
+            anim[index] += diff * follow;
+            if (target - anim[index]).abs() > 0.05 {
+                animating = true;
+            }
+        } else {
+            anim[index] = target;
+        }
+    }
+    ui.memory_mut(|m| m.data.insert_temp(anim_id, anim));
+    if animating || active_drag.is_some() {
+        ui.ctx().request_repaint();
+    }
+
+    let drag_tab = active_drag.and_then(|drag| order.get(drag.index).copied());
+    let paint_pill = |rect: Rect, tab: InstanceTab, highlight: bool, dragged: bool| {
+        if highlight {
+            painter.rect_filled(rect, Rounding::same(8.0), ASTRAL_TAB_ACTIVE);
+            if dragged {
+                painter.rect_stroke(
+                    rect,
+                    Rounding::same(8.0),
+                    Stroke::new(1.0, theme::accent()),
+                );
+            }
+        }
+        let hidden = !visible[tab.index()];
         let (mut text_color, mut icon_color) = if highlight {
             (theme::accent(), theme::accent())
         } else if hidden {
@@ -13516,27 +13564,111 @@ fn tabs_order_bar(
             pos2(rect.left() + pad + icon_size / 2.0, rect.center().y),
             vec2(icon_size, icon_size),
         );
-        paint_icon(ui.painter(), icon_rect, tab_bar_icon(*tab), icon_color, 1.4);
-        ui.painter().text(
+        paint_icon(&painter, icon_rect, tab_bar_icon(tab), icon_color, 1.4);
+        painter.text(
             pos2(rect.left() + pad + icon_size + gap, rect.center().y),
             Align2::LEFT_CENTER,
-            tab_name(*tab),
+            tab_name(tab),
             theme::semi_font(font_size),
             text_color,
         );
+    };
+
+    let drag_index = active_drag.map(|drag| drag.index);
+    for (index, tab) in order.iter().copied().enumerate() {
+        if drag_index == Some(index) {
+            continue;
+        }
+        let rect = Rect::from_min_size(
+            pos2(origin_x + anim[tab.index()], top_y),
+            vec2(widths_by_tab[tab.index()], pill_h),
+        );
+        let hovered = enabled && drag_index.is_none() && hovered_index == Some(index);
+        paint_pill(rect, tab, hovered, false);
     }
+    if let Some(tab) = drag_tab {
+        let rect = Rect::from_min_size(
+            pos2(origin_x + anim[tab.index()], top_y),
+            vec2(widths_by_tab[tab.index()], pill_h),
+        );
+        paint_pill(rect, tab, true, true);
+    }
+
+    let reset_rect = Rect::from_center_size(
+        pos2(
+            bar_rect.right() + reset_gap + reset_size / 2.0,
+            bar_rect.center().y,
+        ),
+        vec2(reset_size, reset_size),
+    );
+    let reset_resp = ui.interact(
+        reset_rect,
+        Id::new(("tabs_reset", salt)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let reset_hovered = enabled && reset_resp.hovered();
+    if reset_hovered {
+        ui.painter()
+            .rect_filled(reset_rect, Rounding::same(8.0), ASTRAL_CONTROL);
+    }
+    let reset_icon_rect = Rect::from_center_size(reset_rect.center(), vec2(16.0, 16.0));
+    let texture = if reset_hovered {
+        reset_icons.hover
+    } else {
+        reset_icons.idle
+    };
+    let tint = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(90)
+    };
+    if let Some(texture) = texture {
+        ui.painter().image(
+            texture,
+            reset_icon_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            tint,
+        );
+    } else {
+        paint_icon(
+            ui.painter(),
+            reset_icon_rect,
+            Icon::Refresh,
+            if reset_hovered {
+                theme::text()
+            } else {
+                theme::muted()
+            },
+            1.4,
+        );
+    }
+    if reset_hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let reset_resp = reset_resp.on_hover_text(tr("Reset tab order and visibility"));
+    let reset_clicked = enabled && reset_resp.clicked();
+
     if enabled {
         if drag_index.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            ui.ctx().request_repaint();
         } else if hovered_index.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
     }
-    changed
+    (changed, reset_clicked)
 }
 
-fn instance_tabs_editor(ui: &mut Ui, salt: &str, tabs: &mut InstanceTabs, enabled: bool) -> bool {
+fn instance_tabs_editor(
+    ui: &mut Ui,
+    salt: &str,
+    tabs: &mut InstanceTabs,
+    enabled: bool,
+    reset_icons: &ResetIconTextures,
+) -> bool {
     tabs.normalize();
     let mut changed = false;
     changed |= toggle_row(
@@ -13579,19 +13711,11 @@ fn instance_tabs_editor(ui: &mut Ui, salt: &str, tabs: &mut InstanceTabs, enable
         enabled,
     );
     ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(tr("Tab order"))
-                .font(theme::semi_font(12.5))
-                .color(if enabled { theme::text() } else { theme::muted() }),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if secondary_button_enabled(ui, tr("Reset"), enabled).clicked() {
-                *tabs = InstanceTabs::default();
-                changed = true;
-            }
-        });
-    });
+    ui.label(
+        RichText::new(tr("Tab order"))
+            .font(theme::semi_font(12.5))
+            .color(if enabled { theme::text() } else { theme::muted() }),
+    );
     ui.add_space(6.0);
     let visible = [
         true,
@@ -13601,12 +13725,19 @@ fn instance_tabs_editor(ui: &mut Ui, salt: &str, tabs: &mut InstanceTabs, enable
         tabs.show_logs,
         tabs.show_server,
     ];
-    changed |= tabs_order_bar(ui, salt, &mut tabs.order, visible, enabled);
+    let (order_changed, reset_clicked) =
+        tabs_order_bar(ui, salt, &mut tabs.order, visible, enabled, reset_icons);
+    changed |= order_changed;
+    if reset_clicked {
+        *tabs = InstanceTabs::default();
+        changed = true;
+    }
     changed
 }
 
 fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsAction {
     let ctx = ui.ctx().clone();
+    let reset_icons = reset_icon_textures(app, &ctx);
     let draft_id = app
         .instance_draft
         .as_ref()
@@ -14016,10 +14147,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             }
             ui.add_space(10.0);
             if let Some(tabs) = draft.tabs.as_mut() {
-                let _ = instance_tabs_editor(ui, "instance_tabs", tabs, true);
+                let _ = instance_tabs_editor(ui, "instance_tabs", tabs, true, &reset_icons);
             } else {
                 let mut preview = global_tabs.clone();
-                let _ = instance_tabs_editor(ui, "instance_tabs", &mut preview, false);
+                let _ =
+                    instance_tabs_editor(ui, "instance_tabs", &mut preview, false, &reset_icons);
             }
         }
     }

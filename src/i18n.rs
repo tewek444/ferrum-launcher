@@ -475,6 +475,10 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ),
             ("Tab order", "Порядок вкладок"),
             (
+                "Reset tab order and visibility",
+                "Сбросить порядок и видимость вкладок",
+            ),
+            (
                 "Drag tabs to change the order.",
                 "Перетаскивай вкладки, чтобы изменить порядок.",
             ),
