@@ -295,6 +295,7 @@ struct PersistedJob {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CatalogProjectTab {
     Description,
+    Gallery,
     Versions,
 }
 
