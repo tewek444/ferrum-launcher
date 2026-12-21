@@ -13174,20 +13174,30 @@ fn section_heading(ui: &mut Ui, label: &str) {
 }
 
 fn info_row(ui: &mut Ui, label: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(label)
-                .font(theme::regular_font(12.0))
-                .color(theme::muted()),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new(value)
-                    .font(theme::semi_font(12.0))
-                    .color(theme::text()),
-            );
-        });
-    });
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let painter = ui.painter();
+    painter.text(
+        pos2(rect.left(), rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular_font(12.0),
+        ASTRAL_TEXT_MUTED,
+    );
+    painter.text(
+        pos2(rect.right(), rect.center().y),
+        Align2::RIGHT_CENTER,
+        value,
+        theme::semi_font(12.0),
+        ASTRAL_WHITE,
+    );
+}
+
+fn info_divider(ui: &mut Ui) {
+    ui.add_space(3.0);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(line, Rounding::ZERO, ASTRAL_SURFACE_4);
+    ui.add_space(3.0);
 }
 
 fn toggle_row(
@@ -13297,13 +13307,13 @@ fn java_path_matches(path: &std::path::Path, text: &str) -> bool {
     norm(&path.to_string_lossy()) == norm(text.trim())
 }
 
-fn current_java_label(
+fn current_java_display(
     override_on: bool,
     override_path: &str,
     global_path: &Option<String>,
     global_java: Option<&JavaInfo>,
     java_list: &[JavaInfo],
-) -> String {
+) -> (String, String) {
     let explicit = if override_on {
         let trimmed = override_path.trim();
         if trimmed.is_empty() {
@@ -13315,26 +13325,29 @@ fn current_java_label(
         global_path.clone().filter(|path| !path.trim().is_empty())
     };
     if let Some(path) = explicit {
-        if let Some(info) = java_list
+        let label = if let Some(info) = java_list
             .iter()
             .find(|info| java_path_matches(&info.path, &path))
         {
-            return format!("Java {} • {}", info.major, short_path(&info.path));
-        }
-        return short_path(std::path::Path::new(&path));
+            format!("Java {} • {}", info.major, short_path(&info.path))
+        } else {
+            short_path(std::path::Path::new(&path))
+        };
+        return (label, path);
     }
     if let Some(info) = global_java {
-        return format!(
-            "{}: Java {} • {}",
-            tr("Auto-detect"),
-            info.major,
-            short_path(&info.path)
+        return (
+            format!("Java {} • {}", info.major, short_path(&info.path)),
+            info.path.display().to_string(),
         );
     }
-    format!(
-        "{}: {}",
-        tr("Auto-detect"),
-        tr("Java not found — it will be downloaded on first launch.")
+    (
+        format!(
+            "{} ({})",
+            tr("Auto-detect"),
+            tr("Java not found — it will be downloaded on first launch.")
+        ),
+        String::new(),
     )
 }
 
@@ -13714,16 +13727,15 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             section_heading(ui, tr("Information"));
             if let Some(inst) = &instance_meta {
                 egui::Frame::none()
-                    .fill(theme::card())
+                    .fill(ASTRAL_ROW)
                     .rounding(Rounding::same(10.0))
-                    .stroke(Stroke::new(1.0, theme::border_soft()))
-                    .inner_margin(Margin::symmetric(12.0, 9.0))
+                    .stroke(Stroke::new(1.0, ASTRAL_CONTROL))
+                    .inner_margin(Margin::symmetric(12.0, 6.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         info_row(ui, tr("Loader"), inst.loader.name());
-                        ui.add_space(5.0);
-                        ui.separator();
-                        ui.add_space(5.0);
+                        info_divider(ui);
                         info_row(
                             ui,
                             tr("Loader version"),
@@ -13733,9 +13745,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                                 inst.loader_version.as_str()
                             },
                         );
-                        ui.add_space(5.0);
-                        ui.separator();
-                        ui.add_space(5.0);
+                        info_divider(ui);
                         info_row(ui, tr("Game version"), &inst.mc);
                     });
             }
@@ -13862,26 +13872,37 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     &mut draft.java_override,
                     true,
                 );
-                let java_text = current_java_label(
+                let (java_text, current_java_path) = current_java_display(
                     draft.java_override,
                     &draft.java_path,
                     &global_java_path,
                     global_java.as_ref(),
                     &java_list,
                 );
+                let mut shown_java_path = if draft.java_override {
+                    draft.java_path.clone()
+                } else {
+                    current_java_path
+                };
+                ui.add_space(2.0);
                 ui.label(
-                    RichText::new(format!("{}: {}", tr("Currently used:"), java_text))
+                    RichText::new(format!("{} {}", tr("Currently used:"), java_text))
                         .font(theme::regular_font(11.0))
                         .color(theme::muted()),
                 );
-                ui.add_space(4.0);
+                ui.add_space(5.0);
                 ui.add_enabled_ui(draft.java_override, |ui| {
                     ui.horizontal(|ui| {
                         let browse_w = 98.0;
                         let field_w = (ui.available_width() - browse_w - 8.0).max(120.0);
+                        let field = if draft.java_override {
+                            &mut draft.java_path
+                        } else {
+                            &mut shown_java_path
+                        };
                         ui.add_sized(
                             [field_w, 36.0],
-                            egui::TextEdit::singleline(&mut draft.java_path)
+                            egui::TextEdit::singleline(field)
                                 .hint_text(tr("Auto-detect"))
                                 .vertical_align(Align::Center)
                                 .margin(Margin::symmetric(10.0, 8.0)),
