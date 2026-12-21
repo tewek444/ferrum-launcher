@@ -292,6 +292,12 @@ struct PersistedJob {
     launch_after: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogProjectTab {
+    Description,
+    Versions,
+}
+
 #[derive(Clone)]
 pub struct CatalogState {
     pub instance_id: String,
@@ -311,6 +317,10 @@ pub struct CatalogState {
     pub categories_for: Option<(CatalogSource, String)>,
     pub categories_seq: u64,
     pub project: Option<CatalogProjectView>,
+    pub project_tab: CatalogProjectTab,
+    pub project_versions_limit: usize,
+    pub project_version_type: Option<String>,
+    pub project_changelog: Option<String>,
     /// Set when the user edits the query; the search fires after a short pause.
     pub query_edit_at: Option<Instant>,
 }
@@ -1654,6 +1664,10 @@ impl App {
             categories_for: None,
             categories_seq: 0,
             project: None,
+            project_tab: CatalogProjectTab::Description,
+            project_versions_limit: 20,
+            project_version_type: None,
+            project_changelog: None,
             query_edit_at: None,
         });
         self.catalog_search();
@@ -1786,6 +1800,13 @@ impl App {
         let Some(inst) = self.data.instance(&instance_id).cloned() else {
             return;
         };
+        if let Some(catalog) = self.catalog.as_mut() {
+            catalog.project_tab = CatalogProjectTab::Description;
+            catalog.project_versions_limit = 20;
+            catalog.project_version_type = None;
+            catalog.project_changelog = None;
+        }
+        self.instance_scroll_reset = true;
         let project_id = hit.project_id.clone();
         if let Some(id) = crate::horizon_mods::parse_project_id(&project_id) {
             let view = self
@@ -1893,6 +1914,10 @@ impl App {
                 categories_for: None,
                 categories_seq: 0,
                 project: None,
+                project_tab: CatalogProjectTab::Description,
+                project_versions_limit: 20,
+                project_version_type: None,
+                project_changelog: None,
                 query_edit_at: None,
             });
         }
@@ -2974,12 +2999,35 @@ impl App {
                             continue;
                         }
                         view.loading = false;
+                        let mut gallery_urls: Vec<String> = Vec::new();
                         match result {
                             Ok((project, versions)) => {
+                                gallery_urls.extend(
+                                    project
+                                        .gallery
+                                        .iter()
+                                        .filter(|image| !image.url.is_empty())
+                                        .map(|image| image.url.clone()),
+                                );
+                                if let Some(icon) = project.icon_url.clone() {
+                                    gallery_urls.push(icon);
+                                }
                                 view.project = Some(project);
                                 view.versions = versions;
                             }
                             Err(error) => view.error = Some(error),
+                        }
+                        if !gallery_urls.is_empty() {
+                            let http = self.http.clone();
+                            let paths = self.paths.clone();
+                            let tx = self.tx.clone();
+                            std::thread::spawn(move || {
+                                for url in gallery_urls {
+                                    if let Some(path) = download_icon(&http, &paths, &url) {
+                                        let _ = tx.send(Event::CatalogIcon { url, path });
+                                    }
+                                }
+                            });
                         }
                     }
                 }

@@ -322,6 +322,7 @@ pub fn project(
         body: plain_text(&item.description),
         categories: item.categories.into_iter().map(|c| c.name).collect(),
         downloads: item.download_count,
+        ..Default::default()
     })
 }
 

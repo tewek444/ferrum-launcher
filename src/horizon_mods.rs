@@ -177,6 +177,7 @@ pub fn project_view(
         body: project.summary.clone(),
         categories: Vec::new(),
         downloads: project.downloads,
+        ..Default::default()
     };
     let versions = project
         .versions

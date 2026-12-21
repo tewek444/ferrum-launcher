@@ -1,6 +1,6 @@
 ﻿[package]
 name = "ferrum-launcher"
-version = "0.8.76"
+version = "0.8.77"
 edition = "2021"
 description = "Pure-Rust Minecraft launcher with an Astral-like UI"
 license = "MIT"
@@ -26,6 +26,7 @@ urlencoding = "2"
 tar = "0.4"
 flate2 = "1"
 resvg = { version = "0.44", default-features = false }
+pulldown-cmark = { version = "0.12", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.27", default-features = false }

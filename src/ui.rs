@@ -1487,8 +1487,12 @@ fn discover_card(ui: &mut Ui) {
 // ---------------------------------------------------------------------------
 
 fn right_panel(app: &mut App, ui: &mut Ui) {
-    if app.catalog.is_some() {
-        catalog_filters_sidebar(app, ui);
+    if let Some(catalog) = app.catalog.as_ref() {
+        if catalog.project.is_some() {
+            catalog_project_sidebar(app, ui);
+        } else {
+            catalog_filters_sidebar(app, ui);
+        }
         return;
     }
     let content = ui.max_rect();
@@ -2887,79 +2891,6 @@ fn catalog_project_url(hit: &modrinth::SearchHit) -> String {
     }
 }
 
-fn clean_project_text(input: &str) -> String {
-    let mut text = input
-        .replace("<br>", "\n")
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("</p>", "\n")
-        .replace("<li>", "\n• ")
-        .replace("</li>", "");
-    // Drop embedded images.
-    loop {
-        let Some(start) = text.find("![") else {
-            break;
-        };
-        let Some(end) = text[start..].find(')') else {
-            break;
-        };
-        text.replace_range(start..start + end + 1, "");
-    }
-    // Keep link labels, drop URLs.
-    loop {
-        let Some(start) = text.find('[') else {
-            break;
-        };
-        let Some(label_end) = text[start..].find(']') else {
-            break;
-        };
-        let after = start + label_end + 1;
-        if !text[after..].starts_with('(') {
-            break;
-        }
-        let Some(url_end) = text[after..].find(')') else {
-            break;
-        };
-        let label = text[start + 1..start + label_end].to_owned();
-        text.replace_range(start..after + url_end + 1, &label);
-    }
-    // Drop remaining HTML tags.
-    loop {
-        let Some(start) = text.find('<') else {
-            break;
-        };
-        let Some(end) = text[start..].find('>') else {
-            break;
-        };
-        text.replace_range(start..start + end + 1, "");
-    }
-    let mut clean = String::with_capacity(text.len());
-    let mut blank = 0;
-    for line in text.lines() {
-        let mut line = line.trim().to_owned();
-        while line.starts_with('#') || line.starts_with('>') {
-            line.remove(0);
-            line = line.trim_start().to_owned();
-        }
-        line = line
-            .replace("**", "")
-            .replace("__", "")
-            .replace('`', "")
-            .replace("\\", "");
-        if line.is_empty() {
-            blank += 1;
-            if blank > 1 {
-                continue;
-            }
-        } else {
-            blank = 0;
-        }
-        clean.push_str(&line);
-        clean.push('\n');
-    }
-    clean.trim().to_owned()
-}
-
 fn paint_rounded_texture(
     ui: &Ui,
     rect: Rect,
@@ -2981,6 +2912,18 @@ fn paint_catalog_icon(
     hit: &modrinth::SearchHit,
     icon_paths: &std::collections::HashMap<String, String>,
 ) {
+    paint_catalog_icon_rounding(app, ui, painter, rect, hit, icon_paths, 9.0);
+}
+
+fn paint_catalog_icon_rounding(
+    app: &mut App,
+    ui: &Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    hit: &modrinth::SearchHit,
+    icon_paths: &std::collections::HashMap<String, String>,
+    rounding: f32,
+) {
     let texture = hit
         .icon_url
         .as_deref()
@@ -2990,9 +2933,19 @@ fn paint_catalog_icon(
             app.texture_for(ui.ctx(), path)
         });
     if let Some(texture) = texture {
-        painter.rect_filled(rect, Rounding::same(9.0), ASTRAL_HEADER);
-        paint_rounded_texture(ui, rect.shrink(1.0), 8.0, texture, Color32::WHITE);
-        painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, ASTRAL_CONTROL));
+        painter.rect_filled(rect, Rounding::same(rounding), ASTRAL_HEADER);
+        paint_rounded_texture(
+            ui,
+            rect.shrink(1.0),
+            (rounding - 1.0).max(0.0),
+            texture,
+            Color32::WHITE,
+        );
+        painter.rect_stroke(
+            rect,
+            Rounding::same(rounding),
+            Stroke::new(1.0, ASTRAL_CONTROL),
+        );
         return;
     }
     let seed = seed(&hit.title);
@@ -3001,7 +2954,7 @@ fn paint_catalog_icon(
         70 + (seed % 38) as u8,
         82 + (seed % 34) as u8,
     );
-    painter.rect_filled(rect, Rounding::same(9.0), color);
+    painter.rect_filled(rect, Rounding::same(rounding), color);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -3014,7 +2967,11 @@ fn paint_catalog_icon(
         theme::bold_font(rect.width() * 0.4),
         theme::text(),
     );
-    painter.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, theme::border()));
+    painter.rect_stroke(
+        rect,
+        Rounding::same(rounding),
+        Stroke::new(1.0, ASTRAL_CONTROL),
+    );
 }
 
 fn catalog_search_row(
@@ -3105,10 +3062,14 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
     let mut new_category: Option<Option<String>> = None;
     let mut new_page: Option<u32> = None;
     let mut back_to_results = false;
-    let mut installed: HashSet<String> = modrinth::read_entries(&app.paths, inst)
-        .into_iter()
-        .map(|entry| entry.project_id)
-        .collect();
+    let mut installed: HashSet<String> = HashSet::new();
+    let mut installed_versions: HashSet<String> = HashSet::new();
+    for entry in modrinth::read_entries(&app.paths, inst) {
+        installed.insert(entry.project_id);
+        if !entry.version_id.is_empty() {
+            installed_versions.insert(entry.version_id);
+        }
+    }
     if inst.loader.is_horizon() {
         let dir = app.paths.instance_dir(inst);
         for hit in &catalog.results {
@@ -3224,496 +3185,8 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
         }
         ui.add_space(24.0);
     } else {
-        ui.horizontal(|ui| {
-            if secondary_button(ui, tr("‹  Content")).clicked() {
-                close = true;
-            }
-        });
-        ui.add_space(10.0);
-        if let Some(view) = &catalog.project {
-            // Project detail header.
-            ui.horizontal(|ui| {
-                if secondary_button(ui, tr("‹  Back to results")).clicked() {
-                    back_to_results = true;
-                }
-            });
-            ui.add_space(12.0);
-            if view.loading {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                    paint_spinner(
-                        ui.painter(),
-                        rect,
-                        ui.input(|i| i.time) as f32,
-                        theme::accent(),
-                    );
-                    ui.label(
-                        RichText::new(tr("Loading project…"))
-                            .font(theme::regular_font(12.0))
-                            .color(theme::muted()),
-                    );
-                });
-            } else if let Some(error) = &view.error {
-                ui.label(
-                    RichText::new(error)
-                        .font(theme::regular_font(12.0))
-                        .color(theme::red()),
-                );
-            } else if let Some(project) = &view.project {
-                ui.horizontal_top(|ui| {
-                    let (icon_rect, _) = ui.allocate_exact_size(vec2(92.0, 92.0), Sense::hover());
-                    let painter = ui.painter().clone();
-                    paint_catalog_icon(
-                        app,
-                        ui,
-                        &painter,
-                        icon_rect,
-                        &view.hit,
-                        &catalog.icon_paths,
-                    );
-                    ui.add_space(14.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(&project.title)
-                                .font(theme::bold_font(25.0))
-                                .color(theme::text()),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "{}  •  {}  •  {} {}",
-                                view.hit.author,
-                                project.categories.join(", "),
-                                format_downloads(project.downloads),
-                                tr("downloads")
-                            ))
-                            .font(theme::regular_font(11.5))
-                            .color(theme::muted()),
-                        );
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            let (install_rect, _) =
-                                ui.allocate_exact_size(vec2(112.0, 32.0), Sense::hover());
-                            let install = install_action_button(
-                                ui,
-                                install_rect,
-                                app.content_job_phase(&view.hit.project_id),
-                                ("catalog_detail_install", view.hit.project_id.as_str()),
-                            );
-                            if install.clicked() {
-                                app.install_catalog_project(view.hit.clone());
-                            }
-                            if secondary_icon_button(ui, tr("Open in browser"), Icon::Globe)
-                                .clicked()
-                            {
-                                ui.ctx()
-                                    .open_url(egui::OpenUrl::new_tab(catalog_project_url(
-                                        &view.hit,
-                                    )));
-                            }
-                            if installed.contains(&view.hit.project_id) {
-                                ui.label(
-                                    RichText::new(tr("Installed"))
-                                        .font(theme::regular_font(11.0))
-                                        .color(theme::accent()),
-                                );
-                            }
-                        });
-                    });
-                });
-                ui.add_space(16.0);
-                let description = if project.body.trim().is_empty() {
-                    project.description.as_str()
-                } else {
-                    project.body.as_str()
-                };
-                let description: String =
-                    clean_project_text(description).chars().take(9000).collect();
-                ui.label(
-                    RichText::new(description)
-                        .font(theme::regular_font(12.0))
-                        .color(theme::muted()),
-                );
-                ui.add_space(18.0);
-                ui.label(
-                    RichText::new(format!("{} ({})", tr("Versions"), view.versions.len()))
-                        .font(theme::semi_font(16.0))
-                        .color(theme::text()),
-                );
-                ui.add_space(8.0);
-                if view.versions.is_empty() {
-                    ui.label(
-                        RichText::new(tr("No compatible versions found."))
-                            .font(theme::regular_font(11.5))
-                            .color(theme::muted()),
-                    );
-                }
-                for version in view.versions.iter().take(40) {
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(row, Rounding::same(8.0), theme::card());
-                    ui.painter().text(
-                        pos2(row.left() + 12.0, row.center().y - 7.0),
-                        Align2::LEFT_CENTER,
-                        &version.version_number,
-                        theme::semi_font(12.0),
-                        theme::text(),
-                    );
-                    ui.painter().text(
-                        pos2(row.left() + 12.0, row.center().y + 9.0),
-                        Align2::LEFT_CENTER,
-                        format!(
-                            "{}  •  {}",
-                            version.game_versions.join(", "),
-                            format_downloads(version.downloads)
-                        ),
-                        theme::regular_font(9.5),
-                        theme::muted(),
-                    );
-                    let install_rect = Rect::from_center_size(
-                        pos2(row.right() - 60.0, row.center().y),
-                        vec2(104.0, 30.0),
-                    );
-                    let response = install_action_button(
-                        ui,
-                        install_rect,
-                        app.content_job_phase(&version.id),
-                        ("version_install", version.id.as_str()),
-                    );
-                    if response.clicked() {
-                        app.install_catalog_version(&version.id);
-                    }
-                    ui.add_space(5.0);
-                }
-            }
-            ui.add_space(20.0);
-            return;
-        }
-
-        // Type tabs.
-        ui.horizontal(|ui| {
-            for (kind, label) in [
-                ("mod", tr("Mods")),
-                ("resourcepack", tr("Resource packs")),
-                ("shader", tr("Shaders")),
-                ("datapack", tr("Datapacks")),
-            ] {
-                if inst.loader.is_horizon() && kind == "datapack" {
-                    continue;
-                }
-                if chip(ui, label, catalog.project_type == kind).clicked() {
-                    new_type = Some(kind.to_owned());
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                egui::Frame::none()
-                    .fill(theme::card())
-                    .stroke(Stroke::new(1.0, theme::border_soft()))
-                    .rounding(Rounding::same(9.0))
-                    .inner_margin(Margin::symmetric(5.0, 4.0))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if inst.loader.is_horizon() {
-                                let _ = chip(ui, "Horizon", true);
-                            } else {
-                                if chip(
-                                    ui,
-                                    "CurseForge",
-                                    catalog.source == crate::app::CatalogSource::CurseForge,
-                                )
-                                .clicked()
-                                {
-                                    new_source =
-                                        Some(crate::app::CatalogSource::CurseForge);
-                                }
-                                if chip(
-                                    ui,
-                                    "Modrinth",
-                                    catalog.source == crate::app::CatalogSource::Modrinth,
-                                )
-                                .clicked()
-                                {
-                                    new_source =
-                                        Some(crate::app::CatalogSource::Modrinth);
-                                }
-                            }
-                        });
-                    });
-            });
-        });
-        ui.add_space(10.0);
-
-        ui.horizontal(|ui| {
-            let search_w = (ui.available_width() - 92.0).max(180.0);
-            let out = search_field_with_clear(
-                ui,
-                "horizon_search",
-                &mut query,
-                tr("Search content…"),
-                search_w,
-                36.0,
-            );
-            if out.enter || out.icon_clicked || out.clear_clicked {
-                do_search = true;
-            }
-            if accent_button(ui, tr("Search"), true).clicked() {
-                do_search = true;
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            if catalog.source == crate::app::CatalogSource::Modrinth {
-                let selected = catalog
-                    .category
-                    .as_deref()
-                    .map(category_title)
-                    .unwrap_or_else(|| tr("All categories").to_owned());
-                egui::ComboBox::from_id_salt("catalog_category")
-                    .selected_text(selected)
-                    .width(150.0)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(catalog.category.is_none(), tr("All categories"))
-                            .clicked()
-                        {
-                            new_category = Some(None);
-                        }
-                        for (slug, label) in catalog_categories(&catalog.project_type) {
-                            if ui
-                                .selectable_label(
-                                    catalog.category.as_deref() == Some(*slug),
-                                    *label,
-                                )
-                                .clicked()
-                            {
-                                new_category = Some(Some((*slug).to_owned()));
-                            }
-                        }
-                    });
-            }
-            let sort_label = match catalog.sort {
-                crate::app::CatalogSort::Relevance => tr("Relevance"),
-                crate::app::CatalogSort::Downloads => tr("Downloads"),
-                crate::app::CatalogSort::Newest => tr("Newest"),
-                crate::app::CatalogSort::Updated => tr("Updated"),
-            };
-            egui::ComboBox::from_id_salt("catalog_sort")
-                .selected_text(sort_label)
-                .width(142.0)
-                .show_ui(ui, |ui| {
-                    for sort in [
-                        crate::app::CatalogSort::Relevance,
-                        crate::app::CatalogSort::Downloads,
-                        crate::app::CatalogSort::Newest,
-                        crate::app::CatalogSort::Updated,
-                    ] {
-                        if ui
-                            .selectable_label(catalog.sort == sort, sort.label())
-                            .clicked()
-                        {
-                            new_sort = Some(sort);
-                        }
-                    }
-                });
-            if catalog.total_hits > 0 {
-                ui.label(
-                    RichText::new(format!("{}: {}", tr("Found"), catalog.total_hits))
-                        .font(theme::regular_font(10.5))
-                        .color(theme::dim()),
-                );
-            }
-        });
-        ui.add_space(12.0);
-
-        if catalog.loading {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                paint_spinner(
-                    ui.painter(),
-                    rect,
-                    ui.input(|i| i.time) as f32,
-                    theme::accent(),
-                );
-                ui.label(
-                    RichText::new(tr("Searching Modrinth…"))
-                        .font(theme::regular_font(12.0))
-                        .color(theme::muted()),
-                );
-            });
-        } else if let Some(error) = &catalog.error {
-            ui.label(
-                RichText::new(error)
-                    .font(theme::regular_font(12.0))
-                    .color(theme::red()),
-            );
-        }
-
-        if catalog.results.is_empty() && !catalog.loading && catalog.error.is_none() {
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, Rounding::same(12.0), theme::card());
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                tr("No results. Try a different query or content type."),
-                theme::regular_font(12.0),
-                theme::muted(),
-            );
-        }
-
-        for hit in &catalog.results {
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
-            let painter = ui.painter().clone();
-            let is_installed = installed.contains(&hit.project_id);
-            let install_rect = Rect::from_center_size(
-                pos2(rect.right() - 76.0, rect.center().y),
-                vec2(104.0, 30.0),
-            );
-            let badge_rect = Rect::from_center_size(install_rect.center(), vec2(104.0, 28.0));
-            let browser = Rect::from_center_size(
-                pos2(rect.right() - 146.0, rect.center().y),
-                vec2(30.0, 30.0),
-            );
-            let pointer = ui.input(|i| i.pointer.hover_pos());
-            let hovered = pointer.map_or(false, |p| {
-                rect.contains(p)
-                    && (is_installed
-                        || (!install_rect.contains(p) && !browser.contains(p)))
-            });
-            let card_resp = ui.interact(
-                rect,
-                Id::new(("catalog_open", hit.project_id.as_str())),
-                Sense::click(),
-            );
-            painter.rect_filled(
-                rect,
-                Rounding::same(12.0),
-                if hovered {
-                    ASTRAL_ROW_HOVER
-                } else {
-                    ASTRAL_ROW
-                },
-            );
-            painter.rect_stroke(
-                rect,
-                Rounding::same(12.0),
-                Stroke::new(1.0, ASTRAL_CONTROL),
-            );
-            let icon_rect = Rect::from_min_size(rect.min + vec2(14.0, 20.0), vec2(64.0, 64.0));
-            paint_catalog_icon(app, ui, &painter, icon_rect, hit, &catalog.icon_paths);
-            let text_clip = Rect::from_min_max(
-                pos2(icon_rect.right() + 14.0, rect.top() + 8.0),
-                pos2(rect.right() - 150.0, rect.bottom() - 6.0),
-            );
-            let text = painter.with_clip_rect(text_clip);
-            text.text(
-                pos2(icon_rect.right() + 14.0, rect.top() + 26.0),
-                Align2::LEFT_CENTER,
-                &hit.title,
-                theme::semi_font(14.5),
-                theme::text(),
-            );
-            text.text(
-                pos2(icon_rect.right() + 14.0, rect.top() + 46.0),
-                Align2::LEFT_CENTER,
-                format!(
-                    "{}  ·  {} {}  ·  {}",
-                    hit.author,
-                    format_downloads(hit.downloads),
-                    tr("downloads"),
-                    match hit.project_type.as_str() {
-                        "resourcepack" => tr("Resource pack"),
-                        "shader" => tr("Shader"),
-                        "datapack" => tr("Datapack"),
-                        _ => tr("Mod"),
-                    }
-                ),
-                theme::regular_font(10.5),
-                ASTRAL_SECONDARY,
-            );
-            text.text(
-                pos2(icon_rect.right() + 14.0, rect.top() + 72.0),
-                Align2::LEFT_CENTER,
-                &hit.description,
-                theme::regular_font(11.5),
-                ASTRAL_SECONDARY,
-            );
-
-            if is_installed {
-                let badge_hover = pointer.map_or(false, |p| badge_rect.contains(p));
-                paint_installed_badge(ui, badge_rect, badge_hover);
-            } else {
-                let install = install_action_button(
-                    ui,
-                    install_rect,
-                    app.content_job_phase(&hit.project_id),
-                    ("catalog_install", hit.project_id.as_str()),
-                );
-                if install.clicked() {
-                    app.install_catalog_project(hit.clone());
-                }
-            }
-            let browser_resp = ui.interact(
-                browser,
-                Id::new(("catalog_browser", hit.project_id.as_str())),
-                Sense::click(),
-            );
-            if browser_resp.hovered() {
-                ui.painter()
-                    .rect_filled(browser, Rounding::same(7.0), ASTRAL_CONTROL);
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            paint_icon(
-                ui.painter(),
-                browser.shrink(7.0),
-                Icon::Globe,
-                if browser_resp.hovered() {
-                    theme::text()
-                } else {
-                    theme::muted()
-                },
-                1.5,
-            );
-            if browser_resp.clicked() {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(catalog_project_url(hit)));
-            }
-
-            if hovered {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if card_resp.clicked() {
-                app.open_catalog_project(hit.clone());
-            }
-            ui.add_space(7.0);
-        }
-
-        if catalog.total_hits > 0 {
-            let pages = ((catalog.total_hits + 19) / 20).max(1);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if secondary_button(ui, tr("‹  Previous")).clicked() && catalog.page > 0 {
-                    new_page = Some(catalog.page - 1);
-                }
-                ui.label(
-                    RichText::new(format!(
-                        "{} {} / {}  •  {}",
-                        tr("Page"),
-                        catalog.page + 1,
-                        pages,
-                        catalog.total_hits
-                    ))
-                    .font(theme::regular_font(11.0))
-                    .color(theme::muted()),
-                );
-                if secondary_button(ui, tr("Next  ›")).clicked() && catalog.page + 1 < pages {
-                    new_page = Some(catalog.page + 1);
-                }
-            });
-        }
-        ui.add_space(24.0);
+        catalog_project_page(app, ui, inst, &catalog, &installed, &installed_versions);
+        return;
     }
 
     let pending_search = app
@@ -3809,6 +3282,1885 @@ fn category_title(slug: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
+    }
+}
+
+fn project_type_label(project_type: &str) -> String {
+    match project_type {
+        "resourcepack" => tr("Resource pack").to_owned(),
+        "shader" => tr("Shader").to_owned(),
+        "datapack" => tr("Datapack").to_owned(),
+        "modpack" => tr("Modpack").to_owned(),
+        _ => tr("Mod").to_owned(),
+    }
+}
+
+fn loader_display_name(slug: &str) -> String {
+    match loader_svg(slug) {
+        Some(icon) => loader_label(icon).to_owned(),
+        None => match slug {
+            "horizon" => "Horizon".to_owned(),
+            other => category_title(other),
+        },
+    }
+}
+
+fn project_loader_slugs(
+    hit: &modrinth::SearchHit,
+    project: Option<&modrinth::Project>,
+    versions: &[modrinth::Version],
+) -> Vec<String> {
+    let mut loaders: Vec<String> = Vec::new();
+    let mut push = |slug: &str, loaders: &mut Vec<String>| {
+        let lower = slug.trim().to_lowercase();
+        if lower.is_empty() {
+            return;
+        }
+        if (loader_svg(&lower).is_some() || lower == "horizon")
+            && !loaders.iter().any(|existing| existing == &lower)
+        {
+            loaders.push(lower);
+        }
+    };
+    for slug in &hit.categories {
+        push(slug, &mut loaders);
+    }
+    if let Some(project) = project {
+        for slug in &project.categories {
+            push(slug, &mut loaders);
+        }
+    }
+    if loaders.is_empty() {
+        for version in versions {
+            for slug in &version.loaders {
+                push(slug, &mut loaders);
+            }
+        }
+    }
+    loaders
+}
+
+fn project_game_versions(
+    hit: &modrinth::SearchHit,
+    versions: &[modrinth::Version],
+) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    for version in versions {
+        for gv in &version.game_versions {
+            if !gv.trim().is_empty() && !list.iter().any(|existing| existing == gv) {
+                list.push(gv.clone());
+            }
+        }
+    }
+    if list.is_empty() {
+        for gv in &hit.versions {
+            if !gv.trim().is_empty() && !list.iter().any(|existing| existing == gv) {
+                list.push(gv.clone());
+            }
+        }
+    }
+    list
+}
+
+fn project_category_labels(
+    project: Option<&modrinth::Project>,
+    hit: &modrinth::SearchHit,
+) -> Vec<String> {
+    let mut labels: Vec<String> = Vec::new();
+    let mut slugs: Vec<String> = Vec::new();
+    if let Some(project) = project {
+        slugs.extend(project.categories.iter().cloned());
+    }
+    if slugs.is_empty() {
+        slugs.extend(hit.categories.iter().cloned());
+    }
+    for slug in slugs {
+        let lower = slug.trim().to_lowercase();
+        if lower.is_empty()
+            || lower == "client"
+            || lower == "server"
+            || lower == "horizon"
+            || loader_svg(&lower).is_some()
+        {
+            continue;
+        }
+        let label = catalog_tag_label(&slug);
+        if !labels.iter().any(|existing| existing == &label) {
+            labels.push(label);
+        }
+    }
+    labels
+}
+
+fn project_tag_chip(
+    app: &mut App,
+    ui: &mut Ui,
+    label: &str,
+    icon: Option<SvgIcon>,
+    highlight: bool,
+) {
+    let color = if highlight {
+        theme::accent()
+    } else {
+        ASTRAL_CHIP_TEXT
+    };
+    let galley = ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), theme::regular_font(11.0), color));
+    let icon_space = if icon.is_some() { 17.0 } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(galley.size().x + 18.0 + icon_space, 24.0),
+        Sense::hover(),
+    );
+    ui.painter().rect_filled(
+        rect,
+        Rounding::same(8.0),
+        if highlight {
+            ASTRAL_CHIP_ACTIVE
+        } else {
+            ASTRAL_HEADER
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(8.0),
+        Stroke::new(
+            1.0,
+            if highlight {
+                theme::accent().gamma_multiply(0.45)
+            } else {
+                ASTRAL_CONTROL
+            },
+        ),
+    );
+    let mut x = rect.left() + 9.0;
+    if let Some(icon) = icon {
+        paint_svg_icon(
+            app,
+            ui,
+            Rect::from_center_size(pos2(x + 6.0, rect.center().y), vec2(12.0, 12.0)),
+            icon,
+            None,
+        );
+        x += 17.0;
+    }
+    ui.painter().galley(
+        pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+}
+
+fn project_info_row(ui: &mut Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(theme::regular_font(11.5))
+                .color(theme::muted()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(value)
+                    .font(theme::semi_font(11.5))
+                    .color(theme::text()),
+            );
+        });
+    });
+}
+
+fn project_sidebar_link(ui: &mut Ui, label: &str, url: &str) {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(8.0), ASTRAL_ROW_HOVER);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(14.0, 14.0)),
+        Icon::Globe,
+        if resp.hovered() {
+            theme::text()
+        } else {
+            ASTRAL_ICON
+        },
+        1.4,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 29.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular_font(11.5),
+        if resp.hovered() {
+            theme::text()
+        } else {
+            ASTRAL_CHIP_TEXT
+        },
+    );
+    if resp.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
+}
+
+fn catalog_project_sidebar(app: &mut App, ui: &mut Ui) {
+    let Some(catalog) = app.catalog.clone() else {
+        return;
+    };
+    let Some(inst) = app.data.instance(&catalog.instance_id).cloned() else {
+        return;
+    };
+    let Some(view) = catalog.project.as_ref() else {
+        return;
+    };
+    let normal_style: egui::Style = ui.style().as_ref().clone();
+    ui.set_style(page_scroll_style(&normal_style));
+    ScrollArea::vertical()
+        .id_salt("catalog_project_sidebar")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_style(normal_style.clone());
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(tr("Details"))
+                    .font(theme::semi_font(16.0))
+                    .color(theme::text()),
+            );
+            ui.add_space(10.0);
+
+            if view.loading || view.project.is_none() {
+                let t = ui.input(|i| i.time) as f32;
+                for (idx, frac) in [0.72f32, 0.48, 0.64, 0.4, 0.56, 0.34]
+                    .iter()
+                    .enumerate()
+                {
+                    let width = ui.available_width() * frac;
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(width, 10.0), Sense::hover());
+                    let alpha = 0.06
+                        + 0.05 * ((t * 2.0 + idx as f32 * 0.7).sin() * 0.5 + 0.5);
+                    ui.painter().rect_filled(
+                        rect,
+                        Rounding::same(4.0),
+                        blend_color(Color32::WHITE, alpha, ASTRAL_HEADER),
+                    );
+                    ui.add_space(9.0);
+                }
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+
+            let Some(project) = view.project.as_ref() else {
+                return;
+            };
+            let loaders = project_loader_slugs(&view.hit, Some(project), &view.versions);
+            let current_loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
+
+            catalog_section_label(ui, tr("For instance"));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                project_tag_chip(app, ui, &inst.name, None, false);
+                project_tag_chip(app, ui, &inst.mc, None, false);
+                let loader_label = if inst.loader.is_horizon() {
+                    "Horizon".to_owned()
+                } else if let Some(loader) = current_loader.as_deref() {
+                    loader_display_name(loader)
+                } else {
+                    tr("Vanilla").to_owned()
+                };
+                project_tag_chip(app, ui, &loader_label, None, false);
+            });
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(12.0);
+
+            catalog_section_label(ui, tr("Platforms"));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                project_tag_chip(
+                    app,
+                    ui,
+                    &project_type_label(&project.project_type),
+                    None,
+                    false,
+                );
+                for slug in &loaders {
+                    let highlight = current_loader.as_deref() == Some(slug.as_str());
+                    let icon = loader_svg(slug);
+                    project_tag_chip(app, ui, &loader_display_name(slug), icon, highlight);
+                }
+                if view.hit.client_side == "required" || view.hit.client_side == "optional" {
+                    project_tag_chip(app, ui, tr("Client side"), None, false);
+                }
+                if view.hit.server_side == "required" || view.hit.server_side == "optional" {
+                    project_tag_chip(app, ui, tr("Server side"), None, false);
+                }
+            });
+
+            let game_versions = project_game_versions(&view.hit, &view.versions);
+            if !game_versions.is_empty() {
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(12.0);
+                catalog_section_label(ui, tr("Game versions"));
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for gv in game_versions.iter().take(8) {
+                        let highlight = gv == &inst.mc;
+                        project_tag_chip(app, ui, gv, None, highlight);
+                    }
+                    if game_versions.len() > 8 {
+                        project_tag_chip(
+                            app,
+                            ui,
+                            &format!("+{}", game_versions.len() - 8),
+                            None,
+                            false,
+                        );
+                    }
+                });
+            }
+
+            let categories = project_category_labels(Some(project), &view.hit);
+            if !categories.is_empty() {
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(12.0);
+                catalog_section_label(ui, tr("Categories"));
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for category in &categories {
+                        project_tag_chip(app, ui, category, None, false);
+                    }
+                });
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(12.0);
+            project_info_row(ui, tr("Type"), &project_type_label(&project.project_type));
+            ui.add_space(5.0);
+            let downloads = project.downloads.max(view.hit.downloads);
+            project_info_row(ui, tr("Downloads"), &format_compact_count(downloads));
+            let followers = project.followers.max(view.hit.follows);
+            if followers > 0 {
+                ui.add_space(5.0);
+                project_info_row(ui, tr("Followers"), &format_compact_count(followers));
+            }
+            let updated_str = if !project.updated.trim().is_empty() {
+                project.updated.as_str()
+            } else {
+                view.hit.date_modified.as_str()
+            };
+            if let Some(secs) = crate::model::parse_rfc3339_secs(updated_str) {
+                ui.add_space(5.0);
+                project_info_row(ui, tr("Updated"), &format_relative(secs));
+            }
+            if let Some(secs) = crate::model::parse_rfc3339_secs(&project.published) {
+                ui.add_space(5.0);
+                project_info_row(ui, tr("Published"), &format_relative(secs));
+            }
+            if let Some(license) = &project.license {
+                let name = if !license.name.trim().is_empty() {
+                    license.name.as_str()
+                } else {
+                    license.id.as_str()
+                };
+                if !name.trim().is_empty() {
+                    ui.add_space(5.0);
+                    project_info_row(ui, tr("License"), name);
+                }
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(12.0);
+            catalog_section_label(ui, tr("Links"));
+            ui.add_space(6.0);
+            project_sidebar_link(ui, tr("Open in browser"), &catalog_project_url(&view.hit));
+            if let Some(license) = &project.license {
+                if let Some(url) = license
+                    .url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                {
+                    let name = if !license.name.trim().is_empty() {
+                        license.name.as_str()
+                    } else {
+                        license.id.as_str()
+                    };
+                    if !name.trim().is_empty() {
+                        project_sidebar_link(ui, name, url);
+                    }
+                }
+            }
+            if let Some(url) = project
+                .source_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            {
+                project_sidebar_link(ui, tr("Source code"), url);
+            }
+            if let Some(url) = project
+                .issues_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            {
+                project_sidebar_link(ui, tr("Issue tracker"), url);
+            }
+            if let Some(url) = project
+                .wiki_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            {
+                project_sidebar_link(ui, tr("Wiki"), url);
+            }
+            if let Some(url) = project
+                .discord_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            {
+                project_sidebar_link(ui, tr("Discord"), url);
+            }
+            ui.add_space(14.0);
+        });
+}
+
+fn catalog_nav_link(ui: &mut Ui, label: &str, icon: Option<Icon>) -> Response {
+    let galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), theme::semi_font(12.0), ASTRAL_CHIP_TEXT)
+    });
+    let icon_space = if icon.is_some() { 18.0 } else { 0.0 };
+    let width = galley.size().x + 18.0 + icon_space;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(7.0), ASTRAL_CONTROL);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let color = if resp.hovered() {
+        theme::text()
+    } else {
+        ASTRAL_CHIP_TEXT
+    };
+    let mut x = rect.left() + 9.0;
+    if let Some(icon) = icon {
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(pos2(x + 6.0, rect.center().y), vec2(13.0, 13.0)),
+            icon,
+            color,
+            1.5,
+        );
+        x += 18.0;
+    }
+    ui.painter().galley(
+        pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    resp
+}
+
+fn project_tab_button(ui: &mut Ui, label: &str, active: bool) -> Response {
+    let galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(
+            label.to_owned(),
+            theme::semi_font(13.0),
+            if active { theme::text() } else { theme::muted() },
+        )
+    });
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(galley.size().x + 6.0, 36.0), Sense::click());
+    let color = if active {
+        theme::text()
+    } else if resp.hovered() {
+        ASTRAL_PRIMARY
+    } else {
+        theme::muted()
+    };
+    ui.painter().galley(
+        pos2(rect.left() + 3.0, rect.center().y - galley.size().y / 2.0 - 1.0),
+        galley,
+        color,
+    );
+    if active {
+        let underline = Rect::from_min_max(
+            pos2(rect.left() + 1.0, rect.bottom() - 3.0),
+            pos2(rect.right() - 1.0, rect.bottom() - 1.0),
+        );
+        ui.painter()
+            .rect_filled(underline, Rounding::same(1.5), theme::accent());
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn project_stat(ui: &mut Ui, icon: Icon, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
+        paint_icon(ui.painter(), rect, icon, ASTRAL_SECONDARY, 1.3);
+        ui.label(
+            RichText::new(text)
+                .font(theme::regular_font(11.5))
+                .color(ASTRAL_SECONDARY),
+        );
+    });
+}
+
+fn project_gallery(
+    app: &mut App,
+    ui: &mut Ui,
+    gallery: &[modrinth::GalleryImage],
+    icon_paths: &std::collections::HashMap<String, String>,
+) {
+    let mut images: Vec<&modrinth::GalleryImage> = gallery
+        .iter()
+        .filter(|image| !image.url.trim().is_empty())
+        .collect();
+    if images.is_empty() {
+        return;
+    }
+    images.sort_by_key(|image| !image.featured);
+    ScrollArea::horizontal()
+        .id_salt("project_gallery")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+                for image in images {
+                    let (rect, mut resp) =
+                        ui.allocate_exact_size(vec2(220.0, 124.0), Sense::click());
+                    let tooltip = image
+                        .title
+                        .as_deref()
+                        .filter(|text| !text.trim().is_empty())
+                        .or_else(|| {
+                            image
+                                .description
+                                .as_deref()
+                                .filter(|text| !text.trim().is_empty())
+                        });
+                    if let Some(tip) = tooltip {
+                        resp = resp.on_hover_text(tip);
+                    }
+                    let texture = app
+                        .icon_texture_for(ui.ctx(), &image.url)
+                        .or_else(|| {
+                            let path = icon_paths.get(&image.url)?;
+                            app.texture_for(ui.ctx(), path)
+                        });
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if let Some(texture) = texture {
+                        paint_rounded_texture(ui, rect, 12.0, texture, Color32::WHITE);
+                    } else {
+                        ui.painter()
+                            .rect_filled(rect, Rounding::same(12.0), ASTRAL_HEADER);
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(rect.center(), vec2(22.0, 22.0)),
+                            Icon::Grid,
+                            theme::dim(),
+                            1.4,
+                        );
+                    }
+                    ui.painter().rect_stroke(
+                        rect,
+                        Rounding::same(12.0),
+                        Stroke::new(
+                            1.0,
+                            if resp.hovered() {
+                                ASTRAL_SURFACE_5
+                            } else {
+                                ASTRAL_CONTROL
+                            },
+                        ),
+                    );
+                    if resp.clicked() {
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(&image.url));
+                    }
+                }
+            });
+        });
+}
+
+fn version_type_badge(ui: &mut Ui, version_type: &str) {
+    let (label, color, fill) = match version_type.to_lowercase().as_str() {
+        "release" => (tr("Release"), theme::accent(), ASTRAL_CHIP_ACTIVE),
+        "beta" => (
+            tr("Beta"),
+            ASTRAL_ORANGE,
+            Color32::from_rgba_unmultiplied(255, 163, 71, 26),
+        ),
+        "alpha" => (tr("Alpha"), theme::muted(), ASTRAL_CONTROL),
+        _ => (tr("Version"), ASTRAL_CHIP_TEXT, ASTRAL_CONTROL),
+    };
+    let galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), theme::regular_font(10.0), color)
+    });
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
+    ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(6.0),
+        Stroke::new(1.0, color.gamma_multiply(0.35)),
+    );
+    ui.painter().galley(
+        pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+}
+
+fn project_text_link(ui: &mut Ui, label: &str) -> Response {
+    let galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), theme::semi_font(12.0), theme::accent())
+    });
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(galley.size().x + 4.0, 24.0), Sense::click());
+    let color = if resp.hovered() {
+        theme::accent_hover()
+    } else {
+        theme::accent()
+    };
+    ui.painter().galley(
+        pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn catalog_project_page(
+    app: &mut App,
+    ui: &mut Ui,
+    inst: &Instance,
+    catalog: &crate::app::CatalogState,
+    installed: &HashSet<String>,
+    installed_versions: &HashSet<String>,
+) {
+    use crate::app::CatalogProjectTab;
+    let Some(view) = catalog.project.as_ref() else {
+        return;
+    };
+    let mut go_back = false;
+    let mut go_close = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if catalog_nav_link(ui, tr("Back to results"), Some(Icon::Back)).clicked() {
+            go_back = true;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if catalog_nav_link(ui, tr("Instance content"), None).clicked() {
+                go_close = true;
+            }
+        });
+    });
+    if go_close {
+        app.catalog = None;
+        app.instance_scroll_reset = true;
+        return;
+    }
+    if go_back {
+        if let Some(catalog) = app.catalog.as_mut() {
+            catalog.project = None;
+            catalog.project_tab = CatalogProjectTab::Description;
+        }
+        app.instance_scroll_reset = true;
+        return;
+    }
+    ui.add_space(8.0);
+
+    if view.loading {
+        catalog_project_skeleton(ui);
+        return;
+    }
+    if let Some(error) = view.error.as_deref() {
+        let mut retry = false;
+        egui::Frame::none()
+            .fill(ASTRAL_ROW)
+            .stroke(Stroke::new(1.0, ASTRAL_CONTROL))
+            .rounding(Rounding::same(16.0))
+            .inner_margin(Margin::same(24.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(tr("Could not load project"))
+                        .font(theme::semi_font(18.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(error)
+                        .font(theme::regular_font(12.5))
+                        .color(theme::red()),
+                );
+                ui.add_space(14.0);
+                if secondary_button(ui, tr("Retry")).clicked() {
+                    retry = true;
+                }
+            });
+        if retry {
+            app.open_catalog_project(view.hit.clone());
+        }
+        return;
+    }
+    let Some(project) = view.project.as_ref() else {
+        return;
+    };
+
+    let current_loader = crate::modrinth::modrinth_loader(inst.loader).map(str::to_owned);
+    let loaders = project_loader_slugs(&view.hit, Some(project), &view.versions);
+    let game_versions = project_game_versions(&view.hit, &view.versions);
+
+    egui::Frame::none()
+        .fill(ASTRAL_ROW)
+        .stroke(Stroke::new(1.0, ASTRAL_CONTROL))
+        .rounding(Rounding::same(16.0))
+        .inner_margin(Margin::same(22.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let (icon_rect, _) =
+                    ui.allocate_exact_size(vec2(104.0, 104.0), Sense::hover());
+                let painter = ui.painter().clone();
+                paint_catalog_icon_rounding(
+                    app,
+                    ui,
+                    &painter,
+                    icon_rect,
+                    &view.hit,
+                    &catalog.icon_paths,
+                    20.0,
+                );
+                ui.add_space(18.0);
+                ui.vertical(|ui| {
+                    let col_width = ui.available_width().max(160.0);
+                    ui.set_width(col_width);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
+                        project_tag_chip(
+                            app,
+                            ui,
+                            &project_type_label(&project.project_type),
+                            None,
+                            false,
+                        );
+                        for slug in &loaders {
+                            let highlight = current_loader.as_deref() == Some(slug.as_str());
+                            let icon = loader_svg(slug);
+                            project_tag_chip(
+                                app,
+                                ui,
+                                &loader_display_name(slug),
+                                icon,
+                                highlight,
+                            );
+                        }
+                        for gv in game_versions.iter().take(3) {
+                            project_tag_chip(app, ui, gv, None, gv == &inst.mc);
+                        }
+                        if game_versions.len() > 3 {
+                            project_tag_chip(
+                                app,
+                                ui,
+                                &format!("+{}", game_versions.len() - 3),
+                                None,
+                                false,
+                            );
+                        }
+                        if view.hit.client_side == "required"
+                            || view.hit.client_side == "optional"
+                        {
+                            project_tag_chip(app, ui, tr("Client side"), None, false);
+                        }
+                        if view.hit.server_side == "required"
+                            || view.hit.server_side == "optional"
+                        {
+                            project_tag_chip(app, ui, tr("Server side"), None, false);
+                        }
+                    });
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(&project.title)
+                            .font(theme::bold_font(28.0))
+                            .color(theme::text()),
+                    );
+                    if !view.hit.author.trim().is_empty() {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(format!("{} {}", tr("by"), view.hit.author))
+                                .font(theme::regular_font(12.5))
+                                .color(ASTRAL_SECONDARY),
+                        );
+                    }
+                    let summary = if !view.hit.description.trim().is_empty() {
+                        view.hit.description.as_str()
+                    } else {
+                        project.description.as_str()
+                    };
+                    if !summary.trim().is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(summary)
+                                .font(theme::regular_font(14.0))
+                                .color(ASTRAL_PRIMARY),
+                        );
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(14.0, 4.0);
+                        let downloads = project.downloads.max(view.hit.downloads);
+                        project_stat(
+                            ui,
+                            Icon::Download,
+                            &format!(
+                                "{} {}",
+                                format_compact_count(downloads),
+                                tr("downloads")
+                            ),
+                        );
+                        let followers = project.followers.max(view.hit.follows);
+                        if followers > 0 {
+                            project_stat(
+                                ui,
+                                Icon::Heart,
+                                &format!(
+                                    "{} {}",
+                                    format_compact_count(followers),
+                                    tr("followers")
+                                ),
+                            );
+                        }
+                        let updated = if !project.updated.trim().is_empty() {
+                            project.updated.as_str()
+                        } else {
+                            view.hit.date_modified.as_str()
+                        };
+                        if let Some(secs) = crate::model::parse_rfc3339_secs(updated) {
+                            project_stat(ui, Icon::Clock, &format_relative(secs));
+                        }
+                    });
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (install_rect, _) =
+                            ui.allocate_exact_size(vec2(136.0, 38.0), Sense::hover());
+                        let install = install_action_button(
+                            ui,
+                            install_rect,
+                            app.content_job_phase(&view.hit.project_id),
+                            ("catalog_detail_install", view.hit.project_id.as_str()),
+                        );
+                        if install.clicked() {
+                            app.install_catalog_project(view.hit.clone());
+                        }
+                        if installed.contains(&view.hit.project_id) {
+                            let (badge_rect, _) = ui
+                                .allocate_exact_size(vec2(112.0, 30.0), Sense::hover());
+                            paint_installed_badge(ui, badge_rect, false);
+                        }
+                        if secondary_icon_button(ui, tr("Open in browser"), Icon::Globe)
+                            .clicked()
+                        {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(
+                                catalog_project_url(&view.hit),
+                            ));
+                        }
+                    });
+                });
+            });
+        });
+
+    let mut new_tab: Option<CatalogProjectTab> = None;
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 22.0;
+        ui.add_space(4.0);
+        if project_tab_button(
+            ui,
+            tr("Description"),
+            catalog.project_tab == CatalogProjectTab::Description,
+        )
+        .clicked()
+        {
+            new_tab = Some(CatalogProjectTab::Description);
+        }
+        if project_tab_button(
+            ui,
+            &format!("{} ({})", tr("Versions"), view.versions.len()),
+            catalog.project_tab == CatalogProjectTab::Versions,
+        )
+        .clicked()
+        {
+            new_tab = Some(CatalogProjectTab::Versions);
+        }
+    });
+    let (line_rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(line_rect, Rounding::ZERO, ASTRAL_CONTROL);
+    let active_tab = new_tab.unwrap_or(catalog.project_tab);
+    if let Some(tab) = new_tab {
+        if tab != catalog.project_tab {
+            if let Some(catalog) = app.catalog.as_mut() {
+                catalog.project_tab = tab;
+            }
+            app.instance_scroll_reset = true;
+        }
+    }
+    ui.add_space(16.0);
+
+    match active_tab {
+        CatalogProjectTab::Description => {
+            if !project.gallery.is_empty() {
+                project_gallery(app, ui, &project.gallery, &catalog.icon_paths);
+                ui.add_space(16.0);
+            }
+            let body = if project.body.trim().is_empty() {
+                project.description.as_str()
+            } else {
+                project.body.as_str()
+            };
+            let max_width = ui.available_width().min(880.0).max(220.0);
+            ui.allocate_ui_with_layout(
+                vec2(max_width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(max_width);
+                    render_project_markdown(ui, body);
+                },
+            );
+            ui.add_space(14.0);
+        }
+        CatalogProjectTab::Versions => {
+            render_project_versions(app, ui, inst, view, installed, installed_versions);
+        }
+    }
+}
+
+fn render_project_versions(
+    app: &mut App,
+    ui: &mut Ui,
+    inst: &Instance,
+    view: &crate::app::CatalogProjectView,
+    _installed: &HashSet<String>,
+    installed_versions: &HashSet<String>,
+) {
+    let (mut active_type, mut limit, mut open_changelog) = app
+        .catalog
+        .as_ref()
+        .map(|catalog| {
+            (
+                catalog.project_version_type.clone(),
+                catalog.project_versions_limit.max(20),
+                catalog.project_changelog.clone(),
+            )
+        })
+        .unwrap_or((None, 20, None));
+
+    let loader_name = if inst.loader.is_horizon() {
+        "Horizon".to_owned()
+    } else if let Some(loader) = crate::modrinth::modrinth_loader(inst.loader) {
+        loader_display_name(loader)
+    } else {
+        tr("Vanilla").to_owned()
+    };
+    ui.label(
+        RichText::new(format!(
+            "{}: {} · Minecraft {}",
+            tr("Compatible with"),
+            loader_name,
+            inst.mc
+        ))
+        .font(theme::regular_font(11.5))
+        .color(ASTRAL_SECONDARY),
+    );
+    ui.add_space(10.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for (value, label) in [
+            (None, tr("All")),
+            (Some("release"), tr("Release")),
+            (Some("beta"), tr("Beta")),
+            (Some("alpha"), tr("Alpha")),
+        ] {
+            let active = active_type.as_deref() == value;
+            if content_filter_chip(ui, label, active).clicked() {
+                active_type = value.map(str::to_owned);
+                limit = 20;
+                if let Some(catalog) = app.catalog.as_mut() {
+                    catalog.project_version_type = active_type.clone();
+                    catalog.project_versions_limit = limit;
+                }
+            }
+        }
+    });
+    ui.add_space(12.0);
+
+    let versions: Vec<&modrinth::Version> = view
+        .versions
+        .iter()
+        .filter(|version| {
+            active_type
+                .as_deref()
+                .map_or(true, |kind| version.version_type.eq_ignore_ascii_case(kind))
+        })
+        .collect();
+    if versions.is_empty() {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 110.0), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, Rounding::same(12.0), ASTRAL_ROW);
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(12.0),
+            Stroke::new(1.0, ASTRAL_CONTROL),
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            tr("No compatible versions found."),
+            theme::regular_font(12.0),
+            theme::muted(),
+        );
+        return;
+    }
+
+    for version in versions.iter().take(limit) {
+        let bg_fill_idx = ui.painter().add(egui::Shape::Noop);
+        let bg_stroke_idx = ui.painter().add(egui::Shape::Noop);
+        let card = egui::Frame::none()
+            .inner_margin(Margin::same(16.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                        let (button_rect, _) =
+                            ui.allocate_exact_size(vec2(116.0, 32.0), Sense::hover());
+                        if installed_versions.contains(&version.id) {
+                            let badge_rect =
+                                Rect::from_center_size(button_rect.center(), vec2(116.0, 28.0));
+                            paint_installed_badge(ui, badge_rect, false);
+                        } else {
+                            let response = install_action_button(
+                                ui,
+                                button_rect,
+                                app.content_job_phase(&version.id),
+                                ("version_install", version.id.as_str()),
+                            );
+                            if response.clicked() {
+                                app.install_catalog_version(&version.id);
+                            }
+                        }
+                        ui.add_space(10.0);
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                                let title = if !version.name.trim().is_empty()
+                                    && version.name.trim() != version.version_number.trim()
+                                {
+                                    format!(
+                                        "{} · {}",
+                                        version.name.trim(),
+                                        version.version_number.trim()
+                                    )
+                                } else if !version.version_number.trim().is_empty() {
+                                    version.version_number.clone()
+                                } else if !version.name.trim().is_empty() {
+                                    version.name.clone()
+                                } else {
+                                    version.id.clone()
+                                };
+                                ui.label(
+                                    RichText::new(title)
+                                        .font(theme::semi_font(14.0))
+                                        .color(theme::text()),
+                                );
+                                version_type_badge(ui, &version.version_type);
+                            });
+                            let mut meta: Vec<String> = Vec::new();
+                            if let Some(secs) =
+                                crate::model::parse_rfc3339_secs(&version.date_published)
+                            {
+                                meta.push(format_relative(secs));
+                            }
+                            if version.downloads > 0 {
+                                meta.push(format!(
+                                    "{} {}",
+                                    format_compact_count(version.downloads),
+                                    tr("downloads")
+                                ));
+                            }
+                            if let Some(file) = version
+                                .files
+                                .iter()
+                                .find(|file| file.primary)
+                                .or_else(|| version.files.first())
+                            {
+                                let mut text = file.filename.clone();
+                                if file.size > 0 {
+                                    text.push_str(&format!(" · {}", format_bytes(file.size)));
+                                }
+                                meta.push(text);
+                            }
+                            if !meta.is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(meta.join("  ·  "))
+                                        .font(theme::regular_font(11.0))
+                                        .color(ASTRAL_SECONDARY),
+                                );
+                            }
+                        });
+                    });
+
+                    let mut chips: Vec<String> = Vec::new();
+                    for gv in &version.game_versions {
+                        if !chips.iter().any(|existing| existing == gv) {
+                            chips.push(gv.clone());
+                        }
+                    }
+                    let mut loader_chips: Vec<String> = Vec::new();
+                    for loader in &version.loaders {
+                        if !loader.trim().is_empty()
+                            && !loader_chips.iter().any(|existing| existing == loader)
+                        {
+                            loader_chips.push(loader.clone());
+                        }
+                    }
+                    if !chips.is_empty() || !loader_chips.is_empty() {
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                            for gv in chips.iter().take(6) {
+                                let highlight = gv == &inst.mc;
+                                project_tag_chip(app, ui, gv, None, highlight);
+                            }
+                            if chips.len() > 6 {
+                                project_tag_chip(
+                                    app,
+                                    ui,
+                                    &format!("+{}", chips.len() - 6),
+                                    None,
+                                    false,
+                                );
+                            }
+                            for loader in &loader_chips {
+                                let icon = loader_svg(&loader.to_lowercase());
+                                let highlight = crate::modrinth::modrinth_loader(inst.loader)
+                                    .map(|current| current.eq_ignore_ascii_case(loader))
+                                    .unwrap_or(false)
+                                    || (inst.loader.is_horizon()
+                                        && loader.eq_ignore_ascii_case("horizon"));
+                                project_tag_chip(
+                                    app,
+                                    ui,
+                                    &loader_display_name(loader),
+                                    icon,
+                                    highlight,
+                                );
+                            }
+                        });
+                    }
+
+                    if let Some(changelog) = version
+                        .changelog
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                    {
+                        ui.add_space(8.0);
+                        let is_open = open_changelog.as_deref() == Some(version.id.as_str());
+                        let label = if is_open {
+                            tr("Hide changelog")
+                        } else {
+                            tr("Changelog")
+                        };
+                        if project_text_link(ui, label).clicked() {
+                            let next = if is_open {
+                                None
+                            } else {
+                                Some(version.id.clone())
+                            };
+                            open_changelog = next.clone();
+                            if let Some(catalog) = app.catalog.as_mut() {
+                                catalog.project_changelog = next;
+                            }
+                        }
+                        if is_open {
+                            ui.add_space(8.0);
+                            let (rule, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 1.0),
+                                Sense::hover(),
+                            );
+                            ui.painter()
+                                .rect_filled(rule, Rounding::ZERO, ASTRAL_CONTROL);
+                            ui.add_space(8.0);
+                            let changelog: String = changelog.chars().take(12000).collect();
+                            let max_width = ui.available_width().min(820.0).max(200.0);
+                            ui.allocate_ui_with_layout(
+                                vec2(max_width, 0.0),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(max_width);
+                                    render_project_markdown(ui, &changelog);
+                                },
+                            );
+                        }
+                    }
+                });
+            });
+        let rect = card.response.rect;
+        let hovered = ui.rect_contains_pointer(rect);
+        ui.painter().set(
+            bg_fill_idx,
+            egui::Shape::rect_filled(
+                rect,
+                Rounding::same(12.0),
+                if hovered {
+                    ASTRAL_ROW_HOVER
+                } else {
+                    ASTRAL_ROW
+                },
+            ),
+        );
+        ui.painter().set(
+            bg_stroke_idx,
+            egui::Shape::rect_stroke(
+                rect,
+                Rounding::same(12.0),
+                Stroke::new(1.0, ASTRAL_CONTROL),
+            ),
+        );
+        ui.add_space(8.0);
+    }
+
+    if versions.len() > limit {
+        ui.add_space(4.0);
+        ui.vertical_centered(|ui| {
+            if secondary_button(ui, tr("Show more")).clicked() {
+                limit += 20;
+                if let Some(catalog) = app.catalog.as_mut() {
+                    catalog.project_versions_limit = limit;
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+}
+
+fn catalog_project_skeleton(ui: &mut Ui) {
+    let t = ui.input(|i| i.time) as f32;
+    let shade = |phase: f32| -> Color32 {
+        let alpha = 0.05 + 0.05 * ((t * 2.0 + phase).sin() * 0.5 + 0.5);
+        blend_color(Color32::WHITE, alpha, ASTRAL_ROW)
+    };
+    egui::Frame::none()
+        .fill(ASTRAL_ROW)
+        .stroke(Stroke::new(1.0, ASTRAL_CONTROL))
+        .rounding(Rounding::same(16.0))
+        .inner_margin(Margin::same(22.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let (icon, _) = ui.allocate_exact_size(vec2(104.0, 104.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(icon, Rounding::same(20.0), shade(0.0));
+                ui.add_space(18.0);
+                ui.vertical(|ui| {
+                    let max_w = ui.available_width();
+                    for (index, (width, height)) in [
+                        (180.0f32, 14.0f32),
+                        (300.0, 28.0),
+                        (430.0, 14.0),
+                        (360.0, 14.0),
+                        (240.0, 12.0),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let (rect, _) = ui.allocate_exact_size(
+                            vec2(width.min(max_w).max(40.0), *height),
+                            Sense::hover(),
+                        );
+                        ui.painter().rect_filled(
+                            rect,
+                            Rounding::same(6.0),
+                            shade(index as f32 * 0.6 + 0.2),
+                        );
+                        ui.add_space(10.0);
+                    }
+                });
+            });
+        });
+    ui.add_space(22.0);
+    let widths = [0.92f32, 0.84, 0.95, 0.7, 0.0, 0.88, 0.62, 0.8];
+    let max_w = ui.available_width();
+    for (index, frac) in widths.iter().enumerate() {
+        if *frac <= 0.0 {
+            ui.add_space(10.0);
+            continue;
+        }
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(max_w * frac, 12.0),
+            Sense::hover(),
+        );
+        ui.painter().rect_filled(
+            rect,
+            Rounding::same(5.0),
+            shade(index as f32 * 0.35 + 0.3),
+        );
+        ui.add_space(10.0);
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(90));
+}
+
+// ---------------------------------------------------------------------------
+// Markdown rendering for project descriptions
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct MdSpan {
+    text: String,
+    bold: bool,
+    italic: bool,
+    strike: bool,
+    code: bool,
+    link: Option<String>,
+}
+
+enum MdBlock {
+    Heading(u8, Vec<MdSpan>),
+    Paragraph(Vec<MdSpan>),
+    Quote(Vec<MdSpan>),
+    ListItem {
+        depth: usize,
+        marker: String,
+        spans: Vec<MdSpan>,
+    },
+    CodeBlock(String),
+    Rule,
+}
+
+struct MdItemBuilder {
+    depth: usize,
+    marker: String,
+    spans: Vec<MdSpan>,
+}
+
+#[derive(Default)]
+struct MdParserState {
+    blocks: Vec<MdBlock>,
+    lists: Vec<Option<u64>>,
+    items: Vec<MdItemBuilder>,
+    bold: usize,
+    italic: usize,
+    strike: usize,
+    link: Option<String>,
+    skip_image: usize,
+    in_code: Option<String>,
+    heading: Option<(u8, Vec<MdSpan>)>,
+    paragraph: Vec<MdSpan>,
+    quote_depth: usize,
+}
+
+impl MdParserState {
+    fn push_span(&mut self, text: &str, code: bool) {
+        if text.is_empty() {
+            return;
+        }
+        let span = MdSpan {
+            text: text.to_owned(),
+            bold: self.bold > 0,
+            italic: self.italic > 0,
+            strike: self.strike > 0,
+            code,
+            link: self.link.clone(),
+        };
+        let target = if let Some((_, spans)) = self.heading.as_mut() {
+            spans
+        } else {
+            &mut self.paragraph
+        };
+        if let Some(last) = target.last_mut() {
+            if last.bold == span.bold
+                && last.italic == span.italic
+                && last.strike == span.strike
+                && last.code == span.code
+                && last.link == span.link
+            {
+                last.text.push_str(&span.text);
+                return;
+            }
+        }
+        target.push(span);
+    }
+
+    fn finish_paragraph(&mut self, spans: Vec<MdSpan>) {
+        if spans.is_empty() {
+            return;
+        }
+        if let Some(item) = self.items.last_mut() {
+            if !item.spans.is_empty() {
+                item.spans.push(MdSpan {
+                    text: " ".to_owned(),
+                    ..Default::default()
+                });
+            }
+            item.spans.extend(spans);
+        } else if self.quote_depth > 0 {
+            self.blocks.push(MdBlock::Quote(spans));
+        } else {
+            self.blocks.push(MdBlock::Paragraph(spans));
+        }
+    }
+
+    fn flush_item_spans(&mut self) {
+        let Some(item) = self.items.last_mut() else {
+            return;
+        };
+        if item.spans.is_empty() {
+            return;
+        }
+        let spans = std::mem::take(&mut item.spans);
+        let depth = item.depth;
+        let marker = item.marker.clone();
+        self.blocks.push(MdBlock::ListItem {
+            depth,
+            marker,
+            spans,
+        });
+    }
+}
+
+fn parse_md_blocks(source: &str) -> Vec<MdBlock> {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    let parser = Parser::new_ext(source, options);
+    let mut state = MdParserState::default();
+    for event in parser {
+        match event {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => {
+                    state.paragraph.clear();
+                }
+                Tag::Heading { level, .. } => {
+                    let level = match level {
+                        pulldown_cmark::HeadingLevel::H1 => 1,
+                        pulldown_cmark::HeadingLevel::H2 => 2,
+                        pulldown_cmark::HeadingLevel::H3 => 3,
+                        pulldown_cmark::HeadingLevel::H4 => 4,
+                        pulldown_cmark::HeadingLevel::H5 => 5,
+                        pulldown_cmark::HeadingLevel::H6 => 6,
+                    };
+                    state.heading = Some((level, Vec::new()));
+                }
+                Tag::BlockQuote(_) => {
+                    state.quote_depth += 1;
+                }
+                Tag::CodeBlock(kind) => {
+                    let lang = match kind {
+                        CodeBlockKind::Fenced(lang) => lang.to_string(),
+                        CodeBlockKind::Indented => String::new(),
+                    };
+                    let _ = lang;
+                    state.in_code = Some(String::new());
+                }
+                Tag::List(start) => {
+                    state.flush_item_spans();
+                    state.lists.push(start);
+                }
+                Tag::Item => {
+                    let marker = match state.lists.last_mut() {
+                        Some(Some(next)) => {
+                            let marker = format!("{next}.");
+                            *next += 1;
+                            marker
+                        }
+                        _ => "•".to_owned(),
+                    };
+                    let depth = state.lists.len().saturating_sub(1);
+                    state.items.push(MdItemBuilder {
+                        depth,
+                        marker,
+                        spans: Vec::new(),
+                    });
+                }
+                Tag::Strong => state.bold += 1,
+                Tag::Emphasis => state.italic += 1,
+                Tag::Strikethrough => state.strike += 1,
+                Tag::Link { dest_url, .. } => {
+                    let url = dest_url.to_string();
+                    let is_url = url.contains("://") || url.starts_with("mailto:");
+                    state.link = is_url.then_some(url);
+                }
+                Tag::Image { .. } => state.skip_image += 1,
+                _ => {}
+            },
+            Event::End(tag_end) => match tag_end {
+                TagEnd::Paragraph => {
+                    let spans = std::mem::take(&mut state.paragraph);
+                    state.finish_paragraph(spans);
+                }
+                TagEnd::Heading(_) => {
+                    if let Some((level, spans)) = state.heading.take() {
+                        if !spans.is_empty() {
+                            state.blocks.push(MdBlock::Heading(level, spans));
+                        }
+                    }
+                }
+                TagEnd::BlockQuote(_) => {
+                    state.quote_depth = state.quote_depth.saturating_sub(1);
+                }
+                TagEnd::CodeBlock => {
+                    if let Some(code) = state.in_code.take() {
+                        state.blocks.push(MdBlock::CodeBlock(code));
+                    }
+                }
+                TagEnd::List(_) => {
+                    state.lists.pop();
+                }
+                TagEnd::Item => {
+                    if let Some(item) = state.items.pop() {
+                        if !item.spans.is_empty() {
+                            state.blocks.push(MdBlock::ListItem {
+                                depth: item.depth,
+                                marker: item.marker,
+                                spans: item.spans,
+                            });
+                        }
+                    }
+                }
+                TagEnd::Strong => state.bold = state.bold.saturating_sub(1),
+                TagEnd::Emphasis => state.italic = state.italic.saturating_sub(1),
+                TagEnd::Strikethrough => state.strike = state.strike.saturating_sub(1),
+                TagEnd::Link => state.link = None,
+                TagEnd::Image => state.skip_image = state.skip_image.saturating_sub(1),
+                _ => {}
+            },
+            Event::Text(text) => {
+                if let Some(code) = state.in_code.as_mut() {
+                    code.push_str(&text);
+                } else if state.skip_image == 0 {
+                    state.push_span(&text, false);
+                }
+            }
+            Event::Code(text) => {
+                if let Some(code) = state.in_code.as_mut() {
+                    code.push_str(&text);
+                } else if state.skip_image == 0 {
+                    state.push_span(&text, true);
+                }
+            }
+            Event::SoftBreak => {
+                if let Some(code) = state.in_code.as_mut() {
+                    code.push('\n');
+                } else if state.skip_image == 0 {
+                    state.push_span(" ", false);
+                }
+            }
+            Event::HardBreak => {
+                if let Some(code) = state.in_code.as_mut() {
+                    code.push('\n');
+                } else if state.skip_image == 0 {
+                    state.push_span("\n", false);
+                }
+            }
+            Event::Rule => {
+                if state.in_code.is_none() {
+                    state.blocks.push(MdBlock::Rule);
+                }
+            }
+            _ => {}
+        }
+    }
+    state.blocks
+}
+
+fn md_inline_galley(
+    ui: &Ui,
+    spans: &[MdSpan],
+    base_size: f32,
+    base_color: Color32,
+    max_width: f32,
+    line_height: Option<f32>,
+    force_bold: bool,
+) -> (std::sync::Arc<egui::Galley>, Vec<(usize, usize, String)>) {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = max_width;
+    let mut links: Vec<(usize, usize, String)> = Vec::new();
+    let mut char_pos = 0usize;
+    for span in spans {
+        if span.text.is_empty() {
+            continue;
+        }
+        let bold = span.bold || force_bold;
+        let font_id = if span.code {
+            theme::mono_font((base_size - 0.5).max(10.0))
+        } else if bold {
+            theme::bold_font(base_size)
+        } else {
+            theme::regular_font(base_size)
+        };
+        let mut color = if span.bold && !force_bold {
+            theme::text()
+        } else {
+            base_color
+        };
+        let mut format = egui::TextFormat {
+            font_id,
+            color,
+            italics: span.italic,
+            line_height,
+            ..Default::default()
+        };
+        if span.code {
+            format.background = if theme::is_light() {
+                Color32::from_rgb(230, 232, 238)
+            } else {
+                ASTRAL_CONTROL
+            };
+            format.color = if theme::is_light() {
+                Color32::from_rgb(40, 42, 52)
+            } else {
+                ASTRAL_CHIP_TEXT
+            };
+            color = format.color;
+        }
+        if span.strike {
+            format.strikethrough = Stroke::new(1.0, color);
+        }
+        if let Some(link) = &span.link {
+            format.color = theme::accent();
+            format.underline = Stroke::new(1.0, theme::accent().gamma_multiply(0.7));
+            let start = char_pos;
+            let end = start + span.text.chars().count();
+            links.push((start, end, link.clone()));
+        }
+        char_pos += span.text.chars().count();
+        job.append(&span.text, 0.0, format);
+    }
+    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    (galley, links)
+}
+
+fn md_render_spans(
+    ui: &mut Ui,
+    spans: &[MdSpan],
+    base_size: f32,
+    base_color: Color32,
+    line_height: Option<f32>,
+    force_bold: bool,
+    indent: f32,
+    marker: Option<&str>,
+    quote_bar: bool,
+) {
+    let full_width = ui.available_width().max(120.0);
+    let extra_indent =
+        indent + if marker.is_some() { 22.0 } else { 0.0 } + if quote_bar { 14.0 } else { 0.0 };
+    let text_width = (full_width - extra_indent).max(80.0);
+    let (galley, links) = md_inline_galley(
+        ui,
+        spans,
+        base_size,
+        base_color,
+        text_width,
+        line_height,
+        force_bold,
+    );
+    let height = galley.size().y.max(base_size + 2.0);
+    let sense = if links.is_empty() {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(full_width, height), sense);
+    let painter = ui.painter().clone();
+    if quote_bar {
+        let bar = Rect::from_min_size(
+            pos2(rect.left() + 2.0, rect.top() + 1.0),
+            vec2(3.0, (height - 2.0).max(4.0)),
+        );
+        painter.rect_filled(
+            bar,
+            Rounding::same(2.0),
+            theme::accent().gamma_multiply(0.45),
+        );
+    }
+    if let Some(marker) = marker {
+        painter.text(
+            pos2(rect.left() + indent, rect.top() + 1.0),
+            Align2::LEFT_TOP,
+            marker,
+            theme::regular_font(base_size),
+            ASTRAL_SECONDARY,
+        );
+    }
+    let text_pos = pos2(rect.left() + extra_indent, rect.top());
+    painter.galley(text_pos, galley.clone(), base_color);
+    if !links.is_empty() {
+        let hovered_link = ui.input(|i| i.pointer.hover_pos()).and_then(|pos| {
+            if !rect.contains(pos) {
+                return None;
+            }
+            let rel = pos - text_pos;
+            let cursor = galley.cursor_from_pos(vec2(rel.x, rel.y));
+            let index = cursor.ccursor.index;
+            links
+                .iter()
+                .find(|(start, end, _)| index >= *start && index < *end)
+                .map(|(_, _, url)| url.clone())
+        });
+        if let Some(url) = hovered_link {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&url));
+            }
+        }
+    }
+}
+
+fn render_project_markdown(ui: &mut Ui, source: &str) {
+    let source = source.trim();
+    if source.is_empty() {
+        return;
+    }
+    let blocks = parse_md_blocks(source);
+    let mut first = true;
+    for block in blocks {
+        match block {
+            MdBlock::Heading(level, spans) => {
+                if !first {
+                    ui.add_space(14.0);
+                }
+                let size = match level {
+                    1 => 22.0,
+                    2 => 18.0,
+                    3 => 15.5,
+                    _ => 13.5,
+                };
+                md_render_spans(
+                    ui,
+                    &spans,
+                    size,
+                    theme::text(),
+                    Some(size * 1.3),
+                    true,
+                    0.0,
+                    None,
+                    false,
+                );
+                ui.add_space(4.0);
+            }
+            MdBlock::Paragraph(spans) => {
+                if !first {
+                    ui.add_space(10.0);
+                }
+                md_render_spans(
+                    ui,
+                    &spans,
+                    13.5,
+                    ASTRAL_PRIMARY,
+                    Some(21.0),
+                    false,
+                    0.0,
+                    None,
+                    false,
+                );
+            }
+            MdBlock::Quote(spans) => {
+                if !first {
+                    ui.add_space(10.0);
+                }
+                md_render_spans(
+                    ui,
+                    &spans,
+                    13.5,
+                    ASTRAL_SECONDARY,
+                    Some(21.0),
+                    false,
+                    6.0,
+                    None,
+                    true,
+                );
+            }
+            MdBlock::ListItem {
+                depth,
+                marker,
+                spans,
+            } => {
+                if !first {
+                    ui.add_space(4.0);
+                }
+                md_render_spans(
+                    ui,
+                    &spans,
+                    13.5,
+                    ASTRAL_PRIMARY,
+                    Some(21.0),
+                    false,
+                    2.0 + depth as f32 * 18.0,
+                    Some(&marker),
+                    false,
+                );
+            }
+            MdBlock::CodeBlock(code) => {
+                if !first {
+                    ui.add_space(10.0);
+                }
+                let code = code.trim_end().to_owned();
+                egui::Frame::none()
+                    .fill(ASTRAL_HEADER)
+                    .stroke(Stroke::new(1.0, ASTRAL_CONTROL))
+                    .rounding(Rounding::same(10.0))
+                    .inner_margin(Margin::symmetric(14.0, 12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(code)
+                                    .font(theme::mono_font(12.0))
+                                    .color(ASTRAL_CHIP_TEXT),
+                            )
+                            .wrap(),
+                        );
+                    });
+            }
+            MdBlock::Rule => {
+                ui.add_space(12.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, Rounding::ZERO, ASTRAL_CONTROL);
+                ui.add_space(12.0);
+            }
+        }
+        first = false;
     }
 }
 
@@ -4357,7 +5709,91 @@ fn astral_toolbar_button(ui: &mut Ui, label: &str, icon: Icon, primary: bool) ->
     resp
 }
 
+fn handle_content_drop(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    let (hovered, dropped) = ui.ctx().input(|i| {
+        (
+            !i.raw.hovered_files.is_empty(),
+            i.raw.dropped_files.clone(),
+        )
+    });
+    if hovered {
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            Id::new("content_drop_overlay"),
+        ));
+        let rect = ui.clip_rect().shrink(10.0);
+        painter.rect_filled(
+            rect,
+            Rounding::same(16.0),
+            Color32::from_rgba_unmultiplied(9, 9, 10, 210),
+        );
+        painter.rect_stroke(
+            rect,
+            Rounding::same(16.0),
+            Stroke::new(1.5, theme::accent().gamma_multiply(0.85)),
+        );
+        let galley = ui.fonts(|fonts| {
+            fonts.layout_no_wrap(
+                tr("Drop files to add them to the instance").to_owned(),
+                theme::semi_font(15.0),
+                theme::text(),
+            )
+        });
+        painter.galley(
+            pos2(
+                rect.center().x - galley.size().x / 2.0,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            theme::text(),
+        );
+        ui.ctx().request_repaint();
+    }
+    if dropped.is_empty() {
+        return;
+    }
+    let instance_dir = app.paths.instance_dir(inst);
+    let horizon = inst.loader.is_horizon();
+    let mut imported = false;
+    for file in dropped {
+        let Some(path) = file.path.as_ref() else {
+            continue;
+        };
+        if !path.is_file() {
+            continue;
+        }
+        let Some(folder) = modrinth::classify_dropped_file(path) else {
+            continue;
+        };
+        let folder = if horizon && folder == "mods" {
+            "horizon-mods"
+        } else {
+            folder
+        };
+        let Some(file_name) = path.file_name() else {
+            continue;
+        };
+        let target_dir = instance_dir.join(folder);
+        if std::fs::create_dir_all(&target_dir).is_err() {
+            continue;
+        }
+        let target = target_dir.join(file_name);
+        if path == &target {
+            continue;
+        }
+        if std::fs::copy(path, &target).is_ok() {
+            imported = true;
+        }
+    }
+    if imported {
+        app.invalidate_content_cache();
+        app.content_selected.clear();
+        app.content_title_selection = None;
+    }
+}
+
 fn content_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    handle_content_drop(app, ui, inst);
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
     let query = app.mod_search.trim().to_lowercase();
@@ -11495,19 +12931,6 @@ fn field_label(ui: &mut Ui, text: &str) {
 // ---------------------------------------------------------------------------
 // Toasts
 // ---------------------------------------------------------------------------
-
-
-
-fn format_downloads(value: u64) -> String {
-    if value >= 1_000_000 {
-        format!("{:.1}M", value as f64 / 1_000_000.0)
-    } else if value >= 1_000 {
-        format!("{:.1}K", value as f64 / 1_000.0)
-    } else {
-        value.to_string()
-    }
-}
-
 
 
 

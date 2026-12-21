@@ -108,7 +108,29 @@ struct User {
     username: String,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct License {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct GalleryImage {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub featured: bool,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
 pub struct Project {
     pub id: String,
     #[serde(default)]
@@ -125,6 +147,24 @@ pub struct Project {
     pub categories: Vec<String>,
     #[serde(default)]
     pub downloads: u64,
+    #[serde(default)]
+    pub followers: u64,
+    #[serde(default)]
+    pub updated: String,
+    #[serde(default)]
+    pub published: String,
+    #[serde(default)]
+    pub license: Option<License>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub issues_url: Option<String>,
+    #[serde(default)]
+    pub wiki_url: Option<String>,
+    #[serde(default)]
+    pub discord_url: Option<String>,
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -171,6 +211,60 @@ pub fn content_dir(project_type: &str) -> &'static str {
         "shader" => "shaderpacks",
         "datapack" => "datapacks",
         _ => "mods",
+    }
+}
+
+/// Decide where a file dropped onto the content table should be copied.
+/// Returns the target folder relative to the instance directory.
+pub fn classify_dropped_file(path: &Path) -> Option<&'static str> {
+    let file_name = path.file_name()?.to_string_lossy().to_lowercase();
+    let ext = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "jar" | "hmod" => Some("mods"),
+        "litematic" | "schem" | "schematic" | "nbt" => Some("schematics"),
+        "zip" => {
+            let mut has_shaders = false;
+            let mut has_assets = false;
+            let mut has_data = false;
+            let mut has_pack_meta = false;
+            if let Ok(file) = std::fs::File::open(path) {
+                if let Ok(mut archive) = zip::ZipArchive::new(file) {
+                    for index in 0..archive.len().min(600) {
+                        let Ok(entry) = archive.by_index(index) else {
+                            continue;
+                        };
+                        let name = entry.name().trim_start_matches("./").to_lowercase();
+                        if name.starts_with("shaders/")
+                            || name == "shaders"
+                            || name.contains("/shaders/")
+                        {
+                            has_shaders = true;
+                        } else if name.starts_with("assets/") {
+                            has_assets = true;
+                        } else if name.starts_with("data/") {
+                            has_data = true;
+                        } else if name == "pack.mcmeta" || name.ends_with("/pack.mcmeta") {
+                            has_pack_meta = true;
+                        }
+                    }
+                }
+            }
+            if has_shaders {
+                Some("shaderpacks")
+            } else if has_data && !has_assets {
+                Some("datapacks")
+            } else if has_assets || has_pack_meta {
+                Some("resourcepacks")
+            } else if file_name.ends_with(".zip") {
+                Some("resourcepacks")
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 
