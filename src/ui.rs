@@ -1585,7 +1585,7 @@ fn update_action(app: &mut App, ctx: &egui::Context) {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
         UpdateStatus::Checking => {}
-        _ => app.check_updates(),
+        _ => app.check_updates(ctx),
     }
 }
 

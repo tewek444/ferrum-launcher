@@ -830,17 +830,18 @@ impl App {
         app.resume_jobs();
         app.reattach_server();
         app.reattach_game();
-        app.check_updates();
+        app.check_updates(&cc.egui_ctx);
         app
     }
 
-    pub fn check_updates(&mut self) {
+    pub fn check_updates(&mut self, ctx: &egui::Context) {
         if self.update_status == UpdateStatus::Checking {
             return;
         }
         self.update_status = UpdateStatus::Checking;
         let http = self.http.clone();
         let tx = self.tx.clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = http
                 .get_json_headers::<GithubRelease>(
@@ -852,6 +853,7 @@ impl App {
                 )
                 .map(|release| (release.tag_name, release.html_url));
             let _ = tx.send(Event::UpdateCheck { result });
+            ctx.request_repaint();
         });
     }
 
@@ -3634,8 +3636,9 @@ impl eframe::App for App {
         if !self.installs.is_empty()
             || self.running.is_some()
             || self.server.is_some()
+            || matches!(self.update_status, UpdateStatus::Checking)
         {
-            ctx.request_repaint_after(Duration::from_millis(200));
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
 }
