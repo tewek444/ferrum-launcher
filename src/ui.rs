@@ -12899,7 +12899,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add_space(76.0);
+                ui.add_space(56.0);
                 ui.label(
                     RichText::new(tr("Language"))
                         .font(theme::semi_font(11.0))
@@ -12958,7 +12958,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         }
 
         let flag_rect = Rect::from_min_size(
-            pos2(rect.left() + 40.0, rect.center().y - 18.0),
+            pos2(rect.left() + 20.0, rect.center().y - 18.0),
             vec2(36.0, 36.0),
         );
         paint_svg_icon(app, ui, flag_rect, language_flag_icon(lang), None);
@@ -12983,7 +12983,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
             ASTRAL_TEXT_MUTED,
         );
         ui.painter().text(
-            pos2(rect.left() + 88.0, rect.center().y),
+            pos2(rect.left() + 68.0, rect.center().y),
             Align2::LEFT_CENTER,
             lang.native_name(),
             theme::semi_font(13.5),
@@ -13410,37 +13410,7 @@ fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32, enabled: bool) {
     }
 
     let major_gbs = [2u32, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256];
-    let minor_alpha = if enabled { 115 } else { 45 };
-    let major_alpha = if enabled { 220 } else { 90 };
-    let mut mb = min;
-    while mb <= max {
-        let tick_t = (mb - min) as f32 / (max - min) as f32;
-        let x = (track.left() + track.width() * tick_t).round();
-        let is_major = major_gbs.iter().any(|gb| gb.saturating_mul(1024) == mb);
-        let (top, bottom, alpha, thickness) = if is_major {
-            (track.top() - 3.5, track.bottom() + 3.5, major_alpha, 1.5)
-        } else {
-            (track.top() - 1.5, track.bottom() + 1.5, minor_alpha, 1.0)
-        };
-        painter.vline(
-            x,
-            top..=bottom,
-            Stroke::new(
-                thickness,
-                Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
-            ),
-        );
-        mb = mb.saturating_add(step);
-        if mb == u32::MAX {
-            break;
-        }
-    }
-
-    let hx = (track.left() + track.width() * t).round();
-    painter.circle_filled(pos2(hx, track.center().y), 6.5, active_color);
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
+    let mut marks: Vec<(u32, f32, f32)> = Vec::new();
     let mut last_label_x = f32::NEG_INFINITY;
     for gb in major_gbs {
         let mb = gb * 1024;
@@ -13454,6 +13424,28 @@ fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32, enabled: bool) {
             continue;
         }
         last_label_x = label_x;
+        marks.push((gb, x, label_x));
+    }
+    let tick_color = if enabled {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 220)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 90)
+    };
+    for (_, x, _) in &marks {
+        painter.vline(
+            *x,
+            (track.top() - 3.5)..=(track.bottom() + 3.5),
+            Stroke::new(1.5, tick_color),
+        );
+    }
+
+    let hx = (track.left() + track.width() * t).round();
+    painter.circle_filled(pos2(hx, track.center().y), 6.5, active_color);
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    for (gb, _, label_x) in marks {
+        let mb = gb * 1024;
         let color = if enabled && *value == mb {
             theme::accent()
         } else {
