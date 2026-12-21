@@ -11549,7 +11549,7 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
             Icon::Palette,
             false,
         ),
-        (SettingsTab::Language, tr("Language"), Icon::Globe, true),
+        (SettingsTab::Language, tr("Language"), Icon::Globe, false),
         (SettingsTab::Privacy, tr("Privacy"), Icon::Shield, false),
         (
             SettingsTab::Java,
@@ -11919,23 +11919,11 @@ fn settings_toggle_row(ui: &mut Ui, title: &str, _subtitle: &str, value: &mut bo
 }
 
 fn settings_language(app: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(tr("Language"))
-                .font(theme::semi_font(18.0))
-                .color(theme::text()),
-        );
-        let (badge, _) = ui.allocate_exact_size(vec2(38.0, 18.0), Sense::hover());
-        ui.painter()
-            .rect_filled(badge, Rounding::same(9.0), Color32::from_rgb(20, 61, 38));
-        ui.painter().text(
-            badge.center(),
-            Align2::CENTER_CENTER,
-            "Beta",
-            theme::semi_font(9.5),
-            theme::accent(),
-        );
-    });
+    ui.label(
+        RichText::new(tr("Language"))
+            .font(theme::semi_font(18.0))
+            .color(theme::text()),
+    );
     ui.add_space(4.0);
     ui.label(
         RichText::new(tr("Choose the language used by the launcher."))
@@ -12142,47 +12130,26 @@ fn settings_defaults(app: &mut App, ui: &mut Ui) {
         tr("Defaults applied to new instances and offline launches."),
     );
 
-    field_label(ui, tr("Offline nickname"));
+    let max_mb = ((((crate::win::total_memory_mb() as u32) + 511) / 512) * 512).max(4096);
+    let mut memory = app.data.memory_mb.clamp(1024, max_mb);
     ui.horizontal(|ui| {
-        ui.add_sized(
-            [260.0, 34.0],
-            egui::TextEdit::singleline(&mut app.account_buf)
-                .hint_text(tr("3–16 chars: a-z, 0-9, _"))
-                .vertical_align(Align::Center)
-                .margin(Margin::symmetric(10.0, 8.0)),
+        ui.label(
+            RichText::new(tr("Default memory"))
+                .font(theme::semi_font(12.5))
+                .color(theme::text()),
         );
-        if accent_button(
-            ui,
-            tr("Save nickname"),
-            is_valid_username(app.account_buf.trim()),
-        )
-        .clicked()
-        {
-            app.save_account();
-        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!("{:.1} GB", memory as f32 / 1024.0))
+                    .font(theme::semi_font(12.5))
+                    .color(theme::accent()),
+            );
+        });
     });
     ui.add_space(4.0);
-    ui.label(
-        RichText::new(format!(
-            "Current: {}  •  UUID {}",
-            app.data.account,
-            crate::model::offline_uuid(&app.data.account)
-        ))
-        .font(theme::mono_font(10.0))
-        .color(theme::muted()),
-    );
-
-    ui.add_space(18.0);
-    field_label(ui, tr("Default memory"));
-    let mut memory = app.data.memory_mb;
-    if ui
-        .add(
-            egui::Slider::new(&mut memory, 1024..=16384)
-                .step_by(512.0)
-                .suffix(" MB"),
-        )
-        .changed()
-    {
+    let before = memory;
+    memory_slider(ui, &mut memory, max_mb);
+    if memory != before || app.data.memory_mb != memory {
         app.data.memory_mb = memory;
         app.save();
     }
