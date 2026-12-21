@@ -13302,53 +13302,28 @@ fn secondary_button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> Response
     )
 }
 
-fn java_path_matches(path: &std::path::Path, text: &str) -> bool {
-    let norm = |value: &str| value.replace('/', "\\").to_ascii_lowercase();
-    norm(&path.to_string_lossy()) == norm(text.trim())
-}
-
-fn current_java_display(
+fn current_java_path(
     override_on: bool,
     override_path: &str,
     global_path: &Option<String>,
     global_java: Option<&JavaInfo>,
-    java_list: &[JavaInfo],
-) -> (String, String) {
-    let explicit = if override_on {
+) -> String {
+    if override_on {
         let trimmed = override_path.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
         }
-    } else {
-        global_path.clone().filter(|path| !path.trim().is_empty())
-    };
-    if let Some(path) = explicit {
-        let label = if let Some(info) = java_list
-            .iter()
-            .find(|info| java_path_matches(&info.path, &path))
-        {
-            format!("Java {} • {}", info.major, short_path(&info.path))
-        } else {
-            short_path(std::path::Path::new(&path))
-        };
-        return (label, path);
     }
-    if let Some(info) = global_java {
-        return (
-            format!("Java {} • {}", info.major, short_path(&info.path)),
-            info.path.display().to_string(),
-        );
+    if let Some(path) = global_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        return path.to_owned();
     }
-    (
-        format!(
-            "{} ({})",
-            tr("Auto-detect"),
-            tr("Java not found — it will be downloaded on first launch.")
-        ),
-        String::new(),
-    )
+    global_java
+        .map(|info| info.path.display().to_string())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy)]
@@ -13654,7 +13629,6 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
         .unwrap_or(false);
     let global_memory = app.data.memory_mb;
     let global_java = app.java.clone();
-    let java_list = app.java_list.clone();
     let global_java_path = app.data.java_path.clone();
     let global_tabs = app.data.default_tabs.clone();
     let install_active = draft_id
@@ -13872,25 +13846,18 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     &mut draft.java_override,
                     true,
                 );
-                let (java_text, current_java_path) = current_java_display(
+                let current_java_path = current_java_path(
                     draft.java_override,
                     &draft.java_path,
                     &global_java_path,
                     global_java.as_ref(),
-                    &java_list,
                 );
                 let mut shown_java_path = if draft.java_override {
                     draft.java_path.clone()
                 } else {
                     current_java_path
                 };
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new(format!("{} {}", tr("Currently used:"), java_text))
-                        .font(theme::regular_font(11.0))
-                        .color(theme::muted()),
-                );
-                ui.add_space(5.0);
+                ui.add_space(4.0);
                 ui.add_enabled_ui(draft.java_override, |ui| {
                     ui.horizontal(|ui| {
                         let browse_w = 98.0;
