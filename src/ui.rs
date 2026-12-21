@@ -11938,14 +11938,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
 
     ui.add_space(22.0);
     section_heading(ui, tr("Instance tabs"));
-    ui.label(
-        RichText::new(tr(
-            "Default visibility and order of instance tabs. Instances follow these settings unless overridden.",
-        ))
-        .font(theme::regular_font(11.0))
-        .color(theme::muted()),
-    );
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let mut tabs = app.data.default_tabs.clone();
     tabs.normalize();
     if instance_tabs_editor(ui, "default_tabs", &mut tabs, true) {
@@ -12109,12 +12102,6 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         RichText::new(tr("Language"))
             .font(theme::semi_font(18.0))
             .color(theme::text()),
-    );
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new(tr("Choose the language used by the launcher."))
-            .font(theme::regular_font(12.0))
-            .color(theme::muted()),
     );
     ui.add_space(16.0);
 
@@ -12342,12 +12329,7 @@ fn settings_defaults(app: &mut App, ui: &mut Ui) {
 
     ui.add_space(18.0);
     field_label(ui, tr("Options for new instances"));
-    ui.label(
-        RichText::new(tr("Copied into every new instance as options.txt."))
-            .font(theme::regular_font(11.0))
-            .color(theme::muted()),
-    );
-    ui.add_space(8.0);
+    ui.add_space(2.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         for (mode, label) in [
@@ -13622,12 +13604,6 @@ fn instance_tabs_editor(ui: &mut Ui, salt: &str, tabs: &mut InstanceTabs, enable
             }
         });
     });
-    ui.add_space(2.0);
-    ui.label(
-        RichText::new(tr("Drag tabs to change the order."))
-            .font(theme::regular_font(11.0))
-            .color(theme::muted()),
-    );
     ui.add_space(6.0);
     let visible = [
         true,
@@ -13781,16 +13757,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     action = InstanceSettingsAction::Reinstall(draft.id.clone());
                 }
             });
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(tr(
-                    "Reinstalls Minecraft dependencies and verifies files for corruption.",
-                ))
-                .font(theme::regular_font(11.0))
-                .color(theme::muted()),
-            );
-
-            ui.add_space(20.0);
+            ui.add_space(18.0);
             section_heading_red(ui, tr("Danger zone"));
             if draft.confirm_delete {
                 ui.label(
@@ -13822,14 +13789,6 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     }
                 });
             } else {
-                ui.label(
-                    RichText::new(tr(
-                        "Deletes the instance folder together with all worlds, mods and settings.",
-                    ))
-                    .font(theme::regular_font(11.5))
-                    .color(theme::muted()),
-                );
-                ui.add_space(10.0);
                 if accent_button_at(
                     ui,
                     Rect::from_min_size(ui.cursor().min, vec2(150.0, 36.0)),
@@ -13853,7 +13812,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             if toggle_row(
                 ui,
                 tr("Custom window resolution"),
-                tr("Off by default — Minecraft picks the window size itself."),
+                "",
                 &mut draft.resolution_override,
                 true,
             ) {
@@ -13884,11 +13843,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     );
                 });
             });
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             toggle_row(
                 ui,
                 tr("Fullscreen"),
-                tr("Pass --fullscreen when launching this instance."),
+                "",
                 &mut draft.fullscreen,
                 true,
             );
@@ -13899,7 +13858,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                 toggle_row(
                     ui,
                     tr("Override Java runtime"),
-                    tr("Off by default — the global Java runtime is used."),
+                    "",
                     &mut draft.java_override,
                     true,
                 );
@@ -13943,7 +13902,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                 toggle_row(
                     ui,
                     tr("Override default memory"),
-                    tr("Off by default — the global memory limit is used."),
+                    "",
                     &mut draft.memory_override,
                     true,
                 );
@@ -14016,7 +13975,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
             toggle_row(
                 ui,
                 tr("Disable logs"),
-                tr("Do not save game and launcher logs for this instance."),
+                "",
                 &mut draft.disable_logs,
                 true,
             );
@@ -14053,17 +14012,11 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
         }
         InstanceSettingsTab::Tabs => {
             tab_heading(ui, tr("Tabs"));
-            ui.label(
-                RichText::new(tr("Which instance tabs to show and in what order."))
-                    .font(theme::regular_font(11.5))
-                    .color(theme::muted()),
-            );
-            ui.add_space(12.0);
             let mut follows_defaults = draft.tabs.is_none();
             if toggle_row(
                 ui,
                 tr("Use defaults from Settings → Appearance"),
-                tr("The instance follows the global tab defaults while this is on."),
+                "",
                 &mut follows_defaults,
                 true,
             ) {
