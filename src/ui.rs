@@ -1571,8 +1571,11 @@ fn update_status_line(status: &UpdateStatus) -> (String, Color32) {
 }
 
 fn update_button_icon(status: &UpdateStatus) -> (SvgIcon, bool) {
-    let enabled = !matches!(status, UpdateStatus::Checking);
-    (SvgIcon::Download, enabled)
+    match status {
+        UpdateStatus::Available { .. } => (SvgIcon::Download, true),
+        UpdateStatus::Checking => (SvgIcon::Restart, false),
+        _ => (SvgIcon::Restart, true),
+    }
 }
 
 fn update_action(app: &mut App, ctx: &egui::Context) {
