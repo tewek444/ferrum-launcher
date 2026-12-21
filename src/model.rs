@@ -277,10 +277,6 @@ pub struct Data {
     pub memory_mb: u32,
     #[serde(default)]
     pub java_path: Option<String>,
-    #[serde(default)]
-    pub telemetry: bool,
-    #[serde(default = "default_true")]
-    pub crash_reports: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_lang")]
@@ -337,8 +333,6 @@ impl Default for Data {
             default_options_instance: None,
             memory_mb: default_memory(),
             java_path: None,
-            telemetry: false,
-            crash_reports: true,
             theme: default_theme(),
             lang: default_lang(),
             curseforge_api_key: String::new(),

@@ -69,7 +69,7 @@ pub fn run() -> eframe::Result<()> {
         "Ferrum Launcher Setup",
         options,
         Box::new(|cc| {
-            theme::install_fonts(&cc.egui_ctx);
+            theme::install_fonts_basic(&cc.egui_ctx);
             theme::install_style(&cc.egui_ctx);
             Ok(Box::new(SetupApp::new()))
         }),
@@ -215,7 +215,7 @@ impl SetupApp {
     fn tr(&self, en: &'static str, ru: &'static str) -> &'static str {
         match self.lang {
             Lang::Ru => ru,
-            Lang::En => en,
+            _ => en,
         }
     }
 
@@ -513,7 +513,7 @@ impl SetupApp {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let titles = match self.lang {
                             Lang::Ru => ["Установка", "Перенос", "Данные", "Готово"],
-                            Lang::En => ["Install", "Migration", "Data", "Done"],
+                            _ => ["Install", "Migration", "Data", "Done"],
                         };
                         let active = self.step.index();
                         for (index, title) in titles.iter().enumerate() {
@@ -1287,7 +1287,7 @@ fn perform_install(plan: &InstallPlan, tx: &Sender<InstallEvent>) -> Result<Inst
         if fresh {
             data.lang = match plan.lang {
                 Lang::Ru => "ru".to_owned(),
-                Lang::En => "en".to_owned(),
+                _ => "en".to_owned(),
             };
         }
         if let Some(source) = &plan.source {
@@ -1330,7 +1330,7 @@ fn write_uninstaller(path: &Path, lang: Lang) -> Result<(), String> {
             "Инстансы, миры и скачанные файлы останутся в %APPDATA%\\FerrumLauncher.",
             "Ferrum Launcher удалён.",
         ),
-        Lang::En => (
+        _ => (
             "Remove Ferrum Launcher?",
             "Instances, worlds and downloaded files will stay in %APPDATA%\\FerrumLauncher.",
             "Ferrum Launcher was removed.",
@@ -1742,7 +1742,7 @@ fn settings_card(
         Align2::LEFT_CENTER,
         match lang {
             Lang::Ru => "Настройки",
-            Lang::En => "Settings",
+            _ => "Settings",
         },
         theme::semi_font(14.0),
         if enabled { theme::text() } else { theme::dim() },
@@ -1966,11 +1966,11 @@ fn stage_label(lang: Lang, stage: Stage) -> &'static str {
         (Lang::Ru, Stage::Scanning) => "Подготовка файлов",
         (Lang::Ru, Stage::Copying) => "Перенос инстансов",
         (Lang::Ru, Stage::Finalizing) => "Завершение",
-        (Lang::En, Stage::CopyLauncher) => "Copying the launcher",
-        (Lang::En, Stage::Shortcuts) => "Creating shortcuts",
-        (Lang::En, Stage::Scanning) => "Preparing files",
-        (Lang::En, Stage::Copying) => "Migrating instances",
-        (Lang::En, Stage::Finalizing) => "Finishing up",
+        (_, Stage::CopyLauncher) => "Copying the launcher",
+        (_, Stage::Shortcuts) => "Creating shortcuts",
+        (_, Stage::Scanning) => "Preparing files",
+        (_, Stage::Copying) => "Migrating instances",
+        (_, Stage::Finalizing) => "Finishing up",
     }
 }
 
@@ -2113,7 +2113,7 @@ fn settings_summary(lang: Lang, settings: &MigratedSettings) -> String {
     if !settings.is_meaningful() {
         return match lang {
             Lang::Ru => "Не найдено у этого лаунчера".to_owned(),
-            Lang::En => "Nothing found in this launcher".to_owned(),
+            _ => "Nothing found in this launcher".to_owned(),
         };
     }
     let mut parts = Vec::new();
@@ -2122,7 +2122,7 @@ fn settings_summary(lang: Lang, settings: &MigratedSettings) -> String {
             "{} {}",
             match lang {
                 Lang::Ru => "Память",
-                Lang::En => "Memory",
+                _ => "Memory",
             },
             format_memory(lang, memory)
         ));
@@ -2151,7 +2151,7 @@ fn settings_summary(lang: Lang, settings: &MigratedSettings) -> String {
             "{}: {names}{suffix}",
             match lang {
                 Lang::Ru => "Аккаунты",
-                Lang::En => "Accounts",
+                _ => "Accounts",
             }
         ));
     }
@@ -2161,7 +2161,7 @@ fn settings_summary(lang: Lang, settings: &MigratedSettings) -> String {
 fn format_memory(lang: Lang, mb: u32) -> String {
     let (gb, mib) = match lang {
         Lang::Ru => ("ГБ", "МБ"),
-        Lang::En => ("GB", "MB"),
+        _ => ("GB", "MB"),
     };
     if mb % 1024 == 0 && mb >= 1024 {
         format!("{} {gb}", mb / 1024)
@@ -2184,7 +2184,7 @@ fn plural_instances(lang: Lang, count: usize) -> &'static str {
                 }
             }
         }
-        Lang::En => {
+        _ => {
             if count == 1 {
                 "instance"
             } else {

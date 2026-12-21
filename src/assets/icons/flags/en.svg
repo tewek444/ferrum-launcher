@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <defs>
+    <clipPath id="en-clip"><rect x="2" y="5" width="20" height="14" rx="2"/></clipPath>
+  </defs>
+  <g clip-path="url(#en-clip)">
+    <rect x="2" y="5" width="20" height="14" fill="#ffffff"/>
+    <rect x="2" y="5" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="7.15" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="9.31" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="11.46" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="13.62" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="15.77" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="17.92" width="20" height="1.08" fill="#b22234"/>
+    <rect x="2" y="5" width="9" height="7.54" fill="#3c3b6e"/>
+    <g fill="#ffffff">
+      <circle cx="3.6" cy="6.2" r="0.38"/><circle cx="5.2" cy="6.2" r="0.38"/><circle cx="6.8" cy="6.2" r="0.38"/><circle cx="8.4" cy="6.2" r="0.38"/>
+      <circle cx="4.4" cy="7.6" r="0.38"/><circle cx="6.0" cy="7.6" r="0.38"/><circle cx="7.6" cy="7.6" r="0.38"/>
+      <circle cx="3.6" cy="9.0" r="0.38"/><circle cx="5.2" cy="9.0" r="0.38"/><circle cx="6.8" cy="9.0" r="0.38"/><circle cx="8.4" cy="9.0" r="0.38"/>
+      <circle cx="4.4" cy="10.4" r="0.38"/><circle cx="6.0" cy="10.4" r="0.38"/><circle cx="7.6" cy="10.4" r="0.38"/>
+    </g>
+  </g>
+  <rect x="2.5" y="5.5" width="19" height="13" rx="1.5" fill="none" stroke="#4a4a55" stroke-width="1"/>
+</svg>

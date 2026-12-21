@@ -202,9 +202,8 @@ pub enum VersionMode {
 pub enum SettingsTab {
     Appearance,
     Language,
-    Privacy,
-    Java,
     Defaults,
+    Java,
     Resources,
 }
 
@@ -574,6 +573,7 @@ pub struct App {
     pub account_editing: bool,
     pub account_buf: String,
     pub account_menu: bool,
+    pub language_search: String,
     pub account_modal: bool,
     pub create: CreateForm,
     pub create_step: CreateStep,
@@ -746,6 +746,7 @@ impl App {
             account_editing: false,
             account_buf,
             account_menu: false,
+            language_search: String::new(),
             account_modal: false,
             create: CreateForm::default(),
             create_step,
@@ -1556,9 +1557,15 @@ impl App {
     }
 
     pub fn set_language(&mut self, lang: crate::i18n::Lang, ctx: &egui::Context) {
+        if crate::i18n::lang() == lang {
+            return;
+        }
         crate::i18n::set_lang(lang);
         self.data.lang = crate::i18n::lang_code().to_owned();
         self.save();
+        // CJK fallback faces are ordered by the active language so shared
+        // characters use the right regional glyph shapes.
+        crate::theme::install_fonts(ctx);
         ctx.request_repaint();
     }
 

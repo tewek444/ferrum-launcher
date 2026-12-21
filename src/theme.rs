@@ -269,6 +269,85 @@ fn load_embedded_font(
 }
 
 pub fn install_fonts(ctx: &egui::Context) {
+    install_fonts_impl(ctx, true);
+}
+
+/// Fonts without CJK fallbacks, used by the setup wizard (RU/EN only).
+pub fn install_fonts_basic(ctx: &egui::Context) {
+    install_fonts_impl(ctx, false);
+}
+
+/// Picks the preferred CJK fallback font for the active UI language and the
+/// list of paths to try in order. Only the first existing file is loaded.
+#[cfg(target_os = "windows")]
+fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
+    const SC: &[&str] = &[
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+    ];
+    const TW: &[&str] = &[
+        "C:/Windows/Fonts/msjh.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+    ];
+    const JA: &[&str] = &[
+        "C:/Windows/Fonts/YuGothM.ttc",
+        "C:/Windows/Fonts/meiryo.ttc",
+        "C:/Windows/Fonts/msgothic.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+    ];
+    const ANY: &[&str] = &[
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/msjh.ttc",
+        "C:/Windows/Fonts/YuGothM.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+    ];
+    Some(match crate::i18n::lang() {
+        crate::i18n::Lang::ZhTw => ("cjk-tw", TW),
+        crate::i18n::Lang::ZhCn => ("cjk-sc", SC),
+        crate::i18n::Lang::Ja => ("cjk-ja", JA),
+        _ => ("cjk-any", ANY),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
+    const SC: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ];
+    const TW: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJKtc-Regular.otf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+    ];
+    const JA: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJKjp-Regular.otf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    ];
+    const ANY: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    ];
+    Some(match crate::i18n::lang() {
+        crate::i18n::Lang::ZhTw => ("cjk-tw", TW),
+        crate::i18n::Lang::ZhCn => ("cjk-sc", SC),
+        crate::i18n::Lang::Ja => ("cjk-ja", JA),
+        _ => ("cjk-any", ANY),
+    })
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
+    None
+}
+
+fn install_fonts_impl(ctx: &egui::Context, with_cjk: bool) {
     let mut defs = FontDefinitions::default();
 
     load_embedded_font(
@@ -328,6 +407,24 @@ pub fn install_fonts(ctx: &egui::Context) {
             ],
             false,
         );
+    }
+
+    if with_cjk {
+        if let Some((key, paths)) = cjk_fallback_font() {
+            for path in paths {
+                if let Ok(bytes) = std::fs::read(path) {
+                    defs.font_data
+                        .insert(key.to_owned(), FontData::from_owned(bytes));
+                    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                        defs.families
+                            .entry(family)
+                            .or_default()
+                            .push(key.to_owned());
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     // Named families must contain their own fallbacks, so pull the default
@@ -408,6 +505,35 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
 
     ctx.set_fonts(defs);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fonts_load_for_every_language() {
+        let ctx = egui::Context::default();
+        let previous = crate::i18n::lang();
+        for lang in crate::i18n::LANGUAGE_ORDER {
+            crate::i18n::set_lang(lang);
+            install_fonts(&ctx);
+            let sample = format!("{} — 繁體中文 / 简体中文 / 日本語 / Русский", lang.label());
+            let mut width = 0.0;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let galley = ui.painter().layout_no_wrap(
+                        sample.clone(),
+                        regular_font(14.0),
+                        Color32::WHITE,
+                    );
+                    width = galley.size().x;
+                });
+            });
+            assert!(width > 0.0, "no text laid out for {lang:?}");
+        }
+        crate::i18n::set_lang(previous);
+    }
 }
 
 pub fn install_style(ctx: &egui::Context) {

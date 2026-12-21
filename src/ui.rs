@@ -123,6 +123,11 @@ enum SvgIcon {
     SortNameDesc,
     SortNewest,
     SortOldest,
+    FlagRu,
+    FlagEn,
+    FlagZhTw,
+    FlagZhCn,
+    FlagJa,
 }
 
 impl SvgIcon {
@@ -158,6 +163,11 @@ impl SvgIcon {
             SvgIcon::SortNameDesc => "sort-name-desc",
             SvgIcon::SortNewest => "sort-newest",
             SvgIcon::SortOldest => "sort-oldest",
+            SvgIcon::FlagRu => "flag-ru",
+            SvgIcon::FlagEn => "flag-en",
+            SvgIcon::FlagZhTw => "flag-zh-tw",
+            SvgIcon::FlagZhCn => "flag-zh-cn",
+            SvgIcon::FlagJa => "flag-ja",
         }
     }
 
@@ -218,6 +228,11 @@ impl SvgIcon {
             SvgIcon::SortNameDesc => include_str!("assets/icons/ui/sort-name-desc.svg"),
             SvgIcon::SortNewest => include_str!("assets/icons/ui/sort-newest.svg"),
             SvgIcon::SortOldest => include_str!("assets/icons/ui/sort-oldest.svg"),
+            SvgIcon::FlagRu => include_str!("assets/icons/flags/ru.svg"),
+            SvgIcon::FlagEn => include_str!("assets/icons/flags/en.svg"),
+            SvgIcon::FlagZhTw => include_str!("assets/icons/flags/zh-tw.svg"),
+            SvgIcon::FlagZhCn => include_str!("assets/icons/flags/zh-cn.svg"),
+            SvgIcon::FlagJa => include_str!("assets/icons/flags/ja.svg"),
         }
     }
 
@@ -253,6 +268,11 @@ impl SvgIcon {
             SvgIcon::SortNameDesc => include_str!("assets/icons/ui/sort-name-desc.svg"),
             SvgIcon::SortNewest => include_str!("assets/icons/ui/sort-newest.svg"),
             SvgIcon::SortOldest => include_str!("assets/icons/ui/sort-oldest.svg"),
+            SvgIcon::FlagRu => include_str!("assets/icons/flags/ru.svg"),
+            SvgIcon::FlagEn => include_str!("assets/icons/flags/en.svg"),
+            SvgIcon::FlagZhTw => include_str!("assets/icons/flags/zh-tw.svg"),
+            SvgIcon::FlagZhCn => include_str!("assets/icons/flags/zh-cn.svg"),
+            SvgIcon::FlagJa => include_str!("assets/icons/flags/ja.svg"),
         }
     }
 }
@@ -1880,7 +1900,7 @@ fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
                         theme::accent(),
                     );
                     ui.label(
-                        RichText::new(tr("Loading categoriesтАж"))
+                        RichText::new(tr("Loading categories…"))
                             .font(theme::regular_font(11.0))
                             .color(theme::muted()),
                     );
@@ -10407,7 +10427,7 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                                 }
                                 if chip(
                                     ui,
-                                    tr("Other"),
+                                    tr("Other version"),
                                     app.create.version_mode == VersionMode::Other,
                                 )
                                 .clicked()
@@ -11545,7 +11565,7 @@ fn format_version_date(iso: &str) -> String {
     }
     match crate::i18n::lang() {
         crate::i18n::Lang::Ru => format!("{day} {} {year}", MONTHS_RU[month - 1]),
-        crate::i18n::Lang::En => format!("{} {day}, {year}", MONTHS_EN[month - 1]),
+        _ => format!("{} {day}, {year}", MONTHS_EN[month - 1]),
     }
 }
 
@@ -11707,35 +11727,26 @@ fn settings_modal_overlay(app: &mut App, ctx: &egui::Context) {
 fn settings_nav(app: &mut App, ui: &mut Ui) {
     ui.add_space(12.0);
     let items = [
-        (
-            SettingsTab::Appearance,
-            tr("Appearance"),
-            Icon::Palette,
-            false,
-        ),
-        (SettingsTab::Language, tr("Language"), Icon::Globe, false),
-        (SettingsTab::Privacy, tr("Privacy"), Icon::Shield, false),
-        (
-            SettingsTab::Java,
-            tr("Java installations"),
-            Icon::Cup,
-            false,
-        ),
+        (SettingsTab::Appearance, tr("Appearance"), Icon::Palette),
+        (SettingsTab::Language, tr("Language"), Icon::Globe),
         (
             SettingsTab::Defaults,
             tr("Default instance options"),
             Icon::Sliders,
-            false,
+        ),
+        (
+            SettingsTab::Java,
+            tr("Java installations"),
+            Icon::Cup,
         ),
         (
             SettingsTab::Resources,
             tr("Resource management"),
             Icon::Archive,
-            false,
         ),
     ];
 
-    for (tab, label, icon, beta) in items {
+    for (tab, label, icon) in items {
         let selected = app.settings_tab == tab;
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -11777,21 +11788,6 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
                     theme::text()
                 },
             );
-            if beta {
-                let badge = Rect::from_min_size(
-                    pos2(rect.right() - 48.0, rect.center().y - 9.0),
-                    vec2(38.0, 18.0),
-                );
-                ui.painter()
-                    .rect_filled(badge, Rounding::same(9.0), Color32::from_rgb(20, 61, 38));
-                ui.painter().text(
-                    badge.center(),
-                    Align2::CENTER_CENTER,
-                    "Beta",
-                    theme::semi_font(9.5),
-                    theme::accent(),
-                );
-            }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -11850,19 +11846,15 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
     match app.settings_tab {
         SettingsTab::Appearance => settings_appearance(app, ui),
         SettingsTab::Language => settings_language(app, ui),
-        SettingsTab::Privacy => settings_privacy(app, ui),
-        SettingsTab::Java => settings_java(app, ui),
         SettingsTab::Defaults => settings_defaults(app, ui),
+        SettingsTab::Java => settings_java(app, ui),
         SettingsTab::Resources => settings_resources(app, ui),
     }
 }
 
 fn settings_appearance(app: &mut App, ui: &mut Ui) {
-    settings_title(
-        ui,
-        tr("Color theme"),
-        tr("Select your preferred color theme for Ferrum Launcher."),
-    );
+    tab_heading(ui, tr("Appearance"));
+    section_heading(ui, tr("Color theme"));
 
     let avail = ui.available_width();
     let gap = 12.0;
@@ -11902,43 +11894,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     });
 
     ui.add_space(22.0);
-    ui.label(
-        RichText::new(tr("Advanced rendering"))
-            .font(theme::semi_font(15.0))
-            .color(theme::text()),
-    );
-    ui.add_space(8.0);
-    settings_toggle_row(
-        ui,
-        tr("GPU-accelerated rendering"),
-        tr("Use the glow renderer for smoother scrolling and animations."),
-        &mut app.advanced_rendering,
-    );
-
-    ui.add_space(22.0);
-    ui.label(
-        RichText::new(tr("Window"))
-            .font(theme::semi_font(15.0))
-            .color(theme::text()),
-    );
-    ui.add_space(8.0);
-    let minimize_before = app.data.minimize_to_tray;
-    settings_toggle_row(
-        ui,
-        tr("Minimize to tray"),
-        tr("Hide the launcher to the system tray instead of the taskbar."),
-        &mut app.data.minimize_to_tray,
-    );
-    if minimize_before != app.data.minimize_to_tray {
-        if !app.data.minimize_to_tray {
-            app.hide_tray();
-        }
-        app.save();
-    }
-
-    ui.add_space(22.0);
-    section_heading(ui, tr("Instance tabs"));
-    ui.add_space(4.0);
+    section_heading(ui, tr("Tabs"));
     let mut tabs = app.data.default_tabs.clone();
     tabs.normalize();
     let reset_icons = reset_icon_textures(app, &ctx);
@@ -11951,6 +11907,31 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             }
         }
     }
+
+    ui.add_space(22.0);
+    section_heading(ui, tr("Other"));
+    let minimize_before = app.data.minimize_to_tray;
+    toggle_row(
+        ui,
+        tr("Minimize to tray"),
+        "",
+        &mut app.data.minimize_to_tray,
+        true,
+    );
+    if minimize_before != app.data.minimize_to_tray {
+        if !app.data.minimize_to_tray {
+            app.hide_tray();
+        }
+        app.save();
+    }
+    ui.add_space(6.0);
+    toggle_row(
+        ui,
+        tr("GPU-accelerated rendering"),
+        "",
+        &mut app.advanced_rendering,
+        true,
+    );
 }
 
 fn theme_card(
@@ -12082,115 +12063,174 @@ fn paint_theme_preview(painter: &egui::Painter, rect: Rect, choice: ThemeChoice)
     }
 }
 
-fn settings_toggle_row(ui: &mut Ui, title: &str, _subtitle: &str, value: &mut bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    ui.painter().text(
-        pos2(rect.left(), rect.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        theme::regular_font(12.5),
-        theme::text(),
-    );
-    let switch =
-        Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(38.0, 22.0));
-    if switch_at(ui, switch, *value, ("settings_switch", title)).clicked() {
-        *value = !*value;
+fn language_flag_icon(lang: i18n::Lang) -> SvgIcon {
+    match lang {
+        i18n::Lang::Ru => SvgIcon::FlagRu,
+        i18n::Lang::En => SvgIcon::FlagEn,
+        i18n::Lang::ZhTw => SvgIcon::FlagZhTw,
+        i18n::Lang::ZhCn => SvgIcon::FlagZhCn,
+        i18n::Lang::Ja => SvgIcon::FlagJa,
     }
 }
 
 fn settings_language(app: &mut App, ui: &mut Ui) {
-    ui.label(
-        RichText::new(tr("Language"))
-            .font(theme::semi_font(18.0))
-            .color(theme::text()),
-    );
-    ui.add_space(16.0);
+    tab_heading(ui, tr("Language"));
 
-    for (lang, label) in [
-        (i18n::Lang::En, tr("English (United States)")),
-        (i18n::Lang::Ru, "Русский"),
-    ] {
+    let search_w = ui.available_width().max(220.0);
+    let _ = search_field_with_clear(
+        ui,
+        "language_search",
+        &mut app.language_search,
+        &format!("{}…", tr("Search languages")),
+        search_w,
+        36.0,
+    );
+    ui.add_space(12.0);
+
+    let query = app.language_search.clone();
+    let visible: Vec<i18n::Lang> = i18n::LANGUAGE_ORDER
+        .into_iter()
+        .filter(|lang| lang.matches_search(&query))
+        .collect();
+
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let header = egui::Frame::none()
+        .fill(ASTRAL_HEADER)
+        .rounding(egui::Rounding {
+            nw: 14.0,
+            ne: 14.0,
+            ..Default::default()
+        })
+        .inner_margin(Margin {
+            left: 12.0,
+            right: 12.0,
+            top: 8.0,
+            bottom: 8.0,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tr("Language"))
+                        .font(theme::semi_font(11.0))
+                        .color(ASTRAL_HEADER_TEXT),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(40.0);
+                    ui.label(
+                        RichText::new(tr("Completion"))
+                            .font(theme::semi_font(11.0))
+                            .color(ASTRAL_HEADER_TEXT),
+                    );
+                });
+            });
+        });
+    ui.painter().hline(
+        header.response.rect.x_range(),
+        header.response.rect.bottom() - 0.5,
+        Stroke::new(1.0, ASTRAL_CONTROL),
+    );
+
+    if visible.is_empty() {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 120.0), Sense::hover());
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            tr("Nothing matches your search"),
+            theme::semi_font(13.0),
+            theme::muted(),
+        );
+        return;
+    }
+
+    let mut picked: Option<i18n::Lang> = None;
+    let count = visible.len();
+    for (index, lang) in visible.iter().copied().enumerate() {
+        let last = index + 1 == count;
         let selected = i18n::lang() == lang;
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+        let hovered = ui
+            .input(|i| i.pointer.interact_pos())
+            .map_or(false, |pos| rect.contains(pos));
+        let rounding = if last {
+            egui::Rounding {
+                sw: 14.0,
+                se: 14.0,
+                ..Default::default()
+            }
+        } else {
+            Rounding::ZERO
+        };
         ui.painter().rect_filled(
             rect,
-            Rounding::same(9.0),
-            if resp.hovered() {
-                theme::card_hover()
-            } else {
-                theme::card()
-            },
-        );
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(
-                1.0,
-                if selected {
-                    theme::accent()
-                } else {
-                    theme::border_soft()
-                },
-            ),
-        );
-        ui.painter().text(
-            pos2(rect.left() + 16.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
+            rounding,
             if selected {
-                theme::semi_font(13.0)
+                if hovered {
+                    ASTRAL_ROW_HOVER_SELECTED
+                } else {
+                    ASTRAL_ROW_SELECTED
+                }
+            } else if hovered {
+                ASTRAL_ROW_HOVER
             } else {
-                theme::regular_font(13.0)
+                ASTRAL_ROW
             },
+        );
+        if !last {
+            ui.painter().hline(
+                rect.x_range(),
+                rect.bottom() - 0.5,
+                Stroke::new(1.0, ASTRAL_CONTROL),
+            );
+        }
+
+        let flag_rect = Rect::from_center_size(
+            pos2(rect.left() + 28.0, rect.center().y),
+            vec2(24.0, 24.0),
+        );
+        paint_svg_icon(app, ui, flag_rect, language_flag_icon(lang), None);
+
+        let check_rect = Rect::from_center_size(
+            pos2(rect.right() - 24.0, rect.center().y),
+            vec2(16.0, 16.0),
+        );
+        let check = ui.interact(
+            check_rect,
+            Id::new(("language_check", lang.code())),
+            Sense::click(),
+        );
+        paint_content_check(ui.painter(), check_rect, selected);
+
+        let percent = i18n::completeness(lang);
+        ui.painter().text(
+            pos2(rect.right() - 52.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format!("{percent}%"),
+            theme::semi_font(12.0),
             if selected {
                 theme::accent()
             } else {
-                theme::text()
+                ASTRAL_TEXT_MUTED
             },
         );
-        if selected {
-            paint_icon(
-                ui.painter(),
-                Rect::from_center_size(
-                    pos2(rect.right() - 22.0, rect.center().y),
-                    vec2(16.0, 16.0),
-                ),
-                Icon::Check,
-                theme::accent(),
-                1.7,
-            );
-        }
-        if resp.hovered() {
+        ui.painter().text(
+            pos2(rect.left() + 50.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            lang.label(),
+            theme::semi_font(13.5),
+            theme::text(),
+        );
+
+        if hovered || check.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if resp.clicked() {
-            app.set_language(lang, ui.ctx());
+        if resp.clicked() || check.clicked() {
+            picked = Some(lang);
         }
-        ui.add_space(7.0);
     }
-}
 
-fn settings_privacy(app: &mut App, ui: &mut Ui) {
-    settings_title(
-        ui,
-        tr("Privacy"),
-        tr("Control what Ferrum Launcher is allowed to send."),
-    );
-    let before = (app.data.telemetry, app.data.crash_reports);
-    settings_toggle_row(
-        ui,
-        tr("Anonymous telemetry"),
-        tr("Send anonymous usage statistics. Disabled by default."),
-        &mut app.data.telemetry,
-    );
-    settings_toggle_row(
-        ui,
-        tr("Crash reports"),
-        tr("Keep local crash logs for troubleshooting."),
-        &mut app.data.crash_reports,
-    );
-    if (app.data.telemetry, app.data.crash_reports) != before {
-        app.save();
+    if let Some(lang) = picked {
+        app.set_language(lang, ui.ctx());
     }
 }
 
@@ -15041,6 +15081,11 @@ mod icon_tests {
             SvgIcon::ArrowDown,
             SvgIcon::Download,
             SvgIcon::Restart,
+            SvgIcon::FlagRu,
+            SvgIcon::FlagEn,
+            SvgIcon::FlagZhTw,
+            SvgIcon::FlagZhCn,
+            SvgIcon::FlagJa,
         ] {
             let source = icon.source().replace("currentColor", "#ffffff");
             let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default())
