@@ -216,6 +216,15 @@ pub enum SettingsTab {
     Resources,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate,
+    Available { version: String, url: String },
+    Failed,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemeChoice {
     Oled,
@@ -517,6 +526,42 @@ pub enum Event {
         world: bool,
         outcome: LaunchOutcome,
     },
+    UpdateCheck {
+        result: Result<(String, String), String>,
+    },
+}
+
+#[derive(Deserialize)]
+struct GithubRelease {
+    #[serde(default)]
+    tag_name: String,
+    #[serde(default)]
+    html_url: String,
+}
+
+fn version_is_newer(latest: &str, current: &str) -> bool {
+    let parse = |text: &str| -> Vec<u64> {
+        text.trim()
+            .trim_start_matches(['v', 'V'])
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse::<u64>().ok())
+            .collect()
+    };
+    let latest = parse(latest);
+    let current = parse(current);
+    if latest.is_empty() {
+        return false;
+    }
+    let len = latest.len().max(current.len());
+    for index in 0..len {
+        let a = latest.get(index).copied().unwrap_or(0);
+        let b = current.get(index).copied().unwrap_or(0);
+        if a != b {
+            return a > b;
+        }
+    }
+    false
 }
 
 pub enum LaunchOutcome {
@@ -543,7 +588,7 @@ pub struct App {
     pub theme_choice: ThemeChoice,
     pub pending_theme: Option<ThemeChoice>,
     pub advanced_rendering: bool,
-    pub os_version: String,
+    pub update_status: UpdateStatus,
     pub java_list: Vec<JavaInfo>,
     pub mc_versions: Vec<String>,
     pub loader_versions: Vec<String>,
@@ -713,7 +758,7 @@ impl App {
             theme_choice,
             pending_theme: None,
             advanced_rendering: true,
-            os_version: detect_os_version(),
+            update_status: UpdateStatus::Idle,
             java_list,
             mc_versions,
             loader_versions: Vec::new(),
@@ -783,7 +828,29 @@ impl App {
         app.resume_jobs();
         app.reattach_server();
         app.reattach_game();
+        app.check_updates();
         app
+    }
+
+    pub fn check_updates(&mut self) {
+        if self.update_status == UpdateStatus::Checking {
+            return;
+        }
+        self.update_status = UpdateStatus::Checking;
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = http
+                .get_json_headers::<GithubRelease>(
+                    "https://api.github.com/repos/tewek444/ferrum-launcher/releases/latest",
+                    &[
+                        ("User-Agent", "FerrumLauncher"),
+                        ("Accept", "application/vnd.github+json"),
+                    ],
+                )
+                .map(|release| (release.tag_name, release.html_url));
+            let _ = tx.send(Event::UpdateCheck { result });
+        });
     }
 
     fn reattach_server(&mut self) {
@@ -3213,6 +3280,22 @@ impl App {
                     log_error(&self.paths.root, &format!("install {id}: {message}"));
                     
                 }
+                Event::UpdateCheck { result } => match result {
+                    Ok((tag, url)) => {
+                        let latest = tag.trim().trim_start_matches(['v', 'V']).to_owned();
+                        if latest.is_empty() {
+                            self.update_status = UpdateStatus::Failed;
+                        } else if version_is_newer(&latest, env!("CARGO_PKG_VERSION")) {
+                            self.update_status = UpdateStatus::Available {
+                                version: latest,
+                                url,
+                            };
+                        } else {
+                            self.update_status = UpdateStatus::UpToDate;
+                        }
+                    }
+                    Err(_) => self.update_status = UpdateStatus::Failed,
+                },
             }
         }
 
@@ -3405,28 +3488,6 @@ fn copy_dir(source: &std::path::Path, target: &std::path::Path) -> std::io::Resu
     Ok(())
 }
 
-fn detect_os_version() -> String {
-    #[cfg(windows)]
-    {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "ver"]);
-        crate::win::hide_console(&mut command);
-        if let Ok(output) = command.output() {
-            let text = String::from_utf8_lossy(&output.stdout);
-            if let Some(start) = text.find("Version ") {
-                if let Some(end) = text[start..].find(']') {
-                    return format!("Windows {}", &text[start + 8..start + end]);
-                }
-            }
-        }
-        "Windows".to_owned()
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::consts::OS.to_owned()
-    }
-}
-
 fn log_error(root: &std::path::Path, message: &str) {
     use std::io::Write;
     let path = root.join("launcher.log");
@@ -3552,5 +3613,20 @@ impl eframe::App for App {
         {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_is_newer;
+
+    #[test]
+    fn update_version_comparison() {
+        assert!(version_is_newer("0.8.85", "0.8.84"));
+        assert!(version_is_newer("v0.9.0", "0.8.84"));
+        assert!(version_is_newer("1.0", "0.9.9"));
+        assert!(!version_is_newer("0.8.84", "0.8.84"));
+        assert!(!version_is_newer("v0.3.0", "0.8.84"));
+        assert!(!version_is_newer("", "0.8.84"));
     }
 }

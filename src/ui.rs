@@ -1,6 +1,7 @@
 use crate::app::{
     App, ContentFilter, ContentJobPhase, ContentSort, ContentVisibleCache, CreateStep, FileItem,
-    FileSort, InstanceSettingsTab, InstanceTab, Page, SettingsTab, ThemeChoice, VersionMode,
+    FileSort, InstanceSettingsTab, InstanceTab, Page, SettingsTab, ThemeChoice, UpdateStatus,
+    VersionMode,
 };
 use crate::i18n::{self, tr};
 use crate::mc;
@@ -1531,7 +1532,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     ui.add_space(14.0);
     // Three slots fill the column exactly; the footer is pinned to the same
     // content rect, so both share one width and one bottom edge.
-    const FOOTER_H: f32 = 48.0;
+    const FOOTER_H: f32 = 62.0;
     const SLOT_GAP: f32 = 10.0;
     let footer_rect = Rect::from_min_size(
         pos2(content.left(), content.bottom() - FOOTER_H),
@@ -1549,55 +1550,206 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         );
         placeholder_banner(ui, rect, "Мб ещё что-то");
     }
-    update_footer(app, ui, footer_rect);
+    update_footer(app, ui, footer_rect, "panel_footer");
 }
 
-fn update_footer(_app: &mut App, ui: &mut Ui, rect: Rect) {
-    let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(10.0), theme::card());
-    painter.rect_stroke(
-        rect,
-        Rounding::same(10.0),
-        Stroke::new(1.0, theme::border_soft()),
-    );
-    let text_clip = Rect::from_min_max(
-        pos2(rect.left() + 12.0, rect.top()),
-        pos2(rect.right() - 40.0, rect.bottom()),
-    );
-    painter.with_clip_rect(text_clip).text(
-        pos2(rect.left() + 12.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        format!("Ferrum Launcher v{}", env!("CARGO_PKG_VERSION")),
-        theme::regular_font(10.5),
-        theme::dim(),
-    );
-    let button = Rect::from_center_size(
-        pos2(rect.right() - 18.0, rect.center().y),
-        vec2(26.0, 26.0),
-    );
-    let resp = ui.interact(button, Id::new("check_updates"), Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(button, Rounding::same(7.0), theme::card_hover());
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+fn update_status_line(status: &UpdateStatus) -> (String, Color32) {
+    match status {
+        UpdateStatus::Idle => (tr("Check for updates").to_owned(), theme::muted()),
+        UpdateStatus::Checking => (tr("Checking for updates…").to_owned(), theme::muted()),
+        UpdateStatus::UpToDate => (tr("No updates").to_owned(), ASTRAL_SECONDARY),
+        UpdateStatus::Available { version, .. } => (
+            format!("{} {}", tr("Update available"), version),
+            theme::accent(),
+        ),
+        UpdateStatus::Failed => (tr("Update check failed").to_owned(), ASTRAL_ORANGE),
     }
+}
+
+fn update_button_tooltip(status: &UpdateStatus) -> &'static str {
+    match status {
+        UpdateStatus::Available { .. } => tr("Download update"),
+        UpdateStatus::Checking => tr("Checking for updates…"),
+        _ => tr("Check for updates"),
+    }
+}
+
+fn update_action(app: &mut App, ctx: &egui::Context) {
+    match &app.update_status {
+        UpdateStatus::Available { url, .. } => {
+            let url = url.clone();
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+        _ => app.check_updates(),
+    }
+}
+
+fn paint_update_button(
+    ui: &mut Ui,
+    rect: Rect,
+    app: &mut App,
+    salt: &str,
+) -> bool {
+    let resp = ui.interact(rect, Id::new(("update_check", salt)), Sense::click());
+    let available = matches!(app.update_status, UpdateStatus::Available { .. });
+    let fill = if available {
+        if resp.hovered() {
+            theme::accent_hover()
+        } else {
+            theme::accent()
+        }
+    } else if resp.hovered() {
+        theme::card_hover()
+    } else {
+        ASTRAL_HEADER
+    };
+    let stroke = if available {
+        theme::accent()
+    } else if resp.hovered() {
+        ASTRAL_SURFACE_5
+    } else {
+        theme::border()
+    };
+    ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0, stroke));
+    let icon = if available {
+        Icon::Download
+    } else {
+        Icon::Refresh
+    };
+    let icon_color = if available {
+        theme::on_accent()
+    } else if resp.hovered() {
+        theme::text()
+    } else {
+        ASTRAL_CHIP_TEXT
+    };
     paint_icon(
         ui.painter(),
-        button.shrink(6.0),
-        Icon::Refresh,
-        if resp.hovered() {
-            theme::accent()
-        } else {
-            theme::muted()
-        },
+        Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
+        icon,
+        icon_color,
         1.5,
     );
-    if resp.clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(
-            "https://github.com/tewek444/ferrum-launcher/releases",
-        ));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.on_hover_text(tr("Open releases"));
+    let clicked = resp.clicked();
+    let tip = update_button_tooltip(&app.update_status);
+    let _ = resp.on_hover_text(tip);
+    if clicked {
+        update_action(app, ui.ctx());
+        return true;
+    }
+    false
+}
+
+fn paint_fitted_text(
+    ui: &Ui,
+    painter: &egui::Painter,
+    left: f32,
+    center_y: f32,
+    max_width: f32,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+) {
+    let family = font.family.clone();
+    let mut size = font.size;
+    let mut galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(text.to_owned(), egui::FontId::new(size, family.clone()), color)
+    });
+    while galley.size().x > max_width && size > 8.0 {
+        size -= 0.25;
+        galley = ui.fonts(|fonts| {
+            fonts.layout_no_wrap(text.to_owned(), egui::FontId::new(size, family.clone()), color)
+        });
+    }
+    if galley.size().x > max_width {
+        let mut chars: Vec<char> = text.chars().collect();
+        while chars.len() > 1 {
+            chars.pop();
+            let candidate = format!("{}…", chars.iter().collect::<String>());
+            let next = ui.fonts(|fonts| {
+                fonts.layout_no_wrap(
+                    candidate.clone(),
+                    egui::FontId::new(size, family.clone()),
+                    color,
+                )
+            });
+            if next.size().x <= max_width {
+                galley = next;
+                break;
+            }
+        }
+    }
+    painter.galley(
+        pos2(left, center_y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+}
+
+fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
+    let painter = ui.painter().clone();
+    let compact = rect.width() < 250.0;
+    let logo_size = if compact { 30.0 } else { 36.0 };
+    let pad_left = if compact { 9.0 } else { 12.0 };
+    let pad_right = if compact { 8.0 } else { 10.0 };
+    let button_size = if compact { 30.0 } else { 34.0 };
+    let gap = if compact { 8.0 } else { 10.0 };
+    painter.rect_filled(rect, Rounding::same(12.0), theme::card());
+    painter.rect_stroke(
+        rect,
+        Rounding::same(12.0),
+        Stroke::new(1.0, theme::border_soft()),
+    );
+    let logo_rect = Rect::from_center_size(
+        pos2(rect.left() + pad_left + logo_size / 2.0, rect.center().y),
+        vec2(logo_size, logo_size),
+    );
+    paint_logo(&painter, logo_rect);
+
+    let button = Rect::from_center_size(
+        pos2(
+            rect.right() - pad_right - button_size / 2.0,
+            rect.center().y,
+        ),
+        vec2(button_size, button_size),
+    );
+    let text_left = logo_rect.right() + gap;
+    let text_right = button.left() - 6.0;
+    let text_clip = Rect::from_min_max(
+        pos2(text_left, rect.top()),
+        pos2(text_right, rect.bottom()),
+    );
+    let title = format!("Ferrum Launcher {}", env!("CARGO_PKG_VERSION"));
+    let (status_text, status_color) = update_status_line(&app.update_status);
+    let text_painter = painter.with_clip_rect(text_clip);
+    let max_text_w = (text_right - text_left).max(10.0);
+    let line_gap = if compact { 9.0 } else { 10.0 };
+    paint_fitted_text(
+        ui,
+        &text_painter,
+        text_left,
+        rect.center().y - line_gap,
+        max_text_w,
+        &title,
+        theme::semi_font(if compact { 10.75 } else { 11.5 }),
+        theme::text(),
+    );
+    paint_fitted_text(
+        ui,
+        &text_painter,
+        text_left,
+        rect.center().y + line_gap,
+        max_text_w,
+        &status_text,
+        theme::regular_font(if compact { 9.0 } else { 9.5 }),
+        status_color,
+    );
+    paint_update_button(ui, button, app, salt);
 }
 
 fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
@@ -11499,39 +11651,14 @@ fn settings_nav(app: &mut App, ui: &mut Ui) {
         ui.add_space(2.0);
     }
 
-    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            let (logo_rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-            paint_logo(ui.painter(), logo_rect);
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(format!("Ferrum Launcher {}", env!("CARGO_PKG_VERSION")))
-                        .font(theme::semi_font(10.5))
-                        .color(theme::text()),
-                );
-                ui.label(
-                    RichText::new(&app.os_version)
-                        .font(theme::regular_font(9.5))
-                        .color(theme::muted()),
-                );
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(14.0);
-                let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
-                paint_icon(ui.painter(), rect, Icon::Download, theme::muted(), 1.4);
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    
-                }
-            });
-        });
-        ui.add_space(6.0);
-    });
+    let area = ui.max_rect();
+    let margin = 8.0;
+    let footer_h = 58.0;
+    let footer = Rect::from_min_size(
+        pos2(area.left() + margin, area.bottom() - 10.0 - footer_h),
+        vec2((area.width() - margin * 2.0).max(120.0), footer_h),
+    );
+    update_footer(app, ui, footer, "settings_footer");
 }
 
 fn settings_title(ui: &mut Ui, title: &str, _subtitle: &str) {
