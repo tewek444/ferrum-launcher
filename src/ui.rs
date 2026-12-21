@@ -2846,6 +2846,17 @@ fn translated_curseforge_category(name: &str) -> String {
         "api" => Some("API"),
         "client" => Some("Client"),
         "server" => Some("Server"),
+        "api and library" => Some("API and Library"),
+        "map and information" => Some("Map and Information"),
+        "miscellaneous" => Some("Miscellaneous"),
+        "cosmetic" => Some("Cosmetic"),
+        "player transport" => Some("Player transport"),
+        "structures" => Some("Structures"),
+        "biomes" => Some("Biomes"),
+        "dimensions" => Some("Dimensions"),
+        "oredistribution" | "ore distribution" => Some("Ore distribution"),
+        "server utility" => Some("Server Utility"),
+        "creative" | "creative mode" => Some("Creative"),
         _ => None,
     };
     match key {

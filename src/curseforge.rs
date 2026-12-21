@@ -38,6 +38,8 @@ struct CfMod {
     #[serde(default)]
     download_count: u64,
     #[serde(default)]
+    favorite_count: u64,
+    #[serde(default)]
     logo: Option<CfLogo>,
     #[serde(default)]
     categories: Vec<CfCategory>,
@@ -52,9 +54,9 @@ struct CfMod {
     #[serde(default, deserialize_with = "null_string")]
     description: String,
     #[serde(default)]
-    links: CfLinks,
+    links: Option<CfLinks>,
     #[serde(default)]
-    screenshots: Vec<CfScreenshot>,
+    screenshots: Option<Vec<CfScreenshot>>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -110,6 +112,12 @@ struct CfCategoriesResponse {
 struct CfAuthor {
     #[serde(default, deserialize_with = "null_string")]
     name: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+struct CfDescriptionResponse {
+    #[serde(default, deserialize_with = "null_string")]
+    data: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -283,7 +291,7 @@ pub fn search(
                     .map(|author| author.name.clone())
                     .unwrap_or_default(),
                 downloads: item.download_count,
-                follows: 0,
+                follows: item.favorite_count,
                 categories: item
                     .categories
                     .into_iter()
@@ -344,6 +352,18 @@ pub fn project(
     let url = format!("{API}/mods/{id}");
     let response: CfModResponse = get_json(http, &url, key)?;
     let item = response.data;
+    let description_html = get_json::<CfDescriptionResponse>(
+        http,
+        &format!("{API}/mods/{id}/description"),
+        key,
+    )
+    .map(|response| response.data)
+    .unwrap_or_default();
+    let body_source = if description_html.trim().is_empty() {
+        item.description.as_str()
+    } else {
+        description_html.as_str()
+    };
     let icon = item.logo.and_then(|logo| {
         if !logo.url.trim().is_empty() {
             Some(logo.url)
@@ -355,6 +375,7 @@ pub fn project(
     });
     let gallery = item
         .screenshots
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|shot| {
             let url = if !shot.url.trim().is_empty() {
@@ -381,6 +402,7 @@ pub fn project(
             Some(trimmed)
         }
     };
+    let links = item.links.unwrap_or_default();
     let published = if !item.date_released.trim().is_empty() {
         item.date_released
     } else {
@@ -392,14 +414,15 @@ pub fn project(
         icon_url: icon,
         project_type: project_type.to_owned(),
         description: plain_text(&item.summary),
-        body: html_to_markdown(&item.description),
+        body: html_to_markdown(body_source),
         categories: item.categories.into_iter().map(|c| c.name).collect(),
         downloads: item.download_count,
+        followers: item.favorite_count,
         updated: item.date_modified,
         published,
-        source_url: clean_url(item.links.source_url),
-        issues_url: clean_url(item.links.issues_url),
-        wiki_url: clean_url(item.links.wiki_url),
+        source_url: clean_url(links.source_url),
+        issues_url: clean_url(links.issues_url),
+        wiki_url: clean_url(links.wiki_url),
         gallery,
         ..Default::default()
     })
@@ -455,6 +478,9 @@ pub fn versions(
                     "quilt" => Some("quilt"),
                     _ => None,
                 };
+                if lower == "client" || lower == "server" {
+                    continue;
+                }
                 if let Some(slug) = loader_slug {
                     if !loaders.iter().any(|existing| existing == slug) {
                         loaders.push(slug.to_owned());
@@ -614,10 +640,15 @@ fn html_to_markdown(html: &str) -> String {
                                 .or_else(|| crate::modrinth::html_attr(trimmed, "src"));
                             if let Some(src) = src {
                                 let src = src.trim();
+                                let src = if src.starts_with("//") {
+                                    format!("https:{src}")
+                                } else {
+                                    src.to_owned()
+                                };
                                 if src.starts_with("http://") || src.starts_with("https://") {
                                     ensure_newlines(&mut out, 2);
                                     out.push_str("![](");
-                                    out.push_str(src);
+                                    out.push_str(&src);
                                     out.push_str(")\n\n");
                                 }
                             }
