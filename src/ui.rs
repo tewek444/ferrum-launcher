@@ -3507,33 +3507,32 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             {
                 new_type = Some(kind);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.scope(|ui| {
-                    let mut style: egui::Style = ui.style().as_ref().clone();
-                    style
-                        .text_styles
-                        .insert(egui::TextStyle::Button, theme::semi_font(12.0));
-                    style.spacing.interact_size.y = 28.0;
-                    ui.set_style(style);
-                    egui::ComboBox::from_id_salt("catalog_sort")
-                        .selected_text(sort_text.clone())
-                        .width(158.0)
-                        .show_ui(ui, |ui| {
-                            for sort in [
-                                crate::app::CatalogSort::Relevance,
-                                crate::app::CatalogSort::Downloads,
-                                crate::app::CatalogSort::Newest,
-                                crate::app::CatalogSort::Updated,
-                            ] {
-                                if ui
-                                    .selectable_label(catalog.sort == sort, tr(sort.label()))
-                                    .clicked()
-                                {
-                                    new_sort = Some(sort);
-                                }
+            ui.add_space(gap);
+            ui.scope(|ui| {
+                let mut style: egui::Style = ui.style().as_ref().clone();
+                style
+                    .text_styles
+                    .insert(egui::TextStyle::Button, theme::semi_font(12.0));
+                style.spacing.interact_size.y = 28.0;
+                ui.set_style(style);
+                egui::ComboBox::from_id_salt("catalog_sort")
+                    .selected_text(sort_text.clone())
+                    .width(158.0)
+                    .show_ui(ui, |ui| {
+                        for sort in [
+                            crate::app::CatalogSort::Relevance,
+                            crate::app::CatalogSort::Downloads,
+                            crate::app::CatalogSort::Newest,
+                            crate::app::CatalogSort::Updated,
+                        ] {
+                            if ui
+                                .selectable_label(catalog.sort == sort, tr(sort.label()))
+                                .clicked()
+                            {
+                                new_sort = Some(sort);
                             }
-                        });
-                });
+                        }
+                    });
             });
         });
         // 7 px comes from the vertical item spacing after the row, so 5 px
