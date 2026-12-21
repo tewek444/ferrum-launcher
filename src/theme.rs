@@ -277,10 +277,11 @@ pub fn install_fonts_basic(ctx: &egui::Context) {
     install_fonts_impl(ctx, false);
 }
 
-/// Picks the preferred CJK fallback font for the active UI language and the
-/// list of paths to try in order. Only the first existing file is loaded.
+/// CJK fallback chains in priority order. The active UI language comes first,
+/// but the other scripts are always loaded too so every language can be shown
+/// in its own native name inside the language table.
 #[cfg(target_os = "windows")]
-fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
+fn cjk_fallback_fonts() -> Vec<(&'static str, &'static [&'static str])> {
     const SC: &[&str] = &[
         "C:/Windows/Fonts/msyh.ttc",
         "C:/Windows/Fonts/simsun.ttc",
@@ -297,22 +298,19 @@ fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
         "C:/Windows/Fonts/msgothic.ttc",
         "C:/Windows/Fonts/msyh.ttc",
     ];
-    const ANY: &[&str] = &[
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/msjh.ttc",
-        "C:/Windows/Fonts/YuGothM.ttc",
-        "C:/Windows/Fonts/simsun.ttc",
-    ];
-    Some(match crate::i18n::lang() {
-        crate::i18n::Lang::ZhTw => ("cjk-tw", TW),
-        crate::i18n::Lang::ZhCn => ("cjk-sc", SC),
-        crate::i18n::Lang::Ja => ("cjk-ja", JA),
-        _ => ("cjk-any", ANY),
-    })
+    let sc = ("cjk-sc", SC);
+    let tw = ("cjk-tw", TW);
+    let ja = ("cjk-ja", JA);
+    match crate::i18n::lang() {
+        crate::i18n::Lang::ZhTw => vec![tw, sc, ja],
+        crate::i18n::Lang::ZhCn => vec![sc, tw, ja],
+        crate::i18n::Lang::Ja => vec![ja, sc, tw],
+        _ => vec![sc, tw, ja],
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
+fn cjk_fallback_fonts() -> Vec<(&'static str, &'static [&'static str])> {
     const SC: &[&str] = &[
         "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -328,23 +326,20 @@ fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     ];
-    const ANY: &[&str] = &[
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    ];
-    Some(match crate::i18n::lang() {
-        crate::i18n::Lang::ZhTw => ("cjk-tw", TW),
-        crate::i18n::Lang::ZhCn => ("cjk-sc", SC),
-        crate::i18n::Lang::Ja => ("cjk-ja", JA),
-        _ => ("cjk-any", ANY),
-    })
+    let sc = ("cjk-sc", SC);
+    let tw = ("cjk-tw", TW);
+    let ja = ("cjk-ja", JA);
+    match crate::i18n::lang() {
+        crate::i18n::Lang::ZhTw => vec![tw, sc, ja],
+        crate::i18n::Lang::ZhCn => vec![sc, tw, ja],
+        crate::i18n::Lang::Ja => vec![ja, sc, tw],
+        _ => vec![sc, tw, ja],
+    }
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-fn cjk_fallback_font() -> Option<(&'static str, &'static [&'static str])> {
-    None
+fn cjk_fallback_fonts() -> Vec<(&'static str, &'static [&'static str])> {
+    Vec::new()
 }
 
 fn install_fonts_impl(ctx: &egui::Context, with_cjk: bool) {
@@ -410,9 +405,14 @@ fn install_fonts_impl(ctx: &egui::Context, with_cjk: bool) {
     }
 
     if with_cjk {
-        if let Some((key, paths)) = cjk_fallback_font() {
+        let mut loaded: Vec<&'static str> = Vec::new();
+        for (key, paths) in cjk_fallback_fonts() {
             for path in paths {
+                if loaded.contains(path) {
+                    continue;
+                }
                 if let Ok(bytes) = std::fs::read(path) {
+                    loaded.push(path);
                     defs.font_data
                         .insert(key.to_owned(), FontData::from_owned(bytes));
                     for family in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -517,6 +517,25 @@ mod tests {
         let previous = crate::i18n::lang();
         for lang in crate::i18n::LANGUAGE_ORDER {
             crate::i18n::set_lang(lang);
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                let keys: Vec<&str> = cjk_fallback_fonts()
+                    .into_iter()
+                    .map(|(key, _)| key)
+                    .collect();
+                for needed in ["cjk-sc", "cjk-tw", "cjk-ja"] {
+                    assert!(
+                        keys.contains(&needed),
+                        "missing {needed} fallback for {lang:?}"
+                    );
+                }
+                match lang {
+                    crate::i18n::Lang::ZhTw => assert_eq!(keys[0], "cjk-tw"),
+                    crate::i18n::Lang::ZhCn => assert_eq!(keys[0], "cjk-sc"),
+                    crate::i18n::Lang::Ja => assert_eq!(keys[0], "cjk-ja"),
+                    _ => {}
+                }
+            }
             install_fonts(&ctx);
             let sample = format!("{} — 繁體中文 / 简体中文 / 日本語 / Русский", lang.label());
             let mut width = 0.0;

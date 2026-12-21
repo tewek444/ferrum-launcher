@@ -152,8 +152,6 @@ pub struct ImageViewerState {
     pub name: String,
     pub zoom: f32,
     pub offset: egui::Vec2,
-    pub items: Vec<(String, String)>,
-    pub index: usize,
 }
 
 #[derive(Clone)]
@@ -511,8 +509,8 @@ struct GameSessionState {
     started_unix: u64,
 }
 
-fn game_session_path(paths: &Paths, instance_id: &str) -> std::path::PathBuf {
-    paths.instances.join(instance_id).join(GAME_SESSION_FILE)
+fn game_session_path(paths: &Paths, inst: &Instance) -> std::path::PathBuf {
+    paths.instance_dir(inst).join(GAME_SESSION_FILE)
 }
 
 pub struct RunningGame {
@@ -754,6 +752,7 @@ impl App {
         let paths = Paths::detect();
         let mut data = Data::load(&paths);
         crate::migrate::repair_playtimes(&mut data);
+        crate::model::sync_instance_folders(&mut data, &paths);
         crate::i18n::set_lang(crate::i18n::lang_from_code(&data.lang));
         let theme_choice = match data.theme.as_str() {
             "light" => ThemeChoice::Light,
@@ -983,7 +982,7 @@ impl App {
             return;
         }
         for inst in self.data.instances.clone() {
-            let path = game_session_path(&self.paths, &inst.id);
+            let path = game_session_path(&self.paths, &inst);
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
@@ -1658,6 +1657,39 @@ impl App {
                 tabs
             });
         }
+        if self.install_for(&draft.id).is_none() {
+            let old_folder = self
+                .data
+                .instance(&draft.id)
+                .map(|inst| inst.folder_name().to_owned());
+            crate::model::sync_instance_folders(&mut self.data, &self.paths);
+            let new_folder = self
+                .data
+                .instance(&draft.id)
+                .map(|inst| inst.folder_name().to_owned());
+            if let (Some(old_folder), Some(new_folder)) = (old_folder, new_folder) {
+                if old_folder != new_folder {
+                    let old_path = self.paths.instances.join(&old_folder);
+                    let new_path = self.paths.instances.join(&new_folder);
+                    if !old_path.exists() && new_path.exists() {
+                        if let Some(running) = self.running.as_mut() {
+                            if running.instance_id == draft.id {
+                                if let Ok(relative) = running.session_path.strip_prefix(&old_path)
+                                {
+                                    running.session_path = new_path.join(relative);
+                                }
+                            }
+                        }
+                    }
+                    self.invalidate_content_cache();
+                    self.files_cache = None;
+                    self.screenshots = None;
+                    self.screenshot_menu = None;
+                    self.screenshot_delete = None;
+                    self.image_viewer = None;
+                }
+            }
+        }
         if let Some(inst) = self.data.instance(&draft.id) {
             if !self.visible_instance_tabs(inst).contains(&self.tab) {
                 self.tab = InstanceTab::Content;
@@ -1674,6 +1706,15 @@ impl App {
         let mut copy = source.clone();
         copy.id = crate::model::new_id();
         copy.name = format!("{} (copy)", source.name);
+        copy.dir = crate::model::unique_folder_name(
+            &self.paths,
+            &self.data,
+            &copy.id,
+            None,
+            &copy.name,
+            None,
+            None,
+        );
         copy.created = now_secs();
         copy.last_played = None;
         copy.playtime = 0;
@@ -1682,10 +1723,16 @@ impl App {
         copy.server_last_started = None;
         let new_id = copy.id.clone();
         let source_dir = self.paths.instance_dir(&source);
-        let target_dir = self.paths.instances.join(&new_id);
+        let target_dir = self.paths.instance_dir(&copy);
         if source_dir.exists() && copy_dir(&source_dir, &target_dir).is_err() {
             return;
         }
+        if let Some(icon) = &copy.icon_path {
+            if let Ok(relative) = std::path::Path::new(icon).strip_prefix(&source_dir) {
+                copy.icon_path = Some(target_dir.join(relative).display().to_string());
+            }
+        }
+        crate::model::rewrite_content_icon_paths(&target_dir, &source_dir, &target_dir);
         self.data.instances.push(copy);
         self.save();
         self.instance_draft = None;
@@ -1702,9 +1749,13 @@ impl App {
         {
             self.stop_game();
         }
+        let dir = self
+            .data
+            .instance(id)
+            .map(|inst| self.paths.instance_dir(inst))
+            .unwrap_or_else(|| self.paths.instances.join(id));
         self.data.instances.retain(|i| i.id != id);
         self.save();
-        let dir = self.paths.instances.join(id);
         let _ = std::fs::remove_dir_all(&dir);
         if self.selected.as_deref() == Some(id) {
             self.selected = None;
@@ -2017,6 +2068,15 @@ impl App {
             },
             self.create.loader,
             loader_version,
+        );
+        inst.dir = crate::model::unique_folder_name(
+            &self.paths,
+            &self.data,
+            &inst.id,
+            None,
+            &inst.name,
+            None,
+            None,
         );
         inst.icon_path = self.create.icon_path.clone();
         self.apply_default_options(&inst);
@@ -3619,7 +3679,13 @@ impl App {
                                 let pid = child.id();
                                 let started_unix = crate::win::process_start_unix(pid)
                                     .unwrap_or_else(now_secs);
-                                let session_path = game_session_path(&self.paths, &id);
+                                let session_path = self
+                                    .data
+                                    .instance(&id)
+                                    .map(|inst| game_session_path(&self.paths, inst))
+                                    .unwrap_or_else(|| {
+                                        self.paths.instances.join(&id).join(GAME_SESSION_FILE)
+                                    });
                                 let state = GameSessionState {
                                     instance_id: id.clone(),
                                     pid,

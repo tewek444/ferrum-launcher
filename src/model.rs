@@ -151,6 +151,9 @@ impl InstanceTabs {
 pub struct Instance {
     pub id: String,
     pub name: String,
+    /// Folder name inside `instances/`, e.g. `18f3+My_Instance`.
+    #[serde(default)]
+    pub dir: String,
     #[serde(default = "default_mc")]
     pub mc: String,
     #[serde(default)]
@@ -210,9 +213,13 @@ impl Instance {
         loader: Loader,
         loader_version: impl Into<String>,
     ) -> Self {
+        let id = new_id();
+        let name = name.into();
+        let dir = default_folder_name(&id, &name);
         Self {
-            id: new_id(),
-            name: name.into(),
+            id,
+            name,
+            dir,
             mc: mc.into(),
             loader,
             loader_version: loader_version.into(),
@@ -237,6 +244,24 @@ impl Instance {
             disable_logs: false,
             tabs: None,
         }
+    }
+
+    pub fn folder_name(&self) -> &str {
+        if self.dir.trim().is_empty() {
+            &self.id
+        } else {
+            &self.dir
+        }
+    }
+
+    pub fn folder_prefix(&self) -> String {
+        let current = self.folder_name();
+        if let Some((prefix, _)) = current.split_once('+') {
+            if !prefix.is_empty() && prefix.chars().all(|ch| ch.is_ascii_hexdigit()) {
+                return prefix.to_owned();
+            }
+        }
+        folder_prefix(&self.id)
     }
 
     pub fn meta_line(&self) -> String {
@@ -488,7 +513,7 @@ impl Paths {
     }
 
     pub fn instance_dir(&self, inst: &Instance) -> PathBuf {
-        self.instances.join(&inst.id)
+        self.instances.join(inst.folder_name())
     }
 
     pub fn version_dir(&self, id: &str) -> PathBuf {
@@ -548,6 +573,194 @@ pub fn new_id() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("{:x}", nanos)
+}
+
+fn folder_prefix(id: &str) -> String {
+    let prefix: String = id.chars().take(4).collect();
+    if prefix.is_empty() {
+        "inst".to_owned()
+    } else {
+        prefix
+    }
+}
+
+/// Turns an instance name into a readable, Windows-safe folder component.
+pub fn folder_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut pending_sep = false;
+    for ch in name.trim().chars() {
+        let forbidden = ch.is_control()
+            || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
+        if ch.is_whitespace() || forbidden {
+            if !slug.is_empty() {
+                pending_sep = true;
+            }
+            continue;
+        }
+        if pending_sep {
+            slug.push('_');
+            pending_sep = false;
+        }
+        slug.push(ch);
+    }
+    let mut trimmed: String = slug
+        .trim_matches(|ch: char| ch == '_' || ch == '.' || ch == ' ')
+        .chars()
+        .take(48)
+        .collect();
+    while trimmed.ends_with('_') || trimmed.ends_with('.') || trimmed.ends_with(' ') {
+        trimmed.pop();
+    }
+    if trimmed.is_empty() {
+        "instance".to_owned()
+    } else {
+        trimmed
+    }
+}
+
+pub fn default_folder_name(id: &str, name: &str) -> String {
+    format!("{}+{}", folder_prefix(id), folder_slug(name))
+}
+
+/// Picks `<prefix>+<slug>` without colliding with other instances or folders
+/// already present on disk.
+pub fn unique_folder_name(
+    paths: &Paths,
+    data: &Data,
+    id: &str,
+    prefix_hint: Option<&str>,
+    name: &str,
+    ignore_id: Option<&str>,
+    current_dir: Option<&str>,
+) -> String {
+    let slug = folder_slug(name);
+    let current_lower = current_dir.map(str::to_ascii_lowercase);
+    let in_use = |candidate: &str| -> bool {
+        let lower = candidate.to_ascii_lowercase();
+        if current_lower.as_deref() == Some(lower.as_str()) {
+            return false;
+        }
+        if data.instances.iter().any(|other| {
+            Some(other.id.as_str()) != ignore_id
+                && other.folder_name().to_ascii_lowercase() == lower
+        }) {
+            return true;
+        }
+        paths.instances.join(candidate).exists()
+    };
+    let base_prefix = prefix_hint
+        .map(str::to_owned)
+        .filter(|prefix| !prefix.trim().is_empty())
+        .unwrap_or_else(|| folder_prefix(id));
+    let first = format!("{base_prefix}+{slug}");
+    if !in_use(&first) {
+        return first;
+    }
+    let id_chars: Vec<char> = id.chars().collect();
+    let base_len = base_prefix.chars().count();
+    let max_len = id_chars.len().min(16);
+    let mut len = base_len + 1;
+    while len <= max_len {
+        let prefix: String = id_chars[..len].iter().collect();
+        let candidate = format!("{prefix}+{slug}");
+        if !in_use(&candidate) {
+            return candidate;
+        }
+        len += 1;
+    }
+    for suffix in 2..10_000u32 {
+        let candidate = format!("{base_prefix}+{slug}_{suffix}");
+        if !in_use(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{base_prefix}+{slug}_{}", now_secs())
+}
+
+/// Keeps instance folders named `<prefix>+<Sanitized_Name>` and in sync with
+/// the display name. Legacy folders named by raw id are migrated as well.
+/// Returns `(old_path, new_path)` for folders that were actually renamed.
+pub fn sync_instance_folders(data: &mut Data, paths: &Paths) -> Vec<(PathBuf, PathBuf)> {
+    let mut renames: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut changed = false;
+    let ids: Vec<String> = data.instances.iter().map(|inst| inst.id.clone()).collect();
+    for id in ids {
+        let Some(inst) = data.instance(&id).cloned() else {
+            continue;
+        };
+        let current = inst.folder_name().to_owned();
+        let prefix = inst.folder_prefix();
+        let new_dir = unique_folder_name(
+            paths,
+            data,
+            &inst.id,
+            Some(&prefix),
+            &inst.name,
+            Some(&inst.id),
+            Some(&current),
+        );
+        if new_dir == current {
+            if inst.dir != new_dir {
+                if let Some(inst_mut) = data.instance_mut(&id) {
+                    inst_mut.dir = new_dir;
+                }
+                changed = true;
+            }
+            continue;
+        }
+        let old_path = paths.instances.join(&current);
+        let new_path = paths.instances.join(&new_dir);
+        if old_path.exists() {
+            if new_path.exists() {
+                continue;
+            }
+            if std::fs::rename(&old_path, &new_path).is_err() {
+                continue;
+            }
+        }
+        let mut new_icon = None;
+        if let Some(icon) = &inst.icon_path {
+            if let Ok(relative) = Path::new(icon).strip_prefix(&old_path) {
+                new_icon = Some(new_path.join(relative).display().to_string());
+            }
+        }
+        if let Some(inst_mut) = data.instance_mut(&id) {
+            inst_mut.dir = new_dir;
+            if let Some(icon) = new_icon {
+                inst_mut.icon_path = Some(icon);
+            }
+        }
+        changed = true;
+        if !old_path.exists() && new_path.exists() {
+            rewrite_content_icon_paths(&new_path, &old_path, &new_path);
+            renames.push((old_path, new_path));
+        }
+    }
+    if changed {
+        let _ = data.save(paths);
+    }
+    renames
+}
+
+pub(crate) fn rewrite_content_icon_paths(content_dir: &Path, old_path: &Path, new_path: &Path) {
+    let content_file = content_dir.join(".ferrum-content.json");
+    let Ok(text) = std::fs::read_to_string(&content_file) else {
+        return;
+    };
+    let old_text = old_path.display().to_string();
+    let new_text = new_path.display().to_string();
+    let escaped = |value: &str| {
+        serde_json::to_string(value)
+            .unwrap_or_default()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let replaced = text
+        .replace(&escaped(&old_text), &escaped(&new_text))
+        .replace(&old_text, &new_text);
+    if replaced != text {
+        let _ = std::fs::write(content_file, replaced);
+    }
 }
 
 pub fn now_secs() -> u64 {
@@ -751,5 +964,77 @@ mod tests {
             serde_json::from_str(r#"{"id":"x","name":"Legacy"}"#).unwrap();
         assert!(legacy.tabs.is_none());
         assert!(!legacy.disable_logs);
+        assert_eq!(legacy.folder_name(), "x");
+    }
+
+    #[test]
+    fn instance_folder_names_are_readable() {
+        assert_eq!(folder_slug("26.4.1 Fabric"), "26.4.1_Fabric");
+        assert_eq!(folder_slug("  My  Cool/Mod: v2  "), "My_Cool_Mod_v2");
+        assert_eq!(folder_slug("Мой инстанс"), "Мой_инстанс");
+        assert_eq!(folder_slug("???"), "instance");
+        assert_eq!(
+            default_folder_name("18f339c5c6096ee8", "26.4.1 Fabric"),
+            "18f3+26.4.1_Fabric"
+        );
+    }
+
+    #[test]
+    fn sync_instance_folders_renames_and_keeps_prefix() {
+        let root = std::env::temp_dir().join(format!("ferrum-folders-test-{}", new_id()));
+        let paths = Paths {
+            root: root.clone(),
+            meta: root.join("meta"),
+            versions: root.join("meta").join("versions"),
+            libraries: root.join("meta").join("libraries"),
+            assets: root.join("meta").join("assets"),
+            instances: root.join("instances"),
+        };
+        std::fs::create_dir_all(&paths.instances).unwrap();
+        let mut legacy = Instance::new("Old Name", "1.20.1", Loader::Fabric, "0.16.0");
+        legacy.id = "18f339c5c6096ee8".to_owned();
+        legacy.dir.clear();
+        let legacy_dir = paths.instances.join(&legacy.id);
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        std::fs::write(legacy_dir.join("marker.txt"), "x").unwrap();
+        let mut data = Data::default();
+        data.instances.push(legacy);
+
+        let renames = sync_instance_folders(&mut data, &paths);
+        assert_eq!(renames.len(), 1);
+        let inst = data.instance("18f339c5c6096ee8").unwrap();
+        assert_eq!(inst.dir, "18f3+Old_Name");
+        assert!(!paths.instances.join("18f339c5c6096ee8").exists());
+        assert!(paths
+            .instances
+            .join("18f3+Old_Name")
+            .join("marker.txt")
+            .exists());
+
+        data.instance_mut("18f339c5c6096ee8").unwrap().name = "New Name".to_owned();
+        let renames = sync_instance_folders(&mut data, &paths);
+        assert_eq!(renames.len(), 1);
+        let inst = data.instance("18f339c5c6096ee8").unwrap();
+        assert_eq!(inst.dir, "18f3+New_Name");
+        assert!(paths
+            .instances
+            .join("18f3+New_Name")
+            .join("marker.txt")
+            .exists());
+
+        let mut second = Instance::new("New Name", "1.20.1", Loader::Fabric, "0.16.0");
+        second.dir = unique_folder_name(
+            &paths,
+            &data,
+            &second.id,
+            Some("18f3"),
+            &second.name,
+            None,
+            None,
+        );
+        assert_ne!(second.dir, "18f3+New_Name");
+        assert!(second.dir.ends_with("+New_Name"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

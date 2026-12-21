@@ -2166,13 +2166,24 @@ pub fn apply(
             foreign.loader_version.clone(),
         );
         instance.id = unique_instance_id(paths, data);
+        instance.dir = crate::model::unique_folder_name(
+            paths,
+            data,
+            &instance.id,
+            None,
+            &instance.name,
+            None,
+            None,
+        );
         instance.memory_mb = foreign.memory_mb;
         instance.java_path = foreign.java_path.clone();
         instance.jvm_args = foreign.jvm_args.clone();
         instance.game_args = foreign.game_args.clone();
 
         let target = paths.instance_dir(&instance);
-        let partial = paths.instances.join(format!("{}.partial", instance.id));
+        let partial = paths
+            .instances
+            .join(format!("{}.partial", instance.folder_name()));
         let _ = std::fs::remove_dir_all(&partial);
         if let Err(error) = std::fs::create_dir_all(&partial) {
             report

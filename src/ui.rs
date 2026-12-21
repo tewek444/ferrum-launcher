@@ -584,7 +584,7 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
         // itself fills the rest of the rail.
         let list_height = (ui.available_height() - 125.0).max(60.0);
         let instances = app.data.instances.clone();
-        ScrollArea::vertical()
+        ScrollArea::vertical().drag_to_scroll(false)
             .id_salt("sidebar_instances")
             .max_height(list_height)
             .auto_shrink([false, false])
@@ -1109,7 +1109,7 @@ fn tab_name(tab: InstanceTab) -> &'static str {
 // ---------------------------------------------------------------------------
 
 fn home_page(app: &mut App, ui: &mut Ui) {
-    ScrollArea::vertical()
+    ScrollArea::vertical().drag_to_scroll(false)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(PAD);
@@ -1181,7 +1181,7 @@ fn home_page(app: &mut App, ui: &mut Ui) {
 }
 
 fn library_page(app: &mut App, ui: &mut Ui) {
-    ScrollArea::vertical()
+    ScrollArea::vertical().drag_to_scroll(false)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(PAD);
@@ -1834,7 +1834,7 @@ fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
 
     let normal_style: egui::Style = ui.style().as_ref().clone();
     ui.set_style(page_scroll_style(&normal_style));
-    ScrollArea::vertical()
+    ScrollArea::vertical().drag_to_scroll(false)
         .id_salt("catalog_filters")
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -5691,7 +5691,7 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
             egui::scroll_area::State::default().store(ui.ctx(), id);
             app.instance_scroll_reset = false;
         }
-        ScrollArea::vertical()
+        ScrollArea::vertical().drag_to_scroll(false)
             .id_salt(scroll_id)
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -5724,7 +5724,7 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
         egui::scroll_area::State::default().store(ui.ctx(), id);
         app.instance_scroll_reset = false;
     }
-    ScrollArea::vertical()
+    ScrollArea::vertical().drag_to_scroll(false)
         .id_salt(scroll_id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -7943,7 +7943,7 @@ fn files_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
         );
         child.set_clip_rect(inner);
         let scroll_id = ("files_list", app.files_path.clone());
-        ScrollArea::vertical()
+        ScrollArea::vertical().drag_to_scroll(false)
             .id_salt(scroll_id)
             .auto_shrink([false, false])
             .show_rows(&mut child, 34.0, filtered.len(), |ui, range| {
@@ -8557,10 +8557,6 @@ fn screenshots_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
         return;
     }
 
-    let viewer_items: Vec<(String, String)> = filtered
-        .iter()
-        .map(|item| (item.path.clone(), item.name.clone()))
-        .collect();
     let avail = ui.available_width();
     let cols: usize = if avail >= 820.0 {
         3
@@ -8591,7 +8587,7 @@ fn screenshots_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
 
     let mut menu_anchor: Option<(String, Rect)> = None;
     let mut toggle_menu: Option<String> = None;
-    let mut open_viewer: Option<usize> = None;
+    let mut open_viewer: Option<(String, String)> = None;
     for row in first_row..last_row {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -8703,7 +8699,7 @@ fn screenshots_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
                     && !menu_resp.hovered()
                     && app.screenshot_menu.is_none()
                 {
-                    open_viewer = Some(index);
+                    open_viewer = Some((item.path.clone(), item.name.clone()));
                 }
             }
         });
@@ -8723,17 +8719,14 @@ fn screenshots_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     if let Some(path) = toggle_menu {
         app.screenshot_menu = if path.is_empty() { None } else { Some(path) };
     }
-    if let Some(index) = open_viewer {
+    if let Some((path, name)) = open_viewer {
         app.screenshot_menu = None;
         app.image_viewer = Some(crate::app::ImageViewerState {
-            path: viewer_items[index].0.clone(),
-            name: viewer_items[index].1.clone(),
+            path: path.clone(),
+            name,
             zoom: 1.0,
             offset: vec2(0.0, 0.0),
-            items: viewer_items.clone(),
-            index,
         });
-        let path = viewer_items[index].0.clone();
         let _ = app.viewer_texture(&path);
     }
     if let Some((path, anchor)) = menu_anchor {
@@ -8991,20 +8984,6 @@ fn image_viewer_overlay(app: &mut App, ctx: &egui::Context) {
     };
 
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let mut switch: Option<usize> = None;
-    if !viewer.items.is_empty() {
-        if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
-            let index = if viewer.index == 0 {
-                viewer.items.len() - 1
-            } else {
-                viewer.index - 1
-            };
-            switch = Some(index);
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
-            switch = Some((viewer.index + 1) % viewer.items.len());
-        }
-    }
     let mut zoom = viewer.zoom;
     let mut offset = viewer.offset;
 
@@ -9093,7 +9072,7 @@ fn image_viewer_overlay(app: &mut App, ctx: &egui::Context) {
                     }
                 }
             }
-            if canvas_resp.dragged_by(egui::PointerButton::Primary) {
+            if zoom > 1.001 && canvas_resp.dragged_by(egui::PointerButton::Primary) {
                 offset += canvas_resp.drag_delta();
             }
             let fit = (canvas.width() / tex_size.x.max(1.0))
@@ -9133,19 +9112,8 @@ fn image_viewer_overlay(app: &mut App, ctx: &egui::Context) {
         app.image_viewer = None;
         return;
     }
-    if let Some(index) = switch {
-        if let Some((path, name)) = viewer.items.get(index).cloned() {
-            viewer.index = index;
-            viewer.path = path.clone();
-            viewer.name = name;
-            viewer.zoom = 1.0;
-            viewer.offset = vec2(0.0, 0.0);
-            let _ = app.viewer_texture(&path);
-        }
-    } else {
-        viewer.zoom = zoom;
-        viewer.offset = offset;
-    }
+    viewer.zoom = zoom;
+    viewer.offset = offset;
     app.image_viewer = Some(viewer);
 }
 
@@ -9365,7 +9333,7 @@ fn server_console(app: &mut App, ui: &mut Ui, width: f32, height: f32, view: &Se
             .layout(Layout::top_down(Align::Min)),
     );
     log_ui.set_clip_rect(log_rect);
-    ScrollArea::vertical()
+    ScrollArea::vertical().drag_to_scroll(false)
         .id_salt(("server_console", &view.instance_id))
         .auto_shrink([false, false])
         .stick_to_bottom(true)
@@ -10233,7 +10201,7 @@ fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
                     fab_center.y - LOG_FAB_HOLE - 2.0,
                 ),
             );
-            let mut scroll = ScrollArea::both()
+            let mut scroll = ScrollArea::both().drag_to_scroll(false)
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .scroll_bar_rect(bar_area)
                 .auto_shrink([false, false])
@@ -10952,7 +10920,7 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
         vec2(ui.available_width(), content_h),
         Layout::top_down(Align::Min),
         |ui| {
-            ScrollArea::vertical()
+            ScrollArea::vertical().drag_to_scroll(false)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(14.0);
@@ -11000,7 +10968,7 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                             .selected_text(app.create.mc.clone())
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
-                                egui::ScrollArea::vertical()
+                                egui::ScrollArea::vertical().drag_to_scroll(false)
                                     .max_height(360.0)
                                     .show(ui, |ui| {
                                         for version in versions {
@@ -11081,7 +11049,7 @@ fn create_custom(ui: &mut Ui, app: &mut App) {
                                         .selected_text(selected)
                                         .width(ui.available_width())
                                         .show_ui(ui, |ui| {
-                                            egui::ScrollArea::vertical().max_height(260.0).show(
+                                            egui::ScrollArea::vertical().drag_to_scroll(false).max_height(260.0).show(
                                                 ui,
                                                 |ui| {
                                                     for version in versions {
@@ -11449,7 +11417,7 @@ fn content_version_modal(app: &mut App, ctx: &egui::Context) {
                     .layout(Layout::top_down(Align::Min)),
             );
             list_ui.set_clip_rect(list_rect);
-            ScrollArea::vertical()
+            ScrollArea::vertical().drag_to_scroll(false)
                 .id_salt("content_version_list")
                 .max_height(list_rect.height())
                 .auto_shrink([false, false])
@@ -11781,7 +11749,7 @@ fn content_version_modal(app: &mut App, ctx: &egui::Context) {
                         .layout(Layout::top_down(Align::Min)),
                 );
                 changelog_ui.set_clip_rect(changelog_rect);
-                ScrollArea::vertical()
+                ScrollArea::vertical().drag_to_scroll(false)
                     .id_salt("content_version_changelog")
                     .max_height(changelog_rect.height())
                     .auto_shrink([false, false])
@@ -12416,7 +12384,7 @@ fn settings_modal_overlay(app: &mut App, ctx: &egui::Context) {
                 vec2(ui.available_width(), body_h),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    ScrollArea::vertical()
+                    ScrollArea::vertical().drag_to_scroll(false)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.add_space(22.0);
@@ -12806,7 +12774,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         &mut app.language_search,
         &format!("{}…", tr("Search languages")),
         search_w,
-        36.0,
+        34.0,
     );
     ui.add_space(12.0);
 
@@ -12815,6 +12783,17 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         .into_iter()
         .filter(|lang| lang.matches_search(&query))
         .collect();
+
+    if visible.is_empty() {
+        let _ = empty_state_card(
+            ui,
+            150.0,
+            Icon::Globe,
+            tr("Nothing matches your search"),
+            "",
+        );
+        return;
+    }
 
     ui.spacing_mut().item_spacing.y = 0.0;
     let header = egui::Frame::none()
@@ -12826,20 +12805,21 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         })
         .inner_margin(Margin {
             left: 12.0,
-            right: 12.0,
+            right: 5.0,
             top: 8.0,
             bottom: 8.0,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                ui.add_space(76.0);
                 ui.label(
                     RichText::new(tr("Language"))
                         .font(theme::semi_font(11.0))
                         .color(ASTRAL_HEADER_TEXT),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(40.0);
+                    ui.add_space(39.0);
                     ui.label(
                         RichText::new(tr("Completion"))
                             .font(theme::semi_font(11.0))
@@ -12853,30 +12833,23 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         header.response.rect.bottom() - 0.5,
         Stroke::new(1.0, ASTRAL_CONTROL),
     );
-
-    if visible.is_empty() {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 120.0), Sense::hover());
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            tr("Nothing matches your search"),
-            theme::semi_font(13.0),
-            theme::muted(),
-        );
-        return;
-    }
+    let table_left = header.response.rect.left();
+    let table_right = header.response.rect.right();
+    let table_top = header.response.rect.top();
+    let list_top = ui.cursor().top();
 
     let mut picked: Option<i18n::Lang> = None;
     let count = visible.len();
     for (index, lang) in visible.iter().copied().enumerate() {
         let last = index + 1 == count;
         let selected = i18n::lang() == lang;
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
-        let hovered = ui
-            .input(|i| i.pointer.interact_pos())
-            .map_or(false, |pos| rect.contains(pos));
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+        let hovered = ui.rect_contains_pointer(rect)
+            && ui
+                .input(|i| i.pointer.interact_pos())
+                .map_or(false, |pos| pos.x < rect.right() - 44.0);
         let rounding = if last {
-            egui::Rounding {
+            Rounding {
                 sw: 14.0,
                 se: 14.0,
                 ..Default::default()
@@ -12887,17 +12860,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
         ui.painter().rect_filled(
             rect,
             rounding,
-            if selected {
-                if hovered {
-                    ASTRAL_ROW_HOVER_SELECTED
-                } else {
-                    ASTRAL_ROW_SELECTED
-                }
-            } else if hovered {
-                ASTRAL_ROW_HOVER
-            } else {
-                ASTRAL_ROW
-            },
+            if hovered { ASTRAL_ROW_HOVER } else { ASTRAL_ROW },
         );
         if !last {
             ui.painter().hline(
@@ -12907,14 +12870,14 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
             );
         }
 
-        let flag_rect = Rect::from_center_size(
-            pos2(rect.left() + 28.0, rect.center().y),
-            vec2(24.0, 24.0),
+        let flag_rect = Rect::from_min_size(
+            pos2(rect.left() + 40.0, rect.center().y - 18.0),
+            vec2(36.0, 36.0),
         );
         paint_svg_icon(app, ui, flag_rect, language_flag_icon(lang), None);
 
         let check_rect = Rect::from_center_size(
-            pos2(rect.right() - 24.0, rect.center().y),
+            pos2(rect.right() - 20.0, rect.center().y),
             vec2(16.0, 16.0),
         );
         let check = ui.interact(
@@ -12926,20 +12889,16 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
 
         let percent = i18n::completeness(lang);
         ui.painter().text(
-            pos2(rect.right() - 52.0, rect.center().y),
+            pos2(rect.right() - 44.0, rect.center().y),
             Align2::RIGHT_CENTER,
             format!("{percent}%"),
             theme::semi_font(12.0),
-            if selected {
-                theme::accent()
-            } else {
-                ASTRAL_TEXT_MUTED
-            },
+            ASTRAL_TEXT_MUTED,
         );
         ui.painter().text(
-            pos2(rect.left() + 50.0, rect.center().y),
+            pos2(rect.left() + 88.0, rect.center().y),
             Align2::LEFT_CENTER,
-            lang.label(),
+            lang.native_name(),
             theme::semi_font(13.5),
             theme::text(),
         );
@@ -12951,6 +12910,14 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
             picked = Some(lang);
         }
     }
+    ui.painter().rect_stroke(
+        Rect::from_min_max(
+            pos2(table_left, table_top),
+            pos2(table_right, list_top + count as f32 * 58.0),
+        ),
+        Rounding::same(14.0),
+        Stroke::new(1.0, ASTRAL_CONTROL),
+    );
 
     if let Some(lang) = picked {
         app.set_language(lang, ui.ctx());
@@ -13098,7 +13065,7 @@ fn settings_defaults(app: &mut App, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         for (mode, label) in [
-            (DefaultOptionsMode::None, tr("Default")),
+            (DefaultOptionsMode::None, tr("Created by the game")),
             (DefaultOptionsMode::File, tr("From file")),
             (DefaultOptionsMode::Instance, tr("From instance")),
         ] {
@@ -13354,24 +13321,52 @@ fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32, enabled: bool) {
         );
         painter.rect_filled(fill, Rounding::same(2.0), active_color);
     }
+
+    let major_gbs = [2u32, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256];
+    let minor_alpha = if enabled { 115 } else { 45 };
+    let major_alpha = if enabled { 220 } else { 90 };
+    let mut mb = min;
+    while mb <= max {
+        let tick_t = (mb - min) as f32 / (max - min) as f32;
+        let x = (track.left() + track.width() * tick_t).round();
+        let is_major = major_gbs.iter().any(|gb| gb.saturating_mul(1024) == mb);
+        let (top, bottom, alpha, thickness) = if is_major {
+            (track.top() - 3.5, track.bottom() + 3.5, major_alpha, 1.5)
+        } else {
+            (track.top() - 1.5, track.bottom() + 1.5, minor_alpha, 1.0)
+        };
+        painter.vline(
+            x,
+            top..=bottom,
+            Stroke::new(
+                thickness,
+                Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+            ),
+        );
+        mb = mb.saturating_add(step);
+        if mb == u32::MAX {
+            break;
+        }
+    }
+
     let hx = (track.left() + track.width() * t).round();
     painter.circle_filled(pos2(hx, track.center().y), 6.5, active_color);
     if enabled && resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    for gb in [2u32, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256] {
+    let mut last_label_x = f32::NEG_INFINITY;
+    for gb in major_gbs {
         let mb = gb * 1024;
         if mb > max {
             continue;
         }
         let mt = (mb - min) as f32 / (max - min) as f32;
         let x = (track.left() + track.width() * mt).round();
-        painter.vline(
-            x,
-            (track.bottom() + 2.0)..=(track.bottom() + 5.0),
-            Stroke::new(1.0, theme::border_soft()),
-        );
         let label_x = x.clamp(rect.left() + 14.0, rect.right() - 14.0);
+        if label_x - last_label_x < 32.0 {
+            continue;
+        }
+        last_label_x = label_x;
         let color = if enabled && *value == mb {
             theme::accent()
         } else {
@@ -13412,7 +13407,7 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
             vec2(ui.available_width(), body_h),
             Layout::top_down(Align::Min),
             |ui| {
-                ScrollArea::vertical()
+                ScrollArea::vertical().drag_to_scroll(false)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add_space(10.0);
@@ -13696,7 +13691,7 @@ fn server_stats_overlay(app: &mut App, ctx: &egui::Context) {
             vec2(ui.available_width(), body_h),
             Layout::top_down(Align::Min),
             |ui| {
-                ScrollArea::vertical()
+                ScrollArea::vertical().drag_to_scroll(false)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add_space(10.0);
@@ -13768,7 +13763,7 @@ fn instance_settings_overlay(app: &mut App, ctx: &egui::Context) {
                 vec2(ui.available_width(), body_h),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    ScrollArea::vertical()
+                    ScrollArea::vertical().drag_to_scroll(false)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.add_space(18.0);

@@ -804,7 +804,7 @@ impl SetupApp {
                 });
         } else {
             let max_height = (ui.available_height() - 86.0).max(150.0);
-            ScrollArea::vertical()
+            ScrollArea::vertical().drag_to_scroll(false)
                 .id_salt("launcher_list")
                 .max_height(max_height)
                 .auto_shrink([false, true])
@@ -983,7 +983,7 @@ impl SetupApp {
                 .rounding(Rounding::same(11.0))
                 .inner_margin(Margin::same(6.0))
                 .show(ui, |ui| {
-                    ScrollArea::vertical()
+                    ScrollArea::vertical().drag_to_scroll(false)
                         .id_salt("instance_choices")
                         .max_height(196.0)
                         .auto_shrink([false, true])
