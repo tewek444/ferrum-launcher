@@ -2374,12 +2374,6 @@ fn catalog_type_tab_items() -> Vec<(&'static str, Option<TabIcon>)> {
     .collect()
 }
 
-/// Outer width of the compact catalog tab panel (content + 2 px margins).
-fn catalog_type_tabs_width(ui: &Ui, max_content_w: f32) -> f32 {
-    let items = catalog_type_tab_items();
-    tab_bar_layout(ui, &items, max_content_w).3 + 4.0
-}
-
 fn catalog_type_tabs(
     app: &mut App,
     ui: &mut Ui,
@@ -3336,9 +3330,34 @@ fn catalog_search_row(
     do_search: &mut bool,
     new_page: &mut Option<u32>,
 ) {
+    let pagination_gap = 8.0;
+    let pagination_label = if pages > 0 {
+        format!("{} / {}", catalog.page + 1, pages)
+    } else {
+        String::new()
+    };
+    let pagination_w = if pages > 0 {
+        let label_w = ui
+            .fonts(|f| {
+                f.layout_no_wrap(
+                    pagination_label.clone(),
+                    theme::regular_font(11.5),
+                    theme::muted(),
+                )
+                .size()
+                .x
+            });
+        28.0 + pagination_gap + label_w + pagination_gap + 28.0
+    } else {
+        0.0
+    };
+    let row_pad = 24.0;
+    let gap = 5.0;
     ui.horizontal(|ui| {
-        let pagination_w = if pages > 0 { 140.0 } else { 0.0 };
-        let search_w = (ui.available_width() - pagination_w - 10.0).max(160.0);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(row_pad);
+        let reserved = row_pad + pagination_w + if pages > 0 { gap } else { 0.0 };
+        let search_w = (ui.available_width() - reserved).max(160.0);
         let out = search_field_with_clear(
             ui,
             id_salt,
@@ -3370,7 +3389,10 @@ fn catalog_search_row(
             *do_search = true;
         }
         if pages > 0 {
+            ui.add_space(gap);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = pagination_gap;
+                ui.add_space(row_pad);
                 if catalog_page_button(
                     ui,
                     Icon::Forward,
@@ -3382,7 +3404,7 @@ fn catalog_search_row(
                     *new_page = Some(catalog.page + 1);
                 }
                 ui.label(
-                    RichText::new(format!("{} / {}", catalog.page + 1, pages))
+                    RichText::new(&pagination_label)
                         .font(theme::regular_font(11.5))
                         .color(theme::muted()),
                 );
@@ -3449,16 +3471,15 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
         };
         let sort_text = format!("{}: {}", tr("Sort by"), sort_label);
         let back_w = 34.0;
-        let min_gap = 5.0;
+        let row_pad = 24.0;
+        let gap = 5.0;
         let avail_w = ui.available_width();
         let sort_w = catalog_sort_width(ui, &sort_text);
-        let max_tab_content = (avail_w - back_w - sort_w - min_gap * 2.0 - 4.0).max(0.0);
-        let tab_w = catalog_type_tabs_width(ui, max_tab_content);
-        // Equal gaps: Back | gap | tabs panel | gap | Sort.
-        let gap = ((avail_w - back_w - tab_w - sort_w) / 2.0).max(min_gap);
-        let tab_content_limit = (avail_w - back_w - gap - sort_w - gap - 4.0).max(0.0);
+        let max_tab_content = (avail_w - row_pad * 2.0 - back_w - sort_w - gap * 2.0 - 4.0)
+            .max(0.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(row_pad);
             let (back_rect, back_resp) =
                 ui.allocate_exact_size(vec2(back_w, 34.0), Sense::click());
             let back_fill = if back_resp.hovered() {
@@ -3483,11 +3504,12 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             }
             ui.add_space(gap);
             if let Some(kind) =
-                catalog_type_tabs(app, ui, &catalog.project_type, Some(tab_content_limit))
+                catalog_type_tabs(app, ui, &catalog.project_type, Some(max_tab_content))
             {
                 new_type = Some(kind);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(row_pad);
                 ui.scope(|ui| {
                     let mut style: egui::Style = ui.style().as_ref().clone();
                     style
