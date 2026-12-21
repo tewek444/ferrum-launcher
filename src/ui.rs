@@ -389,8 +389,12 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
         )
         .show(ctx, |ui| sidebar(app, ui));
 
-    let catalog_open = app.catalog.is_some();
-    if !catalog_open {
+    let project_open = app
+        .catalog
+        .as_ref()
+        .and_then(|catalog| catalog.project.as_ref())
+        .is_some();
+    if !project_open {
         egui::SidePanel::right("right_panel")
             .exact_width(300.0)
             .resizable(false)
@@ -454,7 +458,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     }
 
     // Subtle border between the main area and the right panel.
-    if !catalog_open {
+    if !project_open {
         let x = screen.right() - 300.0;
         ctx.layer_painter(egui::LayerId::new(
             egui::Order::Background,
@@ -1492,6 +1496,10 @@ fn discover_card(ui: &mut Ui) {
 // ---------------------------------------------------------------------------
 
 fn right_panel(app: &mut App, ui: &mut Ui) {
+    if app.catalog.is_some() {
+        catalog_filters_sidebar(app, ui);
+        return;
+    }
     let content = ui.max_rect();
     ui.add_space(6.0);
     ui.label(
@@ -1619,6 +1627,13 @@ fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(10.0);
 
+    let normal_style: egui::Style = ui.style().as_ref().clone();
+    ui.set_style(page_scroll_style(&normal_style));
+    ScrollArea::vertical()
+        .id_salt("catalog_filters")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_style(normal_style.clone());
 
             catalog_section_label(ui, tr("Source"));
             ui.add_space(6.0);
@@ -1724,7 +1739,7 @@ fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
                         theme::accent(),
                     );
                     ui.label(
-                        RichText::new(tr("Loading categories…"))
+                        RichText::new(tr("Loading categoriesтАж"))
                             .font(theme::regular_font(11.0))
                             .color(theme::muted()),
                     );
@@ -1751,6 +1766,9 @@ fn catalog_filters_sidebar(app: &mut App, ui: &mut Ui) {
                 });
             }
             ui.add_space(8.0);
+        });
+    ui.set_style(normal_style);
+
     if reset {
         new_source = Some(if inst.loader.is_horizon() {
             CatalogSource::Horizon
@@ -3036,41 +3054,6 @@ fn catalog_search_row(
     });
 }
 
-fn catalog_results_column(
-    app: &mut App,
-    ui: &mut Ui,
-    inst: &Instance,
-    catalog: &crate::app::CatalogState,
-    installed: &HashSet<String>,
-    query: &mut String,
-    do_search: &mut bool,
-    new_page: &mut Option<u32>,
-    pages: u32,
-) {
-    if catalog.total_hits > 0 {
-        ui.label(
-            RichText::new(format!("{}: {}", tr("Found"), catalog.total_hits))
-                .font(theme::regular_font(11.5))
-                .color(ASTRAL_SECONDARY),
-        );
-        ui.add_space(10.0);
-    }
-    catalog_results_cards(app, ui, inst, catalog, installed);
-    if !catalog.results.is_empty() {
-        ui.add_space(12.0);
-        catalog_search_row(
-            app,
-            ui,
-            query,
-            catalog,
-            pages,
-            "catalog_search_bottom",
-            do_search,
-            new_page,
-        );
-    }
-}
-
 fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
     let Some(catalog) = app.catalog.clone() else {
         return;
@@ -3111,162 +3094,101 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
 
     if catalog.project.is_none() {
-        let avail_w = ui.available_width();
-        let page_w = (avail_w - 48.0).clamp(320.0, 1080.0);
-        let side_pad = ((avail_w - page_w) / 2.0).max(24.0);
+        ui.horizontal(|ui| {
+            let (back_rect, back_resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+            let back_fill = if back_resp.hovered() {
+                theme::card_hover()
+            } else {
+                theme::card()
+            };
+            ui.painter()
+                .rect_filled(back_rect, Rounding::same(9.0), back_fill);
+            paint_icon(
+                ui.painter(),
+                back_rect.shrink(9.0),
+                Icon::Back,
+                theme::text(),
+                1.6,
+            );
+            if back_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if back_resp.clicked() {
+                close = true;
+            }
+            ui.add_space(10.0);
+            if let Some(kind) = catalog_type_tabs(ui, &catalog.project_type) {
+                new_type = Some(kind);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let sort_label = match catalog.sort {
+                    crate::app::CatalogSort::Relevance => tr("Relevance"),
+                    crate::app::CatalogSort::Downloads => tr("Downloads"),
+                    crate::app::CatalogSort::Newest => tr("Newest"),
+                    crate::app::CatalogSort::Updated => tr("Updated"),
+                };
+                ui.scope(|ui| {
+                    let mut style: egui::Style = ui.style().as_ref().clone();
+                    style
+                        .text_styles
+                        .insert(egui::TextStyle::Button, theme::semi_font(12.0));
+                    style.spacing.interact_size.y = 28.0;
+                    ui.set_style(style);
+                    egui::ComboBox::from_id_salt("catalog_sort")
+                        .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
+                        .width(158.0)
+                        .show_ui(ui, |ui| {
+                            for sort in [
+                                crate::app::CatalogSort::Relevance,
+                                crate::app::CatalogSort::Downloads,
+                                crate::app::CatalogSort::Newest,
+                                crate::app::CatalogSort::Updated,
+                            ] {
+                                if ui
+                                    .selectable_label(catalog.sort == sort, tr(sort.label()))
+                                    .clicked()
+                                {
+                                    new_sort = Some(sort);
+                                }
+                            }
+                        });
+                });
+            });
+        });
+        ui.add_space(12.0);
+
         let pages = if catalog.total_hits > 0 {
             ((catalog.total_hits + 19) / 20).max(1)
         } else {
             0
         };
-        ui.horizontal(|ui| {
-            ui.add_space(side_pad);
-            ui.vertical(|ui| {
-                ui.set_width(page_w);
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if catalog_nav_link(ui, tr("Instance content"), Some(Icon::Back)).clicked() {
-                        close = true;
-                    }
-                });
-                ui.add_space(10.0);
-                catalog_search_row(
-                    app,
-                    ui,
-                    &mut query,
-                    &catalog,
-                    pages,
-                    "catalog_search_top",
-                    &mut do_search,
-                    &mut new_page,
-                );
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if let Some(kind) = catalog_type_tabs(ui, &catalog.project_type) {
-                        new_type = Some(kind);
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let sort_label = match catalog.sort {
-                            crate::app::CatalogSort::Relevance => tr("Relevance"),
-                            crate::app::CatalogSort::Downloads => tr("Downloads"),
-                            crate::app::CatalogSort::Newest => tr("Newest"),
-                            crate::app::CatalogSort::Updated => tr("Updated"),
-                        };
-                        ui.scope(|ui| {
-                            let mut style: egui::Style = ui.style().as_ref().clone();
-                            style
-                                .text_styles
-                                .insert(egui::TextStyle::Button, theme::semi_font(12.0));
-                            style.spacing.interact_size.y = 28.0;
-                            ui.set_style(style);
-                            egui::ComboBox::from_id_salt("catalog_sort")
-                                .selected_text(format!("{}: {}", tr("Sort by"), sort_label))
-                                .width(170.0)
-                                .show_ui(ui, |ui| {
-                                    for sort in [
-                                        crate::app::CatalogSort::Relevance,
-                                        crate::app::CatalogSort::Downloads,
-                                        crate::app::CatalogSort::Newest,
-                                        crate::app::CatalogSort::Updated,
-                                    ] {
-                                        if ui
-                                            .selectable_label(
-                                                catalog.sort == sort,
-                                                tr(sort.label()),
-                                            )
-                                            .clicked()
-                                        {
-                                            new_sort = Some(sort);
-                                        }
-                                    }
-                                });
-                        });
-                    });
-                });
-                ui.add_space(16.0);
+        catalog_search_row(
+            app,
+            ui,
+            &mut query,
+            &catalog,
+            pages,
+            "catalog_search_top",
+            &mut do_search,
+            &mut new_page,
+        );
+        ui.add_space(12.0);
 
-                let narrow = page_w < 820.0;
-                let sidebar_w = 262.0;
-                let gap = 24.0;
-                let main_w = if narrow {
-                    page_w
-                } else {
-                    (page_w - sidebar_w - gap).max(300.0)
-                };
-                let mut filters_with_card = |ui: &mut Ui, app: &mut App| {
-                    egui::Frame::none()
-                        .fill(ASTRAL_ROW)
-                        .stroke(Stroke::new(1.0, ASTRAL_CONTROL))
-                        .rounding(Rounding::same(12.0))
-                        .inner_margin(Margin::same(16.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            catalog_filters_sidebar(app, ui);
-                        });
-                };
-                if narrow {
-                    ui.allocate_ui_with_layout(
-                        vec2(main_w, 0.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.set_width(main_w);
-                            catalog_results_column(
-                                app,
-                                ui,
-                                inst,
-                                &catalog,
-                                &installed,
-                                &mut query,
-                                &mut do_search,
-                                &mut new_page,
-                                pages,
-                            );
-                        },
-                    );
-                    ui.add_space(16.0);
-                    ui.allocate_ui_with_layout(
-                        vec2(page_w, 0.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.set_width(page_w);
-                            filters_with_card(ui, app);
-                        },
-                    );
-                } else {
-                    ui.horizontal_top(|ui| {
-                        ui.allocate_ui_with_layout(
-                            vec2(main_w, 0.0),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.set_width(main_w);
-                                catalog_results_column(
-                                    app,
-                                    ui,
-                                    inst,
-                                    &catalog,
-                                    &installed,
-                                    &mut query,
-                                    &mut do_search,
-                                    &mut new_page,
-                                    pages,
-                                );
-                            },
-                        );
-                        ui.add_space(gap);
-                        ui.allocate_ui_with_layout(
-                            vec2(sidebar_w, 0.0),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.set_width(sidebar_w);
-                                filters_with_card(ui, app);
-                            },
-                        );
-                    });
-                }
-                ui.add_space(28.0);
-            });
-        });
+        catalog_results_cards(app, ui, inst, &catalog, &installed);
+        if !catalog.results.is_empty() {
+            ui.add_space(12.0);
+            catalog_search_row(
+                app,
+                ui,
+                &mut query,
+                &catalog,
+                pages,
+                "catalog_search_bottom",
+                &mut do_search,
+                &mut new_page,
+            );
+        }
+        ui.add_space(24.0);
     } else {
         catalog_project_page(app, ui, inst, &catalog, &installed, &installed_versions);
         return;
@@ -5399,7 +5321,13 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
     }
 
     let normal_style: egui::Style = ui.style().as_ref().clone();
-    if app.tab == InstanceTab::Content && app.catalog.is_some() {
+    if app.tab == InstanceTab::Content
+        && app
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.project.as_ref())
+            .is_some()
+    {
         let Some(inst) = app.selected_instance() else {
             app.go_home();
             return;

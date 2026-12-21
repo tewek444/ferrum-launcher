@@ -1,6 +1,6 @@
 ﻿[package]
 name = "ferrum-launcher"
-version = "0.8.78"
+version = "0.8.80"
 edition = "2021"
 description = "Pure-Rust Minecraft launcher with an Astral-like UI"
 license = "MIT"

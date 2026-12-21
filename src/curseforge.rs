@@ -46,7 +46,39 @@ struct CfMod {
     #[serde(default, deserialize_with = "null_string")]
     date_modified: String,
     #[serde(default, deserialize_with = "null_string")]
+    date_created: String,
+    #[serde(default, deserialize_with = "null_string")]
+    date_released: String,
+    #[serde(default, deserialize_with = "null_string")]
     description: String,
+    #[serde(default)]
+    links: CfLinks,
+    #[serde(default)]
+    screenshots: Vec<CfScreenshot>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct CfLinks {
+    #[serde(default, deserialize_with = "null_string")]
+    wiki_url: String,
+    #[serde(default, deserialize_with = "null_string")]
+    issues_url: String,
+    #[serde(default, deserialize_with = "null_string")]
+    source_url: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct CfScreenshot {
+    #[serde(default, deserialize_with = "null_string")]
+    title: String,
+    #[serde(default, deserialize_with = "null_string")]
+    description: String,
+    #[serde(default, deserialize_with = "null_string")]
+    thumbnail_url: String,
+    #[serde(default, deserialize_with = "null_string")]
+    url: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -109,6 +141,8 @@ struct CfFile {
     file_length: u64,
     #[serde(default)]
     download_count: u64,
+    #[serde(default)]
+    release_type: u32,
     #[serde(default)]
     download_url: Option<String>,
     #[serde(default, deserialize_with = "null_string_list")]
@@ -310,18 +344,63 @@ pub fn project(
     let url = format!("{API}/mods/{id}");
     let response: CfModResponse = get_json(http, &url, key)?;
     let item = response.data;
-    let icon = item
-        .logo
-        .and_then(|logo| (!logo.url.is_empty()).then_some(logo.url));
+    let icon = item.logo.and_then(|logo| {
+        if !logo.url.trim().is_empty() {
+            Some(logo.url)
+        } else if !logo.thumbnail_url.trim().is_empty() {
+            Some(logo.thumbnail_url)
+        } else {
+            None
+        }
+    });
+    let gallery = item
+        .screenshots
+        .into_iter()
+        .filter_map(|shot| {
+            let url = if !shot.url.trim().is_empty() {
+                shot.url
+            } else {
+                shot.thumbnail_url
+            };
+            if url.trim().is_empty() {
+                return None;
+            }
+            Some(modrinth::GalleryImage {
+                url,
+                featured: false,
+                title: (!shot.title.trim().is_empty()).then_some(shot.title),
+                description: (!shot.description.trim().is_empty()).then_some(shot.description),
+            })
+        })
+        .collect();
+    let clean_url = |value: String| {
+        let trimmed = value.trim().to_owned();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    };
+    let published = if !item.date_released.trim().is_empty() {
+        item.date_released
+    } else {
+        item.date_created
+    };
     Ok(modrinth::Project {
         id: project_id.to_owned(),
         title: item.name,
         icon_url: icon,
         project_type: project_type.to_owned(),
         description: plain_text(&item.summary),
-        body: plain_text(&item.description),
+        body: html_to_markdown(&item.description),
         categories: item.categories.into_iter().map(|c| c.name).collect(),
         downloads: item.download_count,
+        updated: item.date_modified,
+        published,
+        source_url: clean_url(item.links.source_url),
+        issues_url: clean_url(item.links.issues_url),
+        wiki_url: clean_url(item.links.wiki_url),
+        gallery,
         ..Default::default()
     })
 }
@@ -345,20 +424,65 @@ pub fn versions(
         }
     }
     let response: CfFilesResponse = get_json(http, &url, key)?;
+    let fallback_loader = if project_type == "mod" {
+        match loader {
+            Loader::Forge => Some("forge".to_owned()),
+            Loader::NeoForge => Some("neoforge".to_owned()),
+            Loader::Fabric => Some("fabric".to_owned()),
+            Loader::Quilt => Some("quilt".to_owned()),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let mut versions: Vec<modrinth::Version> = response
         .data
         .into_iter()
         .map(|file| {
             let url = file.download_url.clone().unwrap_or_default();
+            let mut game_versions: Vec<String> = Vec::new();
+            let mut loaders: Vec<String> = Vec::new();
+            for value in file.game_versions {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let lower = trimmed.to_lowercase();
+                let loader_slug = match lower.as_str() {
+                    "forge" | "minecraft forge" => Some("forge"),
+                    "neoforge" | "neo forge" => Some("neoforge"),
+                    "fabric" => Some("fabric"),
+                    "quilt" => Some("quilt"),
+                    _ => None,
+                };
+                if let Some(slug) = loader_slug {
+                    if !loaders.iter().any(|existing| existing == slug) {
+                        loaders.push(slug.to_owned());
+                    }
+                } else if !game_versions.iter().any(|existing| existing == trimmed) {
+                    game_versions.push(trimmed.to_owned());
+                }
+            }
+            if loaders.is_empty() {
+                if let Some(loader) = &fallback_loader {
+                    loaders.push(loader.clone());
+                }
+            }
+            let version_type = match file.release_type {
+                2 => "beta",
+                3 => "alpha",
+                _ => "release",
+            }
+            .to_owned();
             modrinth::Version {
                 id: format!("cf:{}", file.id),
                 project_id: project_id.to_owned(),
                 author_id: String::new(),
                 name: file.display_name.clone(),
                 version_number: file.display_name,
-                version_type: "release".to_owned(),
-                game_versions: file.game_versions,
-                loaders: Vec::new(),
+                version_type,
+                game_versions,
+                loaders,
                 files: vec![modrinth::VersionFile {
                     url,
                     filename: file.file_name,
@@ -384,6 +508,180 @@ pub fn versions(
         .collect();
     versions.retain(|version| !version.files.is_empty() && !version.files[0].url.is_empty());
     Ok(versions)
+}
+
+/// Convert CurseForge HTML descriptions into lightweight markdown that the
+/// project page renderer can display with headings, paragraphs and links.
+fn html_to_markdown(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut chars = html.chars().peekable();
+    let mut anchor_href: Option<String> = None;
+    let mut pre_depth = 0usize;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' => {
+                let mut tag = String::new();
+                while let Some(&next) = chars.peek() {
+                    if next == '>' || tag.len() > 512 {
+                        break;
+                    }
+                    tag.push(next);
+                    chars.next();
+                }
+                if chars.peek() == Some(&'>') {
+                    chars.next();
+                }
+                let trimmed = tag.trim();
+                let closing = trimmed.starts_with('/');
+                let name: String = trimmed
+                    .trim_start_matches('/')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase();
+                if name == "br" {
+                    out.push('\n');
+                    continue;
+                }
+                if let Some(level) = name
+                    .strip_prefix('h')
+                    .and_then(|rest| rest.parse::<usize>().ok())
+                    .filter(|level| (1..=6).contains(level))
+                {
+                    if !closing {
+                        ensure_newlines(&mut out, 2);
+                        for _ in 0..level {
+                            out.push('#');
+                        }
+                        out.push(' ');
+                    } else {
+                        ensure_newlines(&mut out, 2);
+                    }
+                    continue;
+                }
+                match name.as_str() {
+                    "p" | "div" | "section" | "article" | "blockquote" => {
+                        ensure_newlines(&mut out, 2);
+                    }
+                    "ul" | "ol" => {
+                        ensure_newlines(&mut out, 2);
+                    }
+                    "li" => {
+                        if closing {
+                            out.push('\n');
+                        } else {
+                            ensure_newlines(&mut out, 1);
+                            out.push_str("- ");
+                        }
+                    }
+                    "pre" => {
+                        if closing {
+                            pre_depth = pre_depth.saturating_sub(1);
+                            ensure_newlines(&mut out, 2);
+                        } else {
+                            pre_depth += 1;
+                            ensure_newlines(&mut out, 2);
+                            out.push_str("```\n");
+                        }
+                    }
+                    "strong" | "b" => out.push_str("**"),
+                    "em" | "i" => out.push('*'),
+                    "code" => {
+                        if pre_depth == 0 {
+                            out.push('`');
+                        }
+                    }
+                    "a" => {
+                        if closing {
+                            if let Some(href) = anchor_href.take() {
+                                out.push_str("](");
+                                out.push_str(&href);
+                                out.push(')');
+                            }
+                        } else {
+                            let lower = trimmed.to_lowercase();
+                            if let Some(index) = lower.find("href") {
+                                let rest = &trimmed[index + 4..];
+                                if let Some(eq) = rest.find('=') {
+                                    let value = rest[eq + 1..].trim();
+                                    let value = value.trim_matches('"').trim_matches('\'');
+                                    if value.starts_with("http://") || value.starts_with("https://") {
+                                        anchor_href = Some(value.to_owned());
+                                        out.push('[');
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "img" => {}
+                    _ => {}
+                }
+            }
+            '&' => {
+                let mut entity = String::new();
+                while let Some(&next) = chars.peek() {
+                    if next == ';' || entity.len() > 10 {
+                        break;
+                    }
+                    entity.push(next);
+                    chars.next();
+                }
+                if chars.peek() == Some(&';') {
+                    chars.next();
+                }
+                out.push(match entity.as_str() {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    "nbsp" => ' ',
+                    _ => ' ',
+                });
+            }
+            '\r' => {}
+            '\n' | '\t' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    // Collapse runs of spaces inside lines and more than one blank line.
+    let mut cleaned = String::with_capacity(out.len());
+    let mut blank_lines = 0usize;
+    for raw_line in out.lines() {
+        let mut line = String::new();
+        let mut last_space = false;
+        for ch in raw_line.chars() {
+            if ch == ' ' || ch == '\t' {
+                if !last_space {
+                    line.push(' ');
+                }
+                last_space = true;
+            } else {
+                line.push(ch);
+                last_space = false;
+            }
+        }
+        let line = line.trim_end().to_owned();
+        if line.trim().is_empty() {
+            blank_lines += 1;
+            if blank_lines > 1 {
+                continue;
+            }
+            cleaned.push('\n');
+        } else {
+            blank_lines = 0;
+            cleaned.push_str(&line);
+            cleaned.push('\n');
+        }
+    }
+    cleaned.trim().to_owned()
+}
+
+fn ensure_newlines(out: &mut String, count: usize) {
+    let trailing = out.chars().rev().take_while(|ch| *ch == '\n').count();
+    for _ in trailing..count {
+        out.push('\n');
+    }
 }
 
 pub fn install(
