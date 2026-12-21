@@ -515,3 +515,90 @@ pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
 
 #[cfg(not(windows))]
 pub fn focus_existing_window() {}
+
+/// Places an RGBA image on the Windows clipboard as a 24-bit DIB.
+#[cfg(windows)]
+pub fn clipboard_set_image(width: u32, height: u32, rgba: &[u8]) -> bool {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(owner: *mut c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+
+    let w = width as usize;
+    let h = height as usize;
+    if w == 0 || h == 0 || rgba.len() < w.saturating_mul(h).saturating_mul(4) {
+        return false;
+    }
+    let stride = (w * 3 + 3) & !3;
+    let Some(image_size) = stride.checked_mul(h) else {
+        return false;
+    };
+    let total = 40 + image_size;
+    unsafe {
+        let mem = GlobalAlloc(0x0002, total); // GMEM_MOVEABLE
+        if mem.is_null() {
+            return false;
+        }
+        let ptr = GlobalLock(mem) as *mut u8;
+        if ptr.is_null() {
+            GlobalFree(mem);
+            return false;
+        }
+        std::ptr::write_bytes(ptr, 0, total);
+        *(ptr as *mut u32) = 40; // biSize
+        *(ptr.add(4) as *mut i32) = w as i32; // biWidth
+        *(ptr.add(8) as *mut i32) = h as i32; // biHeight (bottom-up)
+        *(ptr.add(12) as *mut u16) = 1; // biPlanes
+        *(ptr.add(14) as *mut u16) = 24; // biBitCount
+        *(ptr.add(20) as *mut u32) = image_size as u32;
+        for y in 0..h {
+            let src_y = h - 1 - y;
+            let dst_row = ptr.add(40 + y * stride);
+            let src_row = rgba.as_ptr().add(src_y * w * 4);
+            for x in 0..w {
+                let src = src_row.add(x * 4);
+                let alpha = *src.add(3) as u32;
+                let dst = dst_row.add(x * 3);
+                *dst = ((*src.add(2) as u32 * alpha) / 255) as u8;
+                *dst.add(1) = ((*src.add(1) as u32 * alpha) / 255) as u8;
+                *dst.add(2) = ((*src.add(0) as u32 * alpha) / 255) as u8;
+            }
+        }
+        GlobalUnlock(mem);
+        let mut opened = false;
+        for _ in 0..6 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            GlobalFree(mem);
+            return false;
+        }
+        let ok = EmptyClipboard() != 0 && !SetClipboardData(8, mem).is_null(); // CF_DIB
+        CloseClipboard();
+        if !ok {
+            GlobalFree(mem);
+        }
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clipboard_set_image(_width: u32, _height: u32, _rgba: &[u8]) -> bool {
+    false
+}

@@ -56,6 +56,16 @@ impl ContentFilter {
         self.bits ^= bit;
     }
 
+    pub fn bits(self) -> u8 {
+        self.bits
+    }
+
+    pub fn from_bits(bits: u8) -> Self {
+        Self {
+            bits: bits & (Self::TYPES | Self::STATES),
+        }
+    }
+
     pub fn matches(self, entry: &crate::modrinth::ContentEntry) -> bool {
         let types = self.bits & Self::TYPES;
         let type_ok = if types == 0 {
@@ -87,6 +97,76 @@ pub enum ContentSort {
     NameDesc,
     Newest,
     Oldest,
+}
+
+impl ContentSort {
+    pub fn code(self) -> &'static str {
+        match self {
+            ContentSort::NameAsc => "name_asc",
+            ContentSort::NameDesc => "name_desc",
+            ContentSort::Newest => "newest",
+            ContentSort::Oldest => "oldest",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Self {
+        Self::from_code_or(code, ContentSort::NameAsc)
+    }
+
+    pub fn from_code_or(code: &str, fallback: Self) -> Self {
+        match code {
+            "name_asc" => ContentSort::NameAsc,
+            "name_desc" => ContentSort::NameDesc,
+            "newest" => ContentSort::Newest,
+            "oldest" => ContentSort::Oldest,
+            _ => fallback,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ScreenshotItem {
+    pub path: String,
+    pub name: String,
+    pub modified: u64,
+    pub size: u64,
+}
+
+pub struct ScreenshotsCache {
+    pub instance_id: String,
+    pub dir: String,
+    pub files: Vec<ScreenshotItem>,
+    pub last_scan: Instant,
+    pub signature: u64,
+}
+
+#[derive(Clone)]
+pub struct ScreenshotDeleteRequest {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Clone)]
+pub struct ImageViewerState {
+    pub path: String,
+    pub name: String,
+    pub zoom: f32,
+    pub offset: egui::Vec2,
+    pub items: Vec<(String, String)>,
+    pub index: usize,
+}
+
+#[derive(Clone)]
+pub struct DropPendingMod {
+    pub source: std::path::PathBuf,
+    pub target: std::path::PathBuf,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Clone)]
+pub struct DropConfirmState {
+    pub files: Vec<DropPendingMod>,
 }
 
 #[derive(Clone)]
@@ -521,6 +601,14 @@ pub enum Event {
     UpdateCheck {
         result: Result<(String, String), String>,
     },
+    ScreenshotThumb {
+        key: String,
+        image: Option<egui::ColorImage>,
+    },
+    ViewerImage {
+        path: String,
+        image: Option<egui::ColorImage>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -638,6 +726,17 @@ pub struct App {
     pub content_signature: Option<(String, u64, Instant)>,
     pub content_heal_tried: HashSet<String>,
     pub content_visible_cache: Option<Arc<ContentVisibleCache>>,
+    pub content_table_rect: Option<egui::Rect>,
+    pub drop_confirm: Option<DropConfirmState>,
+    pub screenshots: Option<ScreenshotsCache>,
+    pub screenshot_pending: HashSet<String>,
+    pub screenshot_failed: HashMap<String, Instant>,
+    pub screenshot_search: String,
+    pub screenshot_sort: ContentSort,
+    pub screenshot_sort_open: bool,
+    pub screenshot_menu: Option<String>,
+    pub screenshot_delete: Option<ScreenshotDeleteRequest>,
+    pub image_viewer: Option<ImageViewerState>,
     pub tx: Sender<Event>,
     pub rx: Receiver<Event>,
     pub titlebar_dark: bool,
@@ -713,6 +812,9 @@ impl App {
             Ok("logs") => InstanceTab::Logs,
             _ => InstanceTab::Content,
         };
+        let content_sort = ContentSort::from_code(&data.content_sort);
+        let content_filter = ContentFilter::from_bits(data.content_filter);
+        let screenshot_sort = ContentSort::from_code_or(&data.screenshot_sort, ContentSort::Newest);
         let java_list = mc::detect_all_java();
         let mc_versions = vec![
             "1.21.11".to_owned(),
@@ -793,8 +895,8 @@ impl App {
             logs_scroll_bottom: false,
             java,
             mod_search: String::new(),
-            content_filter: ContentFilter::ALL,
-            content_sort: ContentSort::default(),
+            content_filter,
+            content_sort,
             content_sort_open: false,
             content_selected: HashSet::new(),
             content_title_selection: None,
@@ -811,6 +913,17 @@ impl App {
             content_signature: None,
             content_heal_tried: HashSet::new(),
             content_visible_cache: None,
+            content_table_rect: None,
+            drop_confirm: None,
+            screenshots: None,
+            screenshot_pending: HashSet::new(),
+            screenshot_failed: HashMap::new(),
+            screenshot_search: String::new(),
+            screenshot_sort,
+            screenshot_sort_open: false,
+            screenshot_menu: None,
+            screenshot_delete: None,
+            image_viewer: None,
             tx,
             rx,
             titlebar_dark: false,
@@ -919,8 +1032,6 @@ impl App {
         self.content_menu = None;
         self.content_version_picker = None;
         self.content_delete = None;
-        self.content_filter = ContentFilter::ALL;
-        self.content_sort = ContentSort::default();
         self.content_sort_open = false;
         self.instance_draft = None;
         self.files_path.clear();
@@ -940,6 +1051,13 @@ impl App {
         self.logs_clear = None;
         self.logs_scroll_bottom = false;
         self.mod_search.clear();
+        self.content_table_rect = None;
+        self.screenshots = None;
+        self.screenshot_menu = None;
+        self.screenshot_delete = None;
+        self.screenshot_search.clear();
+        self.screenshot_sort_open = false;
+        self.image_viewer = None;
         self.invalidate_content_cache();
     }
 
@@ -1061,6 +1179,14 @@ impl App {
         self.content_sort_open = false;
         self.content_version_picker = None;
         self.content_delete = None;
+        self.content_table_rect = None;
+        self.drop_confirm = None;
+        self.screenshots = None;
+        self.screenshot_menu = None;
+        self.screenshot_delete = None;
+        self.screenshot_search.clear();
+        self.screenshot_sort_open = false;
+        self.image_viewer = None;
         self.instance_draft = None;
         self.files_path.clear();
         self.files_selected = None;
@@ -1126,38 +1252,200 @@ impl App {
         Some(id)
     }
 
-    pub fn thumbnail_for(
-        &mut self,
-        ctx: &egui::Context,
-        path: &str,
-        max_width: u32,
-    ) -> Option<egui::TextureId> {
+    fn spawn_image_job(&mut self, key: String, path: String, max_width: Option<u32>, viewer: bool) {
+        self.screenshot_pending.insert(key.clone());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let image = decode_color_image(&path, max_width);
+            let _ = tx.send(if viewer {
+                Event::ViewerImage { path, image }
+            } else {
+                Event::ScreenshotThumb { key, image }
+            });
+        });
+    }
+
+    pub fn ensure_screenshots(&mut self, inst: &Instance) {
+        let dir = self.paths.instance_dir(inst).join("screenshots");
+        let dir_text = dir.display().to_string();
+        let need_scan = match &self.screenshots {
+            Some(cache) => {
+                cache.instance_id != inst.id
+                    || cache.dir != dir_text
+                    || cache.last_scan.elapsed() >= Duration::from_millis(350)
+            }
+            None => true,
+        };
+        if !need_scan {
+            return;
+        }
+        let mut files = Vec::new();
+        let mut signature: u64 = 0xcbf2_9ce4_8422_2325;
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let ext = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+                    continue;
+                }
+                let meta = entry.metadata().ok();
+                let modified = meta
+                    .as_ref()
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0);
+                let size = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                for byte in name
+                    .bytes()
+                    .chain(modified.to_le_bytes())
+                    .chain(size.to_le_bytes())
+                {
+                    signature = (signature ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                files.push(ScreenshotItem {
+                    path: path.display().to_string(),
+                    name,
+                    modified,
+                    size,
+                });
+            }
+        }
+        files.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+        let instance_changed = self
+            .screenshots
+            .as_ref()
+            .map(|cache| cache.instance_id != inst.id)
+            .unwrap_or(true);
+        let signature_changed = self
+            .screenshots
+            .as_ref()
+            .map(|cache| cache.signature != signature)
+            .unwrap_or(true);
+        if instance_changed || signature_changed {
+            self.screenshot_failed.clear();
+            if let Some(menu) = self.screenshot_menu.clone() {
+                if !files.iter().any(|file| file.path == menu) {
+                    self.screenshot_menu = None;
+                }
+            }
+            if let Some(delete) = self.screenshot_delete.clone() {
+                if !files.iter().any(|file| file.path == delete.path) {
+                    self.screenshot_delete = None;
+                }
+            }
+            if let Some(viewer) = self.image_viewer.clone() {
+                if !files.iter().any(|file| file.path == viewer.path) {
+                    self.image_viewer = None;
+                }
+            }
+        }
+        self.screenshots = Some(ScreenshotsCache {
+            instance_id: inst.id.clone(),
+            dir: dir_text,
+            files,
+            last_scan: Instant::now(),
+            signature,
+        });
+    }
+
+    pub fn screenshot_thumb(&mut self, path: &str, max_width: u32) -> Option<egui::TextureId> {
         let key = format!("thumb:{max_width}:{path}");
         if let Some(texture) = self.textures.get(&key) {
             return Some(texture.id());
         }
-        let image = image::ImageReader::open(path)
-            .ok()?
-            .with_guessed_format()
-            .ok()?
-            .decode()
-            .ok()?;
-        let thumb = if image.width() > max_width {
-            image.thumbnail(max_width, max_width)
-        } else {
-            image
-        };
-        let rgba = thumb.to_rgba8();
-        let size = [rgba.width() as usize, rgba.height() as usize];
-        let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-        let texture = ctx.load_texture(
-            format!("ferrum-thumb:{max_width}:{path}"),
-            color,
-            egui::TextureOptions::LINEAR,
-        );
-        let id = texture.id();
-        self.textures.insert(key, texture);
-        Some(id)
+        if let Some(failed_at) = self.screenshot_failed.get(&key) {
+            if failed_at.elapsed() < Duration::from_millis(1500) {
+                return None;
+            }
+            self.screenshot_failed.remove(&key);
+        }
+        if !self.screenshot_pending.contains(&key) && self.screenshot_pending.len() < 6 {
+            self.spawn_image_job(key, path.to_owned(), Some(max_width), false);
+        }
+        None
+    }
+
+    pub fn viewer_texture(&mut self, path: &str) -> Option<egui::TextureId> {
+        let key = format!("full:{path}");
+        if let Some(texture) = self.textures.get(&key) {
+            return Some(texture.id());
+        }
+        if let Some(failed_at) = self.screenshot_failed.get(&key) {
+            if failed_at.elapsed() < Duration::from_millis(1500) {
+                return None;
+            }
+            self.screenshot_failed.remove(&key);
+        }
+        if !self.screenshot_pending.contains(&key) && self.screenshot_pending.len() < 6 {
+            self.spawn_image_job(key, path.to_owned(), Some(4096), true);
+        }
+        None
+    }
+
+    pub fn delete_screenshot_file(&mut self, path: &str) -> bool {
+        let ok = std::fs::remove_file(path).is_ok() || !std::path::Path::new(path).exists();
+        if !ok {
+            return false;
+        }
+        let suffixes = [format!(":{path}")];
+        let full_key = format!("full:{path}");
+        self.textures.retain(|key, _| {
+            key != &full_key
+                && !(key.starts_with("thumb:") && suffixes.iter().any(|suffix| key.ends_with(suffix)))
+        });
+        if let Some(cache) = self.screenshots.as_mut() {
+            cache.files.retain(|item| item.path != path);
+        }
+        if self
+            .image_viewer
+            .as_ref()
+            .map(|viewer| viewer.path == path)
+            .unwrap_or(false)
+        {
+            self.image_viewer = None;
+        }
+        if self.screenshot_menu.as_deref() == Some(path) {
+            self.screenshot_menu = None;
+        }
+        self.screenshot_failed.remove(&full_key);
+        self.screenshot_failed
+            .retain(|key, _| !(key.starts_with("thumb:") && key.ends_with(&suffixes[0])));
+        true
+    }
+
+    pub fn copy_screenshot_image(&self, _ctx: &egui::Context, path: &str) {
+        #[cfg(windows)]
+        {
+            let path = path.to_owned();
+            std::thread::spawn(move || {
+                let Some(image) = decode_color_image(&path, None) else {
+                    return;
+                };
+                let width = image.size[0] as u32;
+                let height = image.size[1] as u32;
+                let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
+                for pixel in &image.pixels {
+                    rgba.extend_from_slice(&pixel.to_array());
+                }
+                let _ = crate::win::clipboard_set_image(width, height, &rgba);
+            });
+        }
+        #[cfg(not(windows))]
+        {
+            _ctx.copy_text(path.to_owned());
+        }
     }
 
     pub fn icon_texture_for(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureId> {
@@ -3236,6 +3524,33 @@ impl App {
                         self.content_icons.insert(url, path);
                     }
                 }
+                Event::ScreenshotThumb { key, image } => {
+                    self.screenshot_pending.remove(&key);
+                    if let Some(image) = image {
+                        let texture = ctx.load_texture(
+                            format!("ferrum-{key}"),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.textures.insert(key, texture);
+                    } else {
+                        self.screenshot_failed.insert(key, Instant::now());
+                    }
+                }
+                Event::ViewerImage { path, image } => {
+                    let key = format!("full:{path}");
+                    self.screenshot_pending.remove(&key);
+                    if let Some(image) = image {
+                        let texture = ctx.load_texture(
+                            format!("ferrum-{key}"),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.textures.insert(key, texture);
+                    } else {
+                        self.screenshot_failed.insert(key, Instant::now());
+                    }
+                }
                 Event::ContentMeta { instance_id } => {
                     self.content_meta_pending.remove(&instance_id);
                     self.invalidate_content_cache();
@@ -3678,6 +3993,7 @@ impl eframe::App for App {
         }
         if !self.content_icons_pending.is_empty()
             || !self.content_meta_pending.is_empty()
+            || !self.screenshot_pending.is_empty()
             || self
                 .content_version_picker
                 .as_ref()
@@ -3685,6 +4001,11 @@ impl eframe::App for App {
                 .unwrap_or(false)
         {
             ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        if let Some(viewer) = &self.image_viewer {
+            if !self.textures.contains_key(&format!("full:{}", viewer.path)) {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
         }
         if self.running.is_some() {
             // Keep the live playtime on the instance page ticking.
@@ -3720,9 +4041,55 @@ impl eframe::App for App {
     }
 }
 
+fn decode_color_image(path: &str, max_size: Option<u32>) -> Option<egui::ColorImage> {
+    let decoded = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let image = match max_size {
+        Some(max) if decoded.width() > max || decoded.height() > max => {
+            decoded.thumbnail(max, max)
+        }
+        _ => decoded,
+    };
+    let rgba = image.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        rgba.as_raw(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::version_is_newer;
+
+    #[test]
+    fn content_preferences_round_trip() {
+        use super::{ContentFilter, ContentSort};
+        for sort in [
+            ContentSort::NameAsc,
+            ContentSort::NameDesc,
+            ContentSort::Newest,
+            ContentSort::Oldest,
+        ] {
+            assert_eq!(ContentSort::from_code(sort.code()), sort);
+        }
+        assert_eq!(
+            ContentSort::from_code_or("", ContentSort::Newest),
+            ContentSort::Newest
+        );
+        let mut filter = ContentFilter::ALL;
+        filter.toggle(ContentFilter::MODS);
+        filter.toggle(ContentFilter::ENABLED);
+        let restored = ContentFilter::from_bits(filter.bits());
+        assert!(restored.has(ContentFilter::MODS));
+        assert!(restored.has(ContentFilter::ENABLED));
+        assert!(!restored.has(ContentFilter::SHADERS));
+        assert!(!restored.is_all());
+    }
 
     #[test]
     fn update_version_comparison() {

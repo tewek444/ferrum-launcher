@@ -287,6 +287,12 @@ pub struct Data {
     pub minimize_to_tray: bool,
     #[serde(default)]
     pub default_tabs: InstanceTabs,
+    #[serde(default)]
+    pub content_sort: String,
+    #[serde(default)]
+    pub content_filter: u8,
+    #[serde(default)]
+    pub screenshot_sort: String,
 }
 
 fn default_lang() -> String {
@@ -338,6 +344,9 @@ impl Default for Data {
             curseforge_api_key: String::new(),
             minimize_to_tray: false,
             default_tabs: InstanceTabs::default(),
+            content_sort: String::new(),
+            content_filter: 0,
+            screenshot_sort: String::new(),
         }
     }
 }
