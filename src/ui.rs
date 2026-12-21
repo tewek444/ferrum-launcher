@@ -3351,12 +3351,12 @@ fn catalog_search_row(
     } else {
         0.0
     };
-    let row_pad = 24.0;
+    // Page content already sits 24 px inside the main frame edge (PAD in
+    // instance_page_body), so the search row uses no extra horizontal pad.
     let gap = 5.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(row_pad);
-        let reserved = row_pad + pagination_w + if pages > 0 { gap } else { 0.0 };
+        let reserved = pagination_w + if pages > 0 { gap } else { 0.0 };
         let search_w = (ui.available_width() - reserved).max(160.0);
         let out = search_field_with_clear(
             ui,
@@ -3392,7 +3392,6 @@ fn catalog_search_row(
             ui.add_space(gap);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = pagination_gap;
-                ui.add_space(row_pad);
                 if catalog_page_button(
                     ui,
                     Icon::Forward,
@@ -3471,15 +3470,15 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
         };
         let sort_text = format!("{}: {}", tr("Sort by"), sort_label);
         let back_w = 34.0;
-        let row_pad = 24.0;
+        // Content already has 24 px padding from the main frame edge on both
+        // sides (PAD in instance_page_body), so the header needs no extra pad.
         let gap = 5.0;
         let avail_w = ui.available_width();
         let sort_w = catalog_sort_width(ui, &sort_text);
-        let max_tab_content = (avail_w - row_pad * 2.0 - back_w - sort_w - gap * 2.0 - 4.0)
-            .max(0.0);
+        let max_tab_content =
+            (avail_w - back_w - sort_w - gap * 2.0 - 4.0).max(0.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(row_pad);
             let (back_rect, back_resp) =
                 ui.allocate_exact_size(vec2(back_w, 34.0), Sense::click());
             let back_fill = if back_resp.hovered() {
@@ -3509,7 +3508,6 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                 new_type = Some(kind);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(row_pad);
                 ui.scope(|ui| {
                     let mut style: egui::Style = ui.style().as_ref().clone();
                     style
