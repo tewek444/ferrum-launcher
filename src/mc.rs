@@ -483,10 +483,14 @@ fn library_tasks(version: &VersionJson, paths: &Paths) -> Vec<DlTask> {
 }
 
 fn library_tasks_at(version: &VersionJson, libraries: &Path) -> Vec<DlTask> {
+    library_tasks_from(&version.libraries, libraries)
+}
+
+fn library_tasks_from(libraries: &[Library], libraries_dir: &Path) -> Vec<DlTask> {
     let mut tasks: Vec<DlTask> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
-    for lib in &version.libraries {
+    for lib in libraries {
         if !rules_allow(&lib.rules) {
             continue;
         }
@@ -497,7 +501,7 @@ fn library_tasks_at(version: &VersionJson, libraries: &Path) -> Vec<DlTask> {
             let Some(url) = artifact_url(art, lib, &relative) else {
                 return;
             };
-            let dest = libraries.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let dest = libraries_dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
             if !seen.insert(dest.clone()) {
                 return;
             }
@@ -563,6 +567,19 @@ fn asset_tasks_at(assets: &Path, index: &AssetIndexFile) -> Vec<DlTask> {
 // Downloads
 // ---------------------------------------------------------------------------
 
+fn task_intact(task: &DlTask) -> bool {
+    if !task.dest.is_file() {
+        return false;
+    }
+    if let Some(expected) = task.sha1.as_deref().filter(|sha1| !sha1.is_empty()) {
+        file_sha1(&task.dest)
+            .map(|got| got.eq_ignore_ascii_case(expected))
+            .unwrap_or(false)
+    } else {
+        file_ok(&task.dest, task.size)
+    }
+}
+
 fn download_tasks<F>(http: &Http, tasks: Vec<DlTask>, label: &str, emit: &F) -> Result<(), String>
 where
     F: Fn(InstallMsg) + Sync,
@@ -571,7 +588,34 @@ where
         .into_iter()
         .filter(|t| !file_ok(&t.dest, t.size))
         .collect();
+    run_download_tasks(http, missing, label, emit)
+}
 
+fn verify_or_repair_tasks<F>(
+    http: &Http,
+    tasks: Vec<DlTask>,
+    label: &str,
+    emit: &F,
+) -> Result<(), String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    let broken: Vec<DlTask> = tasks
+        .into_iter()
+        .filter(|t| !task_intact(t))
+        .collect();
+    run_download_tasks(http, broken, label, emit)
+}
+
+fn run_download_tasks<F>(
+    http: &Http,
+    missing: Vec<DlTask>,
+    label: &str,
+    emit: &F,
+) -> Result<(), String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
     emit(InstallMsg::Phase(label.to_owned()));
     if missing.is_empty() {
         return Ok(());
@@ -593,6 +637,13 @@ where
                     break;
                 }
                 let task = &missing[index];
+                if task.url.trim().is_empty() {
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(format!("no download URL for {}", task.dest.display()));
+                    continue;
+                }
                 let mut previous = 0u64;
                 let mut last_emit = Instant::now();
                 let expected_size = if task.size > 0 { Some(task.size) } else { None };
@@ -766,6 +817,115 @@ where
     Ok(version)
 }
 
+// Re-downloads the vanilla manifest, then checks every dependency against its
+// SHA-1 (client jar, logging config, libraries, asset index and assets) and
+// replaces anything that is missing or corrupted.
+fn ensure_vanilla_repair<F>(
+    http: &Http,
+    paths: &Paths,
+    mc: &str,
+    emit: &F,
+) -> Result<VersionJson, String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    emit(InstallMsg::Phase(format!(
+        "Verifying Minecraft {mc} (Mojang)"
+    )));
+    let version = match find_manifest_entry(http, mc)
+        .and_then(|entry| http.get_text(&entry.url))
+    {
+        Ok(text) => {
+            let version: VersionJson =
+                serde_json::from_str(&text).map_err(|e| format!("Minecraft {mc} JSON: {e}"))?;
+            std::fs::create_dir_all(paths.version_dir(mc))
+                .map_err(|e| format!("create version dir: {e}"))?;
+            std::fs::write(paths.version_json(mc), &text)
+                .map_err(|e| format!("write Minecraft {mc} JSON: {e}"))?;
+            version
+        }
+        Err(manifest_error) => match read_version_json(paths, mc) {
+            Ok(version) => version,
+            Err(_) => return Err(manifest_error),
+        },
+    };
+
+    if let Some(client) = &version.downloads.as_ref().and_then(|d| d.client.as_ref()) {
+        if let Some(url) = client.url.clone().filter(|url| !url.is_empty()) {
+            verify_or_repair_tasks(
+                http,
+                vec![DlTask {
+                    url,
+                    dest: paths.client_jar(mc),
+                    sha1: client.sha1.clone(),
+                    size: client.size.unwrap_or(0),
+                }],
+                "Verifying Minecraft client",
+                emit,
+            )?;
+        }
+    }
+
+    if let Some(client) = &version.logging.as_ref().and_then(|l| l.client.as_ref()) {
+        if !client.file.id.is_empty() {
+            if let Some(url) = client.file.artifact.url.clone().filter(|url| !url.is_empty()) {
+                verify_or_repair_tasks(
+                    http,
+                    vec![DlTask {
+                        url,
+                        dest: paths.log_config(&client.file.id),
+                        sha1: client.file.artifact.sha1.clone(),
+                        size: client.file.artifact.size.unwrap_or(0),
+                    }],
+                    "Verifying log configuration",
+                    emit,
+                )?;
+            }
+        }
+    }
+
+    verify_or_repair_tasks(
+        http,
+        library_tasks(&version, paths),
+        "Verifying Minecraft libraries",
+        emit,
+    )?;
+
+    let index_meta = version
+        .asset_index
+        .clone()
+        .ok_or_else(|| "Minecraft version has no asset index".to_owned())?;
+    let index_path = paths
+        .assets
+        .join("indexes")
+        .join(format!("{}.json", index_meta.id));
+    if let Some(url) = index_meta.url.clone().filter(|url| !url.is_empty()) {
+        verify_or_repair_tasks(
+            http,
+            vec![DlTask {
+                url,
+                dest: index_path.clone(),
+                sha1: index_meta.sha1.clone(),
+                size: index_meta.size.unwrap_or(0),
+            }],
+            "Verifying asset index",
+            emit,
+        )?;
+    }
+    let index_text =
+        std::fs::read_to_string(&index_path).map_err(|e| format!("read asset index: {e}"))?;
+    let index: AssetIndexFile =
+        serde_json::from_str(&index_text).map_err(|e| format!("asset index JSON: {e}"))?;
+    verify_or_repair_tasks(
+        http,
+        asset_tasks(paths, &index),
+        "Verifying assets",
+        emit,
+    )?;
+
+    Ok(version)
+}
+
 // ---------------------------------------------------------------------------
 // Fabric
 // ---------------------------------------------------------------------------
@@ -898,6 +1058,7 @@ fn install_forge<F>(
     paths: &Paths,
     inst: &Instance,
     java: &JavaInfo,
+    force: bool,
     emit: &F,
 ) -> Result<String, String>
 where
@@ -907,7 +1068,7 @@ where
     let full = format!("{}-{}", inst.mc, loader);
     let id = format!("{}-forge-{}", inst.mc, loader);
     let version_path = paths.version_json(&id);
-    if version_path.exists() {
+    if !force && version_path.exists() {
         emit(InstallMsg::Phase("Forge is already installed".to_owned()));
         return Ok(id);
     }
@@ -920,6 +1081,15 @@ where
     let installer_dir = paths.meta.join("installers");
     std::fs::create_dir_all(&installer_dir).map_err(|e| format!("create installers dir: {e}"))?;
     let installer = installer_dir.join(format!("forge-{full}-installer.jar"));
+    if force {
+        let _ = std::fs::remove_file(&version_path);
+        let _ = std::fs::remove_file(
+            paths
+                .version_dir(&id)
+                .join(format!("{id}.jar")),
+        );
+        let _ = std::fs::remove_file(&installer);
+    }
     if !installer.exists() {
         download_tasks(
             http,
@@ -1095,6 +1265,7 @@ fn install_neoforge<F>(
     paths: &Paths,
     inst: &Instance,
     java: &JavaInfo,
+    force: bool,
     emit: &F,
 ) -> Result<String, String>
 where
@@ -1107,25 +1278,27 @@ where
     } else {
         format!("neoforge-{loader}")
     };
-    if paths.version_json(&expected_id).exists() {
+    if !force && paths.version_json(&expected_id).exists() {
         emit(InstallMsg::Phase(
             "NeoForge is already installed".to_owned(),
         ));
         return Ok(expected_id);
     }
-    if let Ok(entries) = std::fs::read_dir(&paths.versions) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let matches = if legacy {
-                name == expected_id
-            } else {
-                name.contains(&format!("neoforge-{loader}"))
-            };
-            if matches && paths.version_json(&name).exists() {
-                emit(InstallMsg::Phase(
-                    "NeoForge is already installed".to_owned(),
-                ));
-                return Ok(name);
+    if !force {
+        if let Ok(entries) = std::fs::read_dir(&paths.versions) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let matches = if legacy {
+                    name == expected_id
+                } else {
+                    name.contains(&format!("neoforge-{loader}"))
+                };
+                if matches && paths.version_json(&name).exists() {
+                    emit(InstallMsg::Phase(
+                        "NeoForge is already installed".to_owned(),
+                    ));
+                    return Ok(name);
+                }
             }
         }
     }
@@ -1140,6 +1313,15 @@ where
     } else {
         format!("neoforge-{loader}-installer.jar")
     });
+    if force {
+        let _ = std::fs::remove_file(paths.version_json(&expected_id));
+        let _ = std::fs::remove_file(
+            paths
+                .version_dir(&expected_id)
+                .join(format!("{expected_id}.jar")),
+        );
+        let _ = std::fs::remove_file(&installer);
+    }
     if !installer.exists() {
         download_tasks(
             http,
@@ -1816,8 +1998,8 @@ where
     let version_id = match inst.loader {
         Loader::Vanilla => inst.mc.clone(),
         Loader::Fabric => install_fabric(http, paths, inst, emit)?,
-        Loader::Forge => install_forge(http, paths, inst, &java, emit)?,
-        Loader::NeoForge => install_neoforge(http, paths, inst, &java, emit)?,
+        Loader::Forge => install_forge(http, paths, inst, &java, false, emit)?,
+        Loader::NeoForge => install_neoforge(http, paths, inst, &java, false, emit)?,
         Loader::Quilt => install_quilt(http, paths, inst, emit)?,
         Loader::Horizon => unreachable!(),
     };
@@ -1837,6 +2019,130 @@ where
 
     emit(InstallMsg::Phase("Installation complete".to_owned()));
     Ok(version_id)
+}
+
+/// Reinstalls the Minecraft dependencies of an instance and verifies every
+/// dependency against its checksum, replacing missing or corrupted files.
+pub fn reinstall<F>(
+    http: &Http,
+    paths: &Paths,
+    inst: &Instance,
+    java_override: Option<&str>,
+    emit: &F,
+) -> Result<String, String>
+where
+    F: Fn(InstallMsg) + Sync,
+{
+    let required = manifest_java_major(http, paths, &inst.mc)
+        .unwrap_or_else(|| required_java(&inst.mc));
+    emit(InstallMsg::Phase(format!("Preparing Java {required}+")));
+    let java = ensure_java_runtime(http, paths, required, java_override, emit)?;
+
+    if inst.loader == Loader::Horizon {
+        return install_horizon(http, paths, inst, &java, emit);
+    }
+
+    let vanilla = ensure_vanilla_repair(http, paths, &inst.mc, emit)?;
+
+    let version_id = match inst.loader {
+        Loader::Vanilla => inst.mc.clone(),
+        Loader::Fabric => install_fabric(http, paths, inst, emit)?,
+        Loader::Forge => install_forge(http, paths, inst, &java, true, emit)?,
+        Loader::NeoForge => install_neoforge(http, paths, inst, &java, true, emit)?,
+        Loader::Quilt => install_quilt(http, paths, inst, emit)?,
+        Loader::Horizon => unreachable!(),
+    };
+
+    let merged = merge_version(paths, &version_id)?;
+    verify_or_repair_tasks(
+        http,
+        library_tasks_from(&merged.libraries, &paths.libraries),
+        "Verifying loader libraries",
+        emit,
+    )?;
+    verify_merged_library_files(paths, &merged)?;
+    classpath(&merged, paths)?;
+
+    let expected_client_sha1 = vanilla
+        .downloads
+        .as_ref()
+        .and_then(|d| d.client.as_ref())
+        .and_then(|c| c.sha1.as_deref());
+    verify_version_client_jar(paths, &version_id, &inst.mc, expected_client_sha1)?;
+
+    let instance_dir = paths.instance_dir(inst);
+    std::fs::create_dir_all(&instance_dir).map_err(|e| format!("create instance dir: {e}"))?;
+    std::fs::create_dir_all(instance_dir.join("mods")).ok();
+    std::fs::create_dir_all(instance_dir.join("saves")).ok();
+    std::fs::write(paths.marker(inst), &version_id)
+        .map_err(|e| format!("write install marker: {e}"))?;
+
+    emit(InstallMsg::Phase("Reinstall complete".to_owned()));
+    Ok(version_id)
+}
+
+// Checks libraries that have no downloadable URL (for example installer-built
+// artifacts): they must at least exist on disk.
+fn verify_merged_library_files(paths: &Paths, merged: &MergedVersion) -> Result<(), String> {
+    for lib in &merged.libraries {
+        if !rules_allow(&lib.rules) {
+            continue;
+        }
+        let relative = if let Some(downloads) = &lib.downloads {
+            match &downloads.artifact {
+                Some(artifact) => artifact_path(artifact, lib),
+                None => None,
+            }
+        } else if lib.url.is_some() {
+            maven_path(&lib.name)
+        } else {
+            None
+        };
+        let Some(relative) = relative else {
+            continue;
+        };
+        let Some(downloads) = &lib.downloads else {
+            continue;
+        };
+        let Some(artifact) = &downloads.artifact else {
+            continue;
+        };
+        if artifact_url(artifact, lib, &relative).is_some() {
+            continue;
+        }
+        let path = paths
+            .libraries
+            .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if !path.is_file() {
+            return Err(format!(
+                "missing library {} — reinstall the instance",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_version_client_jar(
+    paths: &Paths,
+    version_id: &str,
+    mc: &str,
+    expected_sha1: Option<&str>,
+) -> Result<(), String> {
+    let dest = paths
+        .version_dir(version_id)
+        .join(format!("{version_id}.jar"));
+    if let Some(expected) = expected_sha1.filter(|sha1| !sha1.is_empty()) {
+        let intact = dest.is_file()
+            && file_sha1(&dest)
+                .map(|got| got.eq_ignore_ascii_case(expected))
+                .unwrap_or(false);
+        if intact {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&dest);
+    }
+    ensure_version_client_jar(paths, version_id, mc)
 }
 
 // ---------------------------------------------------------------------------
@@ -2513,10 +2819,12 @@ pub fn build_launch_command(
     if let Some(extra) = &inst.jvm_args {
         jvm.extend(split_args(extra));
     }
-    if let Some(logging) = &merged.logging {
-        if let Some(client) = &logging.client {
-            if !client.argument.is_empty() {
-                jvm.push(replace_placeholders(&client.argument, &ctx));
+    if !inst.disable_logs {
+        if let Some(logging) = &merged.logging {
+            if let Some(client) = &logging.client {
+                if !client.argument.is_empty() {
+                    jvm.push(replace_placeholders(&client.argument, &ctx));
+                }
             }
         }
     }
@@ -2642,16 +2950,21 @@ pub fn launch_with_java(
         }
     }
 
-    let log_dir = paths.instance_logs(inst);
-    std::fs::create_dir_all(&log_dir).map_err(|e| format!("create logs dir: {e}"))?;
-    let log_path = log_dir.join("ferrum-launch.log");
-    let log = std::fs::File::create(&log_path)
-        .map_err(|e| format!("create {}: {e}", log_path.display()))?;
-    let err = log
-        .try_clone()
-        .map_err(|e| format!("clone log file: {e}"))?;
-    cmd.stdout(Stdio::from(log));
-    cmd.stderr(Stdio::from(err));
+    if inst.disable_logs {
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::null());
+    } else {
+        let log_dir = paths.instance_logs(inst);
+        std::fs::create_dir_all(&log_dir).map_err(|e| format!("create logs dir: {e}"))?;
+        let log_path = log_dir.join("ferrum-launch.log");
+        let log = std::fs::File::create(&log_path)
+            .map_err(|e| format!("create {}: {e}", log_path.display()))?;
+        let err = log
+            .try_clone()
+            .map_err(|e| format!("clone log file: {e}"))?;
+        cmd.stdout(Stdio::from(log));
+        cmd.stderr(Stdio::from(err));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -2825,3 +3138,36 @@ pub fn world_list(inst: &Instance, paths: &Paths) -> Vec<String> {
 // Suppress unused import warning for Read used by zip copy signature.
 #[allow(unused)]
 fn _use_read<R: Read>(_r: R) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repair_detects_corrupted_files_by_sha1() {
+        let dir = std::env::temp_dir().join(format!("ferrum-repair-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("lib.jar");
+        std::fs::write(&file, b"intact payload").unwrap();
+        let good = file_sha1(&file).unwrap();
+        let task = DlTask {
+            url: String::new(),
+            dest: file.clone(),
+            sha1: Some(good.clone()),
+            size: b"intact payload".len() as u64,
+        };
+        assert!(task_intact(&task));
+        std::fs::write(&file, b"corrupted!!!!!").unwrap();
+        assert!(!task_intact(&task));
+        std::fs::write(&file, b"intact payload").unwrap();
+        assert!(task_intact(&task));
+        let wrong = DlTask {
+            sha1: Some("0000000000000000000000000000000000000000".to_owned()),
+            ..task.clone()
+        };
+        assert!(!task_intact(&wrong));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!task_intact(&task));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

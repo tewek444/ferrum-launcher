@@ -1,8 +1,9 @@
 use crate::i18n::tr;
 use crate::mc::{self, InstallMsg, JavaInfo};
 use crate::model::{
-    is_valid_username, now_secs, Data, DefaultOptionsMode, Instance, Loader, Paths,
+    is_valid_username, now_secs, Data, DefaultOptionsMode, Instance, InstanceTabs, Loader, Paths,
 };
+pub use crate::model::InstanceTab;
 use crate::net::Http;
 use crate::theme;
 use serde::{Deserialize, Serialize};
@@ -20,15 +21,6 @@ pub enum Page {
     Instance,
     Create,
     Settings,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum InstanceTab {
-    Content,
-    Files,
-    Worlds,
-    Server,
-    Logs,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -288,10 +280,9 @@ pub struct FileItem {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InstanceSettingsTab {
     General,
-    JavaMemory,
     Launch,
     Hooks,
-    Danger,
+    Tabs,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -370,7 +361,6 @@ pub struct InstanceSettingsDraft {
     pub id: String,
     pub tab: InstanceSettingsTab,
     pub name: String,
-    pub group: String,
     pub icon_path: Option<String>,
     pub memory_override: bool,
     pub memory_mb: u32,
@@ -379,12 +369,15 @@ pub struct InstanceSettingsDraft {
     pub jvm_args: String,
     pub game_args: String,
     pub env_vars: String,
+    pub resolution_override: bool,
     pub width: String,
     pub height: String,
     pub fullscreen: bool,
+    pub disable_logs: bool,
     pub hook_pre: String,
     pub hook_wrapper: String,
     pub hook_post: String,
+    pub tabs: Option<InstanceTabs>,
     pub confirm_delete: bool,
 }
 
@@ -714,6 +707,7 @@ impl App {
         }
         let tab = match std::env::var("FERRUM_TAB").as_deref() {
             Ok("files") => InstanceTab::Files,
+            Ok("screenshots") => InstanceTab::Screenshots,
             Ok("worlds") => InstanceTab::Worlds,
             Ok("server") => InstanceTab::Server,
             Ok("logs") => InstanceTab::Logs,
@@ -1131,6 +1125,40 @@ impl App {
         Some(id)
     }
 
+    pub fn thumbnail_for(
+        &mut self,
+        ctx: &egui::Context,
+        path: &str,
+        max_width: u32,
+    ) -> Option<egui::TextureId> {
+        let key = format!("thumb:{max_width}:{path}");
+        if let Some(texture) = self.textures.get(&key) {
+            return Some(texture.id());
+        }
+        let image = image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .decode()
+            .ok()?;
+        let thumb = if image.width() > max_width {
+            image.thumbnail(max_width, max_width)
+        } else {
+            image
+        };
+        let rgba = thumb.to_rgba8();
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+        let texture = ctx.load_texture(
+            format!("ferrum-thumb:{max_width}:{path}"),
+            color,
+            egui::TextureOptions::LINEAR,
+        );
+        let id = texture.id();
+        self.textures.insert(key, texture);
+        Some(id)
+    }
+
     pub fn icon_texture_for(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureId> {
         let path = self.content_icons.get(url).cloned().or_else(|| {
             cached_icon_path(&self.paths, url).map(|path| path.display().to_string())
@@ -1250,7 +1278,6 @@ impl App {
             id: id.to_owned(),
             tab: InstanceSettingsTab::General,
             name: inst.name.clone(),
-            group: inst.group.clone().unwrap_or_default(),
             icon_path: inst.icon_path.clone(),
             memory_override: inst.memory_mb.is_some(),
             memory_mb: inst.memory_mb.unwrap_or(self.data.memory_mb),
@@ -1259,6 +1286,7 @@ impl App {
             jvm_args: inst.jvm_args.clone().unwrap_or_default(),
             game_args: inst.game_args.clone().unwrap_or_default(),
             env_vars: inst.env_vars.clone().unwrap_or_default(),
+            resolution_override: inst.resolution.is_some(),
             width: inst
                 .resolution
                 .map(|r| r[0].to_string())
@@ -1268,11 +1296,26 @@ impl App {
                 .map(|r| r[1].to_string())
                 .unwrap_or_default(),
             fullscreen: inst.fullscreen.unwrap_or(false),
+            disable_logs: inst.disable_logs,
             hook_pre: inst.hook_pre_launch.clone().unwrap_or_default(),
             hook_wrapper: inst.hook_wrapper.clone().unwrap_or_default(),
             hook_post: inst.hook_post_exit.clone().unwrap_or_default(),
+            tabs: inst.tabs.clone(),
             confirm_delete: false,
         });
+    }
+
+    pub fn effective_tabs(&self, inst: &Instance) -> InstanceTabs {
+        let mut tabs = inst
+            .tabs
+            .clone()
+            .unwrap_or_else(|| self.data.default_tabs.clone());
+        tabs.normalize();
+        tabs
+    }
+
+    pub fn visible_instance_tabs(&self, inst: &Instance) -> Vec<InstanceTab> {
+        self.effective_tabs(inst).visible_tabs()
     }
 
     pub fn save_instance_settings(&mut self) {
@@ -1285,15 +1328,22 @@ impl App {
             
             return;
         }
-        let width = draft.width.trim().parse::<u32>().ok();
-        let height = draft.height.trim().parse::<u32>().ok();
+        let (width, height) = if draft.resolution_override {
+            let width = draft.width.trim().parse::<u32>().ok();
+            let height = draft.height.trim().parse::<u32>().ok();
+            match (width, height) {
+                (Some(w), Some(h)) if w >= 320 && h >= 240 => (Some(w), Some(h)),
+                _ => (None, None),
+            }
+        } else {
+            (None, None)
+        };
         let resolution = match (width, height) {
-            (Some(w), Some(h)) if w >= 320 && h >= 240 => Some([w, h]),
+            (Some(w), Some(h)) => Some([w, h]),
             _ => None,
         };
         if let Some(inst) = self.data.instance_mut(&draft.id) {
             inst.name = name;
-            inst.group = non_empty(draft.group);
             inst.icon_path = draft.icon_path;
             inst.memory_mb = if draft.memory_override {
                 Some(draft.memory_mb.max(1024))
@@ -1310,9 +1360,19 @@ impl App {
             inst.env_vars = non_empty(draft.env_vars);
             inst.resolution = resolution;
             inst.fullscreen = if draft.fullscreen { Some(true) } else { None };
+            inst.disable_logs = draft.disable_logs;
             inst.hook_pre_launch = non_empty(draft.hook_pre);
             inst.hook_wrapper = non_empty(draft.hook_wrapper);
             inst.hook_post_exit = non_empty(draft.hook_post);
+            inst.tabs = draft.tabs.map(|mut tabs| {
+                tabs.normalize();
+                tabs
+            });
+        }
+        if let Some(inst) = self.data.instance(&draft.id) {
+            if !self.visible_instance_tabs(inst).contains(&self.tab) {
+                self.tab = InstanceTab::Content;
+            }
         }
         self.save();
         
@@ -2541,12 +2601,18 @@ impl App {
     }
 
     pub fn start_install(&mut self, id: &str, launch_after: bool) {
+        self.start_install_job(id, launch_after, false);
+    }
+
+    pub fn start_reinstall(&mut self, id: &str) {
+        self.start_install_job(id, false, true);
+    }
+
+    fn start_install_job(&mut self, id: &str, launch_after: bool, reinstall: bool) {
         if self.install_for(id).is_some() {
-            
             return;
         }
         if self.installs.len() >= 3 {
-            
             return;
         }
         let Some(inst) = self.data.instance(id).cloned() else {
@@ -2586,7 +2652,11 @@ impl App {
                 }
             };
 
-            let result = mc::install(&http, &paths, &inst, java_override.as_deref(), &emit);
+            let result = if reinstall {
+                mc::reinstall(&http, &paths, &inst, java_override.as_deref(), &emit)
+            } else {
+                mc::install(&http, &paths, &inst, java_override.as_deref(), &emit)
+            };
             let tx = tx.lock().unwrap();
             match result {
                 Ok(version) => {

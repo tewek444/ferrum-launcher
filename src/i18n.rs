@@ -416,6 +416,79 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             ("Launch", "Запуск"),
             ("Danger", "Опасная зона"),
             ("General", "Основное"),
+            ("Tabs", "Вкладки"),
+            ("Information", "Информация"),
+            ("Instance management", "Управление инстансом"),
+            ("Reinstall", "Переустановить"),
+            ("Reinstalling…", "Переустановка…"),
+            (
+                "Reinstalls Minecraft dependencies and verifies files for corruption.",
+                "Переустанавливает зависимости Minecraft и проверяет файлы на повреждения.",
+            ),
+            ("Custom window resolution", "Своё разрешение окна"),
+            (
+                "Off by default — Minecraft picks the window size itself.",
+                "По умолчанию выключено — Minecraft сам выбирает размер окна.",
+            ),
+            (
+                "Off by default — the global Java runtime is used.",
+                "По умолчанию выключено — используется Java из общих настроек.",
+            ),
+            ("Currently used:", "Сейчас используется:"),
+            (
+                "Java not found — it will be downloaded on first launch.",
+                "Java не найдена — будет скачана при первом запуске.",
+            ),
+            ("Memory", "Память"),
+            (
+                "Off by default — the global memory limit is used.",
+                "По умолчанию выключено — используется память из общих настроек.",
+            ),
+            ("Disable logs", "Отключить логи"),
+            (
+                "Do not save game and launcher logs for this instance.",
+                "Не сохранять логи игры и лаунчера для этого инстанса.",
+            ),
+            (
+                "Logs are disabled for this instance.",
+                "Логи отключены для этого инстанса.",
+            ),
+            (
+                "Which instance tabs to show and in what order.",
+                "Какие вкладки показывать в инстансе и в каком порядке.",
+            ),
+            (
+                "Use defaults from Settings → Appearance",
+                "Использовать общие настройки (Настройки → Внешний вид)",
+            ),
+            (
+                "The instance follows the global tab defaults while this is on.",
+                "Пока включено, инстанс использует настройки вкладок из общих настроек.",
+            ),
+            ("Show Files tab", "Показывать вкладку «Файлы»"),
+            ("Show Screenshots tab", "Показывать вкладку «Скрины»"),
+            ("Show Worlds tab", "Показывать вкладку «Миры»"),
+            ("Show Logs tab", "Показывать вкладку «Логи»"),
+            (
+                "Show Local server tab",
+                "Показывать вкладку «Локальный сервер»",
+            ),
+            ("Tab order", "Порядок вкладок"),
+            (
+                "Drag tabs to change the order.",
+                "Перетаскивай вкладки, чтобы изменить порядок.",
+            ),
+            ("Instance tabs", "Вкладки инстанса"),
+            (
+                "Default visibility and order of instance tabs. Instances follow these settings unless overridden.",
+                "Видимость и порядок вкладок инстанса по умолчанию. Инстансы используют эти настройки, пока они не переопределены.",
+            ),
+            ("Screenshots", "Скрины"),
+            ("Open screenshots folder", "Открыть папку скринов"),
+            (
+                "No screenshots yet — press F2 in game.",
+                "Скринов пока нет — нажми F2 в игре.",
+            ),
             ("Instance settings", "Настройки инстанса"),
             ("Save", "Сохранить"),
             ("Cancel", "Отмена"),
@@ -472,6 +545,10 @@ fn map() -> &'static HashMap<&'static str, &'static str> {
             (
                 "Duplicate the instance, or delete it together with its folder.",
                 "Дублировать инстанс или удалить его вместе с папкой.",
+            ),
+            (
+                "Deletes the instance folder together with all worlds, mods and settings.",
+                "Удаляет папку инстанса вместе со всеми мирами, модами и настройками.",
             ),
             ("Duplicate instance", "Дублировать инстанс"),
             ("Delete instance", "Удалить инстанс"),

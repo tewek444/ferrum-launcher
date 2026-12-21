@@ -5,9 +5,10 @@ use crate::app::{
 };
 use crate::i18n::{self, tr};
 use crate::mc;
+use crate::mc::JavaInfo;
 use crate::model::{
-    format_bytes, format_playtime, format_relative, is_valid_username, open_folder,
-    DefaultOptionsMode, Instance, Loader,
+    format_bytes, format_playtime, format_relative, is_valid_username, open_folder, open_path,
+    DefaultOptionsMode, Instance, InstanceTabs, Loader,
 };
 use crate::modrinth;
 use crate::theme;
@@ -1032,9 +1033,10 @@ fn tab_name(tab: InstanceTab) -> &'static str {
     match tab {
         InstanceTab::Content => tr("Content"),
         InstanceTab::Files => tr("Files"),
+        InstanceTab::Screenshots => tr("Screenshots"),
         InstanceTab::Worlds => tr("Worlds"),
-        InstanceTab::Server => tr("Local server"),
         InstanceTab::Logs => tr("Logs"),
+        InstanceTab::Server => tr("Local server"),
     }
 }
 
@@ -5600,6 +5602,11 @@ fn instance_page(app: &mut App, ui: &mut Ui) {
         app.go_home();
         return;
     }
+    if let Some(inst) = app.selected_instance() {
+        if !app.visible_instance_tabs(&inst).contains(&app.tab) {
+            app.tab = InstanceTab::Content;
+        }
+    }
 
     let normal_style: egui::Style = ui.style().as_ref().clone();
     if app.tab == InstanceTab::Content
@@ -5799,6 +5806,7 @@ fn instance_page_body(app: &mut App, ui: &mut Ui) {
                     }
                 }
                 InstanceTab::Files => files_tab(app, ui, &inst, page_bottom),
+                InstanceTab::Screenshots => screenshots_tab(app, ui, &inst),
                 InstanceTab::Worlds => worlds_tab(app, ui, &inst),
                 InstanceTab::Server => server_tab(app, ui, &inst, page_bottom),
                 InstanceTab::Logs => logs_tab(app, ui, &inst, page_bottom),
@@ -5951,29 +5959,35 @@ enum TabIcon {
     Svg(SvgIcon),
 }
 
+fn tab_icon(tab: InstanceTab) -> TabIcon {
+    match tab {
+        InstanceTab::Content => TabIcon::Svg(SvgIcon::Package),
+        InstanceTab::Files => TabIcon::Drawn(Icon::Folder),
+        InstanceTab::Screenshots => TabIcon::Drawn(Icon::Image),
+        InstanceTab::Worlds => TabIcon::Drawn(Icon::Globe),
+        InstanceTab::Logs => TabIcon::Drawn(Icon::Terminal),
+        InstanceTab::Server => TabIcon::Drawn(Icon::Server),
+    }
+}
+
 fn tabs(app: &mut App, ui: &mut Ui) {
+    let Some(inst) = app.selected_instance() else {
+        return;
+    };
+    let visible = app.visible_instance_tabs(&inst);
+    if !visible.contains(&app.tab) {
+        app.tab = InstanceTab::Content;
+    }
     egui::Frame::none()
         .fill(ASTRAL_HEADER)
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::symmetric(2.0, 2.0))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             ui.horizontal(|ui| {
-                for (tab, label, icon) in [
-                    (
-                        InstanceTab::Content,
-                        tr("Content"),
-                        TabIcon::Svg(SvgIcon::Package),
-                    ),
-                    (InstanceTab::Files, tr("Files"), TabIcon::Drawn(Icon::Folder)),
-                    (InstanceTab::Worlds, tr("Worlds"), TabIcon::Drawn(Icon::Globe)),
-                    (InstanceTab::Logs, tr("Logs"), TabIcon::Drawn(Icon::Terminal)),
-                    (
-                        InstanceTab::Server,
-                        tr("Local server"),
-                        TabIcon::Drawn(Icon::Server),
-                    ),
-                ] {
+                for tab in visible {
+                    let label = tab_name(tab);
+                    let icon = tab_icon(tab);
                     let active = app.tab == tab;
                     let font = theme::semi_font(13.0);
                     let text_color = if active {
@@ -5990,7 +6004,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                         .fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), text_color))
                         .size()
                         .x;
-                    let pad = 10.0;
+                    let pad = 9.0;
                     let size = vec2(16.0 + 7.0 + text_w + pad * 2.0, 30.0);
                     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                     if active {
@@ -8354,6 +8368,148 @@ fn files_modal_overlay(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+fn screenshots_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
+    let dir = app.paths.instance_dir(inst).join("screenshots");
+    let mut files: Vec<(String, std::time::SystemTime)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            files.push((path.display().to_string(), modified));
+        }
+    }
+    files.sort_by(|a, b| b.1.cmp(&a.1));
+
+    ui.horizontal(|ui| {
+        if secondary_button(ui, tr("Open screenshots folder")).clicked() {
+            open_folder(&dir);
+        }
+    });
+    ui.add_space(10.0);
+    if files.is_empty() {
+        ui.label(
+            RichText::new(tr("No screenshots yet — press F2 in game."))
+                .font(theme::regular_font(12.0))
+                .color(theme::muted()),
+        );
+        return;
+    }
+
+    let avail = ui.available_width();
+    let cols: usize = if avail >= 820.0 {
+        3
+    } else if avail >= 480.0 {
+        2
+    } else {
+        1
+    };
+    let gap = 12.0;
+    let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32)
+        .floor()
+        .max(140.0);
+    let img_h = (card_w * 9.0 / 16.0).max(90.0);
+    let mut index = 0usize;
+    while index < files.len() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for _ in 0..cols {
+                if index >= files.len() {
+                    break;
+                }
+                let (path, modified) = &files[index];
+                index += 1;
+                let (card, resp) =
+                    ui.allocate_exact_size(vec2(card_w, img_h + 36.0), Sense::click());
+                let fill = if resp.hovered() {
+                    theme::card_hover()
+                } else {
+                    theme::card()
+                };
+                ui.painter()
+                    .rect_filled(card, Rounding::same(10.0), fill);
+                ui.painter().rect_stroke(
+                    card,
+                    Rounding::same(10.0),
+                    Stroke::new(
+                        1.0,
+                        if resp.hovered() {
+                            theme::accent()
+                        } else {
+                            theme::border_soft()
+                        },
+                    ),
+                );
+                let image_rect = Rect::from_min_size(
+                    card.min + vec2(6.0, 6.0),
+                    vec2((card_w - 12.0).max(10.0), (img_h - 6.0).max(10.0)),
+                );
+                if let Some(texture) = app.thumbnail_for(ui.ctx(), path, 640) {
+                    paint_rounded_texture(ui, image_rect, 7.0, texture, Color32::WHITE);
+                } else {
+                    ui.painter()
+                        .rect_filled(image_rect, Rounding::same(7.0), ASTRAL_ROW);
+                    paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(image_rect.center(), vec2(24.0, 24.0)),
+                        Icon::Image,
+                        theme::dim(),
+                        1.5,
+                    );
+                }
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("screenshot.png");
+                let clip = Rect::from_min_max(
+                    pos2(card.left() + 10.0, card.top() + img_h),
+                    pos2(card.right() - 10.0, card.bottom() - 2.0),
+                );
+                let text_painter = ui.painter().with_clip_rect(clip);
+                text_painter.text(
+                    pos2(card.left() + 10.0, card.top() + img_h + 12.0),
+                    Align2::LEFT_CENTER,
+                    name,
+                    theme::regular_font(10.5),
+                    theme::text(),
+                );
+                let secs = modified
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0);
+                text_painter.text(
+                    pos2(card.left() + 10.0, card.top() + img_h + 26.0),
+                    Align2::LEFT_CENTER,
+                    format_relative(secs),
+                    theme::regular_font(9.0),
+                    theme::muted(),
+                );
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    open_path(std::path::Path::new(path));
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+}
+
 fn worlds_tab(app: &mut App, ui: &mut Ui, inst: &Instance) {
     ui.horizontal(|ui| {
         if ui.button(tr("Open saves folder")).clicked() {
@@ -9354,6 +9510,14 @@ const LOG_FAB_SOCKET: f32 = 19.0;
 const LOG_FAB_HOLE: f32 = 21.0;
 
 fn logs_tab(app: &mut App, ui: &mut Ui, inst: &Instance, page_bottom: f32) {
+    if inst.disable_logs {
+        ui.label(
+            RichText::new(tr("Logs are disabled for this instance."))
+                .font(theme::regular_font(12.0))
+                .color(theme::muted()),
+        );
+        return;
+    }
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
     let clear_from = app
@@ -11771,6 +11935,28 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         }
         app.save();
     }
+
+    ui.add_space(22.0);
+    section_heading(ui, tr("Instance tabs"));
+    ui.label(
+        RichText::new(tr(
+            "Default visibility and order of instance tabs. Instances follow these settings unless overridden.",
+        ))
+        .font(theme::regular_font(11.0))
+        .color(theme::muted()),
+    );
+    ui.add_space(8.0);
+    let mut tabs = app.data.default_tabs.clone();
+    tabs.normalize();
+    if instance_tabs_editor(ui, "default_tabs", &mut tabs, true) {
+        app.data.default_tabs = tabs;
+        app.save();
+        if let Some(inst) = app.selected_instance() {
+            if !app.visible_instance_tabs(&inst).contains(&app.tab) {
+                app.tab = InstanceTab::Content;
+            }
+        }
+    }
 }
 
 fn theme_card(
@@ -12148,7 +12334,7 @@ fn settings_defaults(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     let before = memory;
-    memory_slider(ui, &mut memory, max_mb);
+    memory_slider(ui, &mut memory, max_mb, true);
     if memory != before || app.data.memory_mb != memory {
         app.data.memory_mb = memory;
         app.save();
@@ -12374,15 +12560,23 @@ fn settings_resources(app: &mut App, ui: &mut Ui) {
 enum InstanceSettingsAction {
     None,
     Duplicate(String),
+    Reinstall(String),
     Delete(String),
 }
 
-fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32) {
+fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32, enabled: bool) {
     let min: u32 = 1024;
     let max: u32 = max_mb.max(4096);
     let step: u32 = 512;
     let width = ui.available_width().max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(width, 42.0),
+        if enabled {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
+    );
     let rect = Rect::from_min_size(
         pos2(rect.min.x.round(), rect.min.y.round()),
         vec2(width.round(), 42.0),
@@ -12391,7 +12585,7 @@ fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32) {
         pos2(rect.left() + 8.0, rect.top() + 7.0),
         pos2(rect.right() - 8.0, rect.top() + 11.0),
     );
-    if resp.clicked() || resp.dragged() {
+    if enabled && (resp.clicked() || resp.dragged()) {
         if let Some(p) = resp.interact_pointer_pos() {
             let t = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
             let raw = (min as f32 + t * (max - min) as f32) as u32;
@@ -12400,17 +12594,22 @@ fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32) {
     }
     let t = ((*value).saturating_sub(min) as f32) / (max - min) as f32;
     let painter = ui.painter();
+    let active_color = if enabled {
+        theme::accent()
+    } else {
+        blend_color(theme::accent(), 0.35, ASTRAL_CONTROL)
+    };
     painter.rect_filled(track, Rounding::same(2.0), ASTRAL_CONTROL);
     if t > 0.0 {
         let fill = Rect::from_min_max(
             track.min,
             pos2(track.left() + track.width() * t, track.bottom()),
         );
-        painter.rect_filled(fill, Rounding::same(2.0), theme::accent());
+        painter.rect_filled(fill, Rounding::same(2.0), active_color);
     }
     let hx = (track.left() + track.width() * t).round();
-    painter.circle_filled(pos2(hx, track.center().y), 6.5, theme::accent());
-    if resp.hovered() {
+    painter.circle_filled(pos2(hx, track.center().y), 6.5, active_color);
+    if enabled && resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     for gb in [2u32, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256] {
@@ -12426,7 +12625,7 @@ fn memory_slider(ui: &mut Ui, value: &mut u32, max_mb: u32) {
             Stroke::new(1.0, theme::border_soft()),
         );
         let label_x = x.clamp(rect.left() + 14.0, rect.right() - 14.0);
-        let color = if *value == mb {
+        let color = if enabled && *value == mb {
             theme::accent()
         } else {
             theme::dim()
@@ -12564,7 +12763,7 @@ fn server_settings_overlay(app: &mut App, ctx: &egui::Context) {
                                     });
                                 });
                                 ui.add_space(2.0);
-                                memory_slider(ui, &mut config.memory_mb, max_mb);
+                                memory_slider(ui, &mut config.memory_mb, max_mb, true);
                                 ui.add_space(10.0);
 
                                 field_label(ui, tr("JVM arguments (optional)"));
@@ -12844,6 +13043,11 @@ fn instance_settings_overlay(app: &mut App, ctx: &egui::Context) {
                 app.duplicate_instance(&id);
                 return;
             }
+            InstanceSettingsAction::Reinstall(id) => {
+                app.instance_draft = None;
+                app.start_reinstall(&id);
+                return;
+            }
             InstanceSettingsAction::Delete(id) => {
                 app.delete_instance(&id);
                 return;
@@ -12895,30 +13099,16 @@ fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
     let Some(current) = app.instance_draft.as_ref().map(|draft| draft.tab) else {
         return;
     };
-    let is_horizon = app
-        .instance_draft
-        .as_ref()
-        .and_then(|draft| app.data.instance(&draft.id))
-        .map(|inst| inst.loader.is_horizon())
-        .unwrap_or(false);
-    let items = {
-        let mut items = vec![(InstanceSettingsTab::General, tr("General"), None)];
-        if !is_horizon {
-            items.push((
-                InstanceSettingsTab::JavaMemory,
-                tr("Java & memory"),
-                Some(Icon::Cup),
-            ));
-        }
-        items.push((
+    let items = [
+        (InstanceSettingsTab::General, tr("General"), None),
+        (
             InstanceSettingsTab::Launch,
             tr("Launch"),
             Some(Icon::Sliders),
-        ));
-        items.push((InstanceSettingsTab::Hooks, tr("Hooks"), Some(Icon::Share)));
-        items.push((InstanceSettingsTab::Danger, tr("Danger"), Some(Icon::Close)));
-        items
-    };
+        ),
+        (InstanceSettingsTab::Hooks, tr("Hooks"), Some(Icon::Share)),
+        (InstanceSettingsTab::Tabs, tr("Tabs"), Some(Icon::Grid)),
+    ];
     ui.add_space(12.0);
     for (tab, label, icon) in items {
         let selected = current == tab;
@@ -12938,8 +13128,6 @@ fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
             ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
             let icon_color = if selected {
                 theme::accent()
-            } else if tab == InstanceSettingsTab::Danger {
-                theme::red()
             } else {
                 theme::muted()
             };
@@ -12964,8 +13152,6 @@ fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
                 },
                 if selected {
                     theme::accent()
-                } else if tab == InstanceSettingsTab::Danger {
-                    theme::red()
                 } else {
                     theme::text()
                 },
@@ -12987,8 +13173,480 @@ fn instance_settings_nav(app: &mut App, ui: &mut Ui) {
     });
 }
 
+fn tab_heading(ui: &mut Ui, label: &str) {
+    ui.label(
+        RichText::new(label)
+            .font(theme::semi_font(18.0))
+            .color(theme::text()),
+    );
+    ui.add_space(14.0);
+}
+
+fn section_heading(ui: &mut Ui, label: &str) {
+    ui.label(
+        RichText::new(label)
+            .font(theme::semi_font(15.0))
+            .color(theme::text()),
+    );
+    ui.add_space(6.0);
+}
+
+fn info_row(ui: &mut Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(theme::regular_font(12.0))
+                .color(theme::muted()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(value)
+                    .font(theme::semi_font(12.0))
+                    .color(theme::text()),
+            );
+        });
+    });
+}
+
+fn toggle_row(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    value: &mut bool,
+    enabled: bool,
+) -> bool {
+    let has_subtitle = !subtitle.is_empty();
+    let height = if has_subtitle { 44.0 } else { 32.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let title_y = if has_subtitle {
+        rect.top() + 11.0
+    } else {
+        rect.center().y
+    };
+    ui.painter().text(
+        pos2(rect.left(), title_y),
+        Align2::LEFT_CENTER,
+        title,
+        theme::regular_font(12.5),
+        if enabled { theme::text() } else { theme::muted() },
+    );
+    if has_subtitle {
+        let clip = Rect::from_min_max(
+            pos2(rect.left(), rect.top() + 17.0),
+            pos2(rect.right() - 54.0, rect.bottom()),
+        );
+        let painter = ui.painter().with_clip_rect(clip);
+        painter.text(
+            pos2(rect.left(), rect.top() + 28.0),
+            Align2::LEFT_CENTER,
+            subtitle,
+            theme::regular_font(10.5),
+            if enabled { theme::muted() } else { theme::dim() },
+        );
+    }
+    let switch = Rect::from_center_size(
+        pos2(rect.right() - 20.0, rect.center().y),
+        vec2(38.0, 22.0),
+    );
+    if enabled {
+        let resp = switch_at(ui, switch, *value, ("toggle_row", title));
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            *value = !*value;
+            return true;
+        }
+    } else {
+        let bg = if *value {
+            blend_color(theme::accent(), 0.35, ASTRAL_CONTROL)
+        } else {
+            theme::card_hover()
+        };
+        ui.painter().rect_filled(switch, Rounding::same(11.0), bg);
+        let cx = if *value {
+            switch.right() - 11.0
+        } else {
+            switch.left() + 11.0
+        };
+        ui.painter().circle_filled(
+            pos2(cx, switch.center().y),
+            8.0,
+            blend_color(Color32::WHITE, 0.55, bg),
+        );
+    }
+    false
+}
+
+fn secondary_button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> Response {
+    if enabled {
+        return secondary_button(ui, label);
+    }
+    let width = ui
+        .fonts(|f| {
+            f.layout_no_wrap(label.to_owned(), theme::semi_font(12.5), theme::text())
+                .size()
+                .x
+        })
+        + 28.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width.max(74.0), 34.0), Sense::hover());
+    rounded_border(ui.painter(), rect, 8.0, theme::card(), theme::border_soft());
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::semi_font(12.5),
+        theme::muted(),
+    );
+    ui.interact(
+        rect,
+        Id::new((
+            "secondary_disabled",
+            label,
+            rect.min.x as i32,
+            rect.min.y as i32,
+        )),
+        Sense::hover(),
+    )
+}
+
+fn java_path_matches(path: &std::path::Path, text: &str) -> bool {
+    let norm = |value: &str| value.replace('/', "\\").to_ascii_lowercase();
+    norm(&path.to_string_lossy()) == norm(text.trim())
+}
+
+fn current_java_label(
+    override_on: bool,
+    override_path: &str,
+    global_path: &Option<String>,
+    global_java: Option<&JavaInfo>,
+    java_list: &[JavaInfo],
+) -> String {
+    let explicit = if override_on {
+        let trimmed = override_path.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    } else {
+        global_path.clone().filter(|path| !path.trim().is_empty())
+    };
+    if let Some(path) = explicit {
+        if let Some(info) = java_list
+            .iter()
+            .find(|info| java_path_matches(&info.path, &path))
+        {
+            return format!("Java {} • {}", info.major, short_path(&info.path));
+        }
+        return short_path(std::path::Path::new(&path));
+    }
+    if let Some(info) = global_java {
+        return format!(
+            "{}: Java {} • {}",
+            tr("Auto-detect"),
+            info.major,
+            short_path(&info.path)
+        );
+    }
+    format!(
+        "{}: {}",
+        tr("Auto-detect"),
+        tr("Java not found — it will be downloaded on first launch.")
+    )
+}
+
+#[derive(Clone, Copy)]
+struct TabsDragState {
+    index: usize,
+    start_x: f32,
+    active: bool,
+}
+
+fn tab_bar_icon(tab: InstanceTab) -> Icon {
+    match tab {
+        InstanceTab::Content => Icon::Cube,
+        InstanceTab::Files => Icon::Folder,
+        InstanceTab::Screenshots => Icon::Image,
+        InstanceTab::Worlds => Icon::Globe,
+        InstanceTab::Logs => Icon::Terminal,
+        InstanceTab::Server => Icon::Server,
+    }
+}
+
+fn tabs_order_bar(
+    ui: &mut Ui,
+    salt: &str,
+    order: &mut Vec<InstanceTab>,
+    visible: [bool; 6],
+    enabled: bool,
+) -> bool {
+    let avail = ui.available_width().max(160.0);
+    let bar_h = 34.0;
+    let pill_h = 26.0;
+    let icon_size = 13.0;
+    let gap = 4.0;
+    let mut font_size = 11.0f32;
+    let mut pad = 7.0f32;
+    let mut spacing = 4.0f32;
+    let mut widths: Vec<f32>;
+    loop {
+        widths = order
+            .iter()
+            .map(|tab| {
+                let text_w = ui
+                    .fonts(|f| {
+                        f.layout_no_wrap(
+                            tab_name(*tab).to_owned(),
+                            theme::semi_font(font_size),
+                            ASTRAL_WHITE,
+                        )
+                        .size()
+                        .x
+                    });
+                pad * 2.0 + icon_size + gap + text_w
+            })
+            .collect();
+        let total: f32 = widths.iter().sum::<f32>()
+            + spacing * (order.len().saturating_sub(1)) as f32
+            + 6.0;
+        if total <= avail || font_size <= 9.0 {
+            break;
+        }
+        font_size -= 0.5;
+        pad = (pad - 0.4).max(4.0);
+        spacing = (spacing - 0.4).max(2.0);
+    }
+    let total: f32 = widths.iter().sum::<f32>()
+        + spacing * (order.len().saturating_sub(1)) as f32
+        + 6.0;
+    let bar_w = total.min(avail);
+    let (alloc, _) = ui.allocate_exact_size(vec2(avail, bar_h), Sense::hover());
+    let bar_rect = Rect::from_min_size(alloc.min, vec2(bar_w, bar_h));
+    ui.painter()
+        .rect_filled(bar_rect, Rounding::same(10.0), ASTRAL_HEADER);
+    ui.painter().rect_stroke(
+        bar_rect,
+        Rounding::same(10.0),
+        Stroke::new(1.0, ASTRAL_SURFACE_5),
+    );
+
+    let build_rects = |widths: &[f32]| -> Vec<Rect> {
+        let mut rects = Vec::with_capacity(widths.len());
+        let mut x = bar_rect.left() + 3.0;
+        for width in widths {
+            rects.push(Rect::from_min_size(
+                pos2(x, bar_rect.center().y - pill_h / 2.0),
+                vec2(*width, pill_h),
+            ));
+            x += *width + spacing;
+        }
+        rects
+    };
+    let rects = build_rects(&widths);
+
+    let id = Id::new(("tabs_order_bar", salt));
+    let (pointer, down, pressed) = ui.input(|i| {
+        (
+            i.pointer.interact_pos(),
+            i.pointer.primary_down(),
+            i.pointer.primary_pressed(),
+        )
+    });
+    let hovered_index = pointer.and_then(|p| rects.iter().position(|rect| rect.contains(p)));
+    let mut state: Option<TabsDragState> = ui.memory(|m| m.data.get_temp(id));
+    let mut changed = false;
+    if enabled {
+        if pressed {
+            if let Some(index) = hovered_index {
+                state = Some(TabsDragState {
+                    index,
+                    start_x: pointer.map(|p| p.x).unwrap_or(0.0),
+                    active: false,
+                });
+            }
+        }
+        if down {
+            if let (Some(mut drag), Some(p)) = (state, pointer) {
+                if !drag.active && (p.x - drag.start_x).abs() > 4.0 {
+                    drag.active = true;
+                }
+                if drag.active && drag.index < order.len() {
+                    let mut moved = false;
+                    if drag.index + 1 < order.len() && p.x > rects[drag.index + 1].center().x {
+                        order.swap(drag.index, drag.index + 1);
+                        drag.index += 1;
+                        moved = true;
+                    } else if drag.index > 0 && p.x < rects[drag.index - 1].center().x {
+                        order.swap(drag.index, drag.index - 1);
+                        drag.index -= 1;
+                        moved = true;
+                    }
+                    if moved {
+                        changed = true;
+                    }
+                }
+                state = Some(drag);
+            }
+        } else {
+            state = None;
+        }
+        match state {
+            Some(drag) => {
+                ui.memory_mut(|m| m.data.insert_temp(id, drag));
+            }
+            None => {
+                ui.memory_mut(|m| m.data.remove::<TabsDragState>(id));
+            }
+        }
+    } else {
+        state = None;
+    }
+
+    let mut paint_widths: Vec<f32> = Vec::with_capacity(order.len());
+    for tab in order.iter() {
+        let text_w = ui
+            .fonts(|f| {
+                f.layout_no_wrap(
+                    tab_name(*tab).to_owned(),
+                    theme::semi_font(font_size),
+                    ASTRAL_WHITE,
+                )
+                .size()
+                .x
+            });
+        paint_widths.push(pad * 2.0 + icon_size + gap + text_w);
+    }
+    let paint_rects = build_rects(&paint_widths);
+    let drag_index = state.and_then(|drag| if drag.active { Some(drag.index) } else { None });
+    for (index, tab) in order.iter().enumerate() {
+        let rect = paint_rects[index];
+        let highlight = drag_index == Some(index)
+            || (enabled && drag_index.is_none() && hovered_index == Some(index));
+        let hidden = !visible[tab.index()];
+        if highlight {
+            ui.painter()
+                .rect_filled(rect, Rounding::same(8.0), ASTRAL_TAB_ACTIVE);
+        }
+        let (mut text_color, mut icon_color) = if highlight {
+            (theme::accent(), theme::accent())
+        } else if hidden {
+            (
+                blend_color(ASTRAL_WHITE, 0.35, ASTRAL_HEADER),
+                blend_color(ASTRAL_PRIMARY, 0.35, ASTRAL_HEADER),
+            )
+        } else {
+            (ASTRAL_WHITE, ASTRAL_PRIMARY)
+        };
+        if !enabled {
+            text_color = blend_color(text_color, 0.45, ASTRAL_HEADER);
+            icon_color = blend_color(icon_color, 0.45, ASTRAL_HEADER);
+        }
+        let icon_rect = Rect::from_center_size(
+            pos2(rect.left() + pad + icon_size / 2.0, rect.center().y),
+            vec2(icon_size, icon_size),
+        );
+        paint_icon(ui.painter(), icon_rect, tab_bar_icon(*tab), icon_color, 1.4);
+        ui.painter().text(
+            pos2(rect.left() + pad + icon_size + gap, rect.center().y),
+            Align2::LEFT_CENTER,
+            tab_name(*tab),
+            theme::semi_font(font_size),
+            text_color,
+        );
+    }
+    if enabled {
+        if drag_index.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            ui.ctx().request_repaint();
+        } else if hovered_index.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+    }
+    changed
+}
+
+fn instance_tabs_editor(ui: &mut Ui, salt: &str, tabs: &mut InstanceTabs, enabled: bool) -> bool {
+    tabs.normalize();
+    let mut changed = false;
+    changed |= toggle_row(
+        ui,
+        tr("Show Files tab"),
+        "",
+        &mut tabs.show_files,
+        enabled,
+    );
+    ui.add_space(2.0);
+    changed |= toggle_row(
+        ui,
+        tr("Show Screenshots tab"),
+        "",
+        &mut tabs.show_screenshots,
+        enabled,
+    );
+    ui.add_space(2.0);
+    changed |= toggle_row(
+        ui,
+        tr("Show Worlds tab"),
+        "",
+        &mut tabs.show_worlds,
+        enabled,
+    );
+    ui.add_space(2.0);
+    changed |= toggle_row(
+        ui,
+        tr("Show Logs tab"),
+        "",
+        &mut tabs.show_logs,
+        enabled,
+    );
+    ui.add_space(2.0);
+    changed |= toggle_row(
+        ui,
+        tr("Show Local server tab"),
+        "",
+        &mut tabs.show_server,
+        enabled,
+    );
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(tr("Tab order"))
+                .font(theme::semi_font(12.5))
+                .color(if enabled { theme::text() } else { theme::muted() }),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if secondary_button_enabled(ui, tr("Reset"), enabled).clicked() {
+                *tabs = InstanceTabs::default();
+                changed = true;
+            }
+        });
+    });
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new(tr("Drag tabs to change the order."))
+            .font(theme::regular_font(11.0))
+            .color(theme::muted()),
+    );
+    ui.add_space(6.0);
+    let visible = [
+        true,
+        tabs.show_files,
+        tabs.show_screenshots,
+        tabs.show_worlds,
+        tabs.show_logs,
+        tabs.show_server,
+    ];
+    changed |= tabs_order_bar(ui, salt, &mut tabs.order, visible, enabled);
+    changed
+}
+
 fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsAction {
     let ctx = ui.ctx().clone();
+    let draft_id = app
+        .instance_draft
+        .as_ref()
+        .map(|draft| draft.id.clone());
     let icon_path = app
         .instance_draft
         .as_ref()
@@ -12997,14 +13655,32 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
         .as_deref()
         .and_then(|path| app.texture_for(&ctx, path));
     let cube_icon = astral_icon_texture(app, &ctx, AstralIcon::CubeWire);
-    let is_horizon = app
-        .instance_draft
+    let instance_meta = draft_id
+        .as_deref()
+        .and_then(|id| app.data.instance(id))
+        .cloned();
+    let is_horizon = instance_meta
         .as_ref()
-        .and_then(|draft| app.data.instance(&draft.id))
         .map(|inst| inst.loader.is_horizon())
         .unwrap_or(false);
     let global_memory = app.data.memory_mb;
     let global_java = app.java.clone();
+    let java_list = app.java_list.clone();
+    let global_java_path = app.data.java_path.clone();
+    let global_tabs = app.data.default_tabs.clone();
+    let install_active = draft_id
+        .as_deref()
+        .map(|id| app.install_for(id).is_some())
+        .unwrap_or(false);
+    let game_running = draft_id
+        .as_deref()
+        .map(|id| {
+            app.running
+                .as_ref()
+                .map(|run| run.instance_id == id)
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
     let Some(draft) = app.instance_draft.as_mut() else {
         return InstanceSettingsAction::None;
     };
@@ -13012,12 +13688,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
     let mut action = InstanceSettingsAction::None;
     match draft.tab {
         InstanceSettingsTab::General => {
-            ui.label(
-                RichText::new(tr("General"))
-                    .font(theme::semi_font(18.0))
-                    .color(theme::text()),
-            );
-            ui.add_space(16.0);
+            tab_heading(ui, tr("General"));
 
             ui.horizontal(|ui| {
                 let (icon_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
@@ -13029,13 +13700,7 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     Stroke::new(1.0, ASTRAL_SURFACE_5),
                 );
                 if let Some(texture) = icon_texture {
-                    paint_rounded_texture(
-                        ui,
-                        icon_rect.shrink(4.0),
-                        8.0,
-                        texture,
-                        Color32::WHITE,
-                    );
+                    paint_rounded_texture(ui, icon_rect.shrink(4.0), 8.0, texture, Color32::WHITE);
                 } else if let Some(texture) = cube_icon {
                     egui::Image::new(egui::load::SizedTexture::new(texture, vec2(40.0, 40.0)))
                         .tint(ASTRAL_PRIMARY)
@@ -13068,106 +13733,262 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     .vertical_align(Align::Center)
                     .margin(Margin::symmetric(10.0, 8.0)),
             );
-            ui.add_space(12.0);
-            field_label(ui, tr("Group"));
-            ui.add_sized(
-                [ui.available_width(), 36.0],
-                egui::TextEdit::singleline(&mut draft.group)
-                    .hint_text(tr("Optional group name"))
-                    .vertical_align(Align::Center)
-                    .margin(Margin::symmetric(10.0, 8.0)),
-            );
-            if let Some(inst) = app.data.instance(&draft.id) {
-                ui.add_space(14.0);
-                ui.label(
-                    RichText::new(format!(
-                        "{}  •  Minecraft {}  •  {}",
-                        inst.loader.name(),
-                        inst.mc,
-                        if inst.loader_version.is_empty() {
-                            tr("not installed").to_owned()
-                        } else {
-                            inst.loader_version.clone()
-                        }
-                    ))
-                    .font(theme::mono_font(10.5))
-                    .color(theme::muted()),
-                );
-            }
-        }
-        InstanceSettingsTab::JavaMemory => {
-            ui.label(
-                RichText::new(tr("Java & memory"))
-                    .font(theme::semi_font(18.0))
-                    .color(theme::text()),
-            );
-            ui.add_space(14.0);
-            if is_horizon {
-                ui.label(
-                    RichText::new(tr(
-                        "Horizon is a native build and does not use Java or JVM memory settings.",
-                    ))
-                    .font(theme::regular_font(12.0))
-                    .color(theme::muted()),
-                );
-                return action;
-            }
 
-            settings_toggle_row(
-                ui,
-                tr("Override default memory"),
-                &format!("Global default: {} MB", global_memory),
-                &mut draft.memory_override,
-            );
-            if draft.memory_override {
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Slider::new(&mut draft.memory_mb, 1024..=16384)
-                        .step_by(512.0)
-                        .suffix(" MB"),
-                );
+            ui.add_space(18.0);
+            section_heading(ui, tr("Information"));
+            if let Some(inst) = &instance_meta {
+                egui::Frame::none()
+                    .fill(theme::card())
+                    .rounding(Rounding::same(10.0))
+                    .stroke(Stroke::new(1.0, theme::border_soft()))
+                    .inner_margin(Margin::symmetric(12.0, 9.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        info_row(ui, tr("Loader"), inst.loader.name());
+                        ui.add_space(5.0);
+                        ui.separator();
+                        ui.add_space(5.0);
+                        info_row(
+                            ui,
+                            tr("Loader version"),
+                            if inst.loader_version.is_empty() {
+                                tr("not installed")
+                            } else {
+                                inst.loader_version.as_str()
+                            },
+                        );
+                        ui.add_space(5.0);
+                        ui.separator();
+                        ui.add_space(5.0);
+                        info_row(ui, tr("Game version"), &inst.mc);
+                    });
             }
 
             ui.add_space(18.0);
-            let global_java_label = global_java
-                .as_ref()
-                .map(|java| format!("Java {} • {}", java.major, short_path(&java.path)))
-                .unwrap_or_else(|| tr("Auto-detect").to_owned());
-            settings_toggle_row(
-                ui,
-                tr("Override Java runtime"),
-                &global_java_label,
-                &mut draft.java_override,
+            section_heading(ui, tr("Instance management"));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if secondary_button(ui, tr("Duplicate instance")).clicked() {
+                    action = InstanceSettingsAction::Duplicate(draft.id.clone());
+                }
+                let can_reinstall = !install_active && !game_running;
+                let reinstall_label = if install_active {
+                    tr("Reinstalling…")
+                } else {
+                    tr("Reinstall")
+                };
+                if secondary_button_enabled(ui, reinstall_label, can_reinstall).clicked() {
+                    action = InstanceSettingsAction::Reinstall(draft.id.clone());
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(tr(
+                    "Reinstalls Minecraft dependencies and verifies files for corruption.",
+                ))
+                .font(theme::regular_font(11.0))
+                .color(theme::muted()),
             );
-            if draft.java_override {
-                ui.add_space(4.0);
+
+            ui.add_space(20.0);
+            section_heading_red(ui, tr("Danger zone"));
+            if draft.confirm_delete {
+                ui.label(
+                    RichText::new(tr(
+                        "Delete this instance and its saves/mods? This cannot be undone.",
+                    ))
+                    .font(theme::regular_font(11.5))
+                    .color(theme::red()),
+                );
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [ui.available_width() - 130.0, 36.0],
-                        egui::TextEdit::singleline(&mut draft.java_path)
-                            .hint_text(tr("Path to java.exe"))
-                            .vertical_align(Align::Center)
-                            .margin(Margin::symmetric(10.0, 8.0)),
-                    );
-                    if secondary_button(ui, tr("Browse…")).clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Java", &["exe"])
-                            .pick_file()
-                        {
-                            draft.java_path = path.display().to_string();
-                        }
+                    if accent_button_at(
+                        ui,
+                        Rect::from_min_size(ui.cursor().min, vec2(150.0, 36.0)),
+                        tr("Yes, delete forever"),
+                        true,
+                        theme::red(),
+                        Color32::BLACK,
+                        Some(("confirm_delete", draft.id.as_str())),
+                    )
+                    .clicked()
+                    {
+                        action = InstanceSettingsAction::Delete(draft.id.clone());
+                    }
+                    let (after, _) = ui.allocate_exact_size(vec2(160.0, 36.0), Sense::hover());
+                    let _ = after;
+                    if secondary_button(ui, tr("Cancel")).clicked() {
+                        draft.confirm_delete = false;
                     }
                 });
+            } else {
+                ui.label(
+                    RichText::new(tr(
+                        "Deletes the instance folder together with all worlds, mods and settings.",
+                    ))
+                    .font(theme::regular_font(11.5))
+                    .color(theme::muted()),
+                );
+                ui.add_space(10.0);
+                if accent_button_at(
+                    ui,
+                    Rect::from_min_size(ui.cursor().min, vec2(150.0, 36.0)),
+                    tr("Delete instance"),
+                    true,
+                    theme::red(),
+                    Color32::BLACK,
+                    Some(("delete_instance", draft.id.as_str())),
+                )
+                .clicked()
+                {
+                    draft.confirm_delete = true;
+                }
+                ui.allocate_space(vec2(150.0, 36.0));
             }
         }
         InstanceSettingsTab::Launch => {
-            ui.label(
-                RichText::new(tr("Launch arguments"))
-                    .font(theme::semi_font(18.0))
-                    .color(theme::text()),
-            );
-            ui.add_space(14.0);
+            tab_heading(ui, tr("Launch"));
 
+            section_heading(ui, tr("Window"));
+            if toggle_row(
+                ui,
+                tr("Custom window resolution"),
+                tr("Off by default — Minecraft picks the window size itself."),
+                &mut draft.resolution_override,
+                true,
+            ) {
+                if draft.width.trim().is_empty() {
+                    draft.width = "854".to_owned();
+                }
+                if draft.height.trim().is_empty() {
+                    draft.height = "480".to_owned();
+                }
+            }
+            ui.add_space(4.0);
+            ui.add_enabled_ui(draft.resolution_override, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [104.0, 34.0],
+                        egui::TextEdit::singleline(&mut draft.width)
+                            .hint_text(tr("Width"))
+                            .vertical_align(Align::Center)
+                            .margin(Margin::symmetric(10.0, 7.0)),
+                    );
+                    ui.label(RichText::new("×").color(theme::muted()));
+                    ui.add_sized(
+                        [104.0, 34.0],
+                        egui::TextEdit::singleline(&mut draft.height)
+                            .hint_text(tr("Height"))
+                            .vertical_align(Align::Center)
+                            .margin(Margin::symmetric(10.0, 7.0)),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            toggle_row(
+                ui,
+                tr("Fullscreen"),
+                tr("Pass --fullscreen when launching this instance."),
+                &mut draft.fullscreen,
+                true,
+            );
+
+            if !is_horizon {
+                ui.add_space(14.0);
+                section_heading(ui, "Java");
+                toggle_row(
+                    ui,
+                    tr("Override Java runtime"),
+                    tr("Off by default — the global Java runtime is used."),
+                    &mut draft.java_override,
+                    true,
+                );
+                let java_text = current_java_label(
+                    draft.java_override,
+                    &draft.java_path,
+                    &global_java_path,
+                    global_java.as_ref(),
+                    &java_list,
+                );
+                ui.label(
+                    RichText::new(format!("{}: {}", tr("Currently used:"), java_text))
+                        .font(theme::regular_font(11.0))
+                        .color(theme::muted()),
+                );
+                ui.add_space(4.0);
+                ui.add_enabled_ui(draft.java_override, |ui| {
+                    ui.horizontal(|ui| {
+                        let browse_w = 98.0;
+                        let field_w = (ui.available_width() - browse_w - 8.0).max(120.0);
+                        ui.add_sized(
+                            [field_w, 36.0],
+                            egui::TextEdit::singleline(&mut draft.java_path)
+                                .hint_text(tr("Auto-detect"))
+                                .vertical_align(Align::Center)
+                                .margin(Margin::symmetric(10.0, 8.0)),
+                        );
+                        if secondary_button(ui, tr("Browse…")).clicked() && draft.java_override {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Java", &["exe"])
+                                .pick_file()
+                            {
+                                draft.java_path = path.display().to_string();
+                            }
+                        }
+                    });
+                });
+
+                ui.add_space(14.0);
+                section_heading(ui, tr("Memory"));
+                toggle_row(
+                    ui,
+                    tr("Override default memory"),
+                    tr("Off by default — the global memory limit is used."),
+                    &mut draft.memory_override,
+                    true,
+                );
+                let max_mb =
+                    ((((crate::win::total_memory_mb() as u32) + 511) / 512) * 512).max(4096);
+                let base_memory = if draft.memory_override {
+                    draft.memory_mb
+                } else {
+                    global_memory
+                };
+                let mut effective_memory = base_memory.clamp(1024, max_mb);
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(tr("Allocated memory"))
+                            .font(theme::semi_font(12.0))
+                            .color(if draft.memory_override {
+                                theme::text()
+                            } else {
+                                theme::muted()
+                            }),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{:.1} GB",
+                                effective_memory as f32 / 1024.0
+                            ))
+                            .font(theme::semi_font(12.0))
+                            .color(if draft.memory_override {
+                                theme::accent()
+                            } else {
+                                theme::muted()
+                            }),
+                        );
+                    });
+                });
+                memory_slider(ui, &mut effective_memory, max_mb, draft.memory_override);
+                if draft.memory_override && effective_memory != draft.memory_mb {
+                    draft.memory_mb = effective_memory;
+                }
+            }
+
+            ui.add_space(14.0);
+            section_heading(ui, tr("Launch arguments"));
             field_label(ui, tr("JVM arguments"));
             ui.add(
                 egui::TextEdit::multiline(&mut draft.jvm_args)
@@ -13191,40 +14012,17 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     .desired_rows(2)
                     .desired_width(f32::INFINITY),
             );
-            ui.add_space(14.0);
-            field_label(ui, tr("Window resolution"));
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    [90.0, 34.0],
-                    egui::TextEdit::singleline(&mut draft.width)
-                        .hint_text(tr("Width"))
-                        .vertical_align(Align::Center)
-                        .margin(Margin::symmetric(10.0, 7.0)),
-                );
-                ui.label(RichText::new("×").color(theme::muted()));
-                ui.add_sized(
-                    [90.0, 34.0],
-                    egui::TextEdit::singleline(&mut draft.height)
-                        .hint_text(tr("Height"))
-                        .vertical_align(Align::Center)
-                        .margin(Margin::symmetric(10.0, 7.0)),
-                );
-            });
-            ui.add_space(6.0);
-            settings_toggle_row(
+            ui.add_space(10.0);
+            toggle_row(
                 ui,
-                tr("Fullscreen"),
-                tr("Pass --fullscreen when launching this instance."),
-                &mut draft.fullscreen,
+                tr("Disable logs"),
+                tr("Do not save game and launcher logs for this instance."),
+                &mut draft.disable_logs,
+                true,
             );
         }
         InstanceSettingsTab::Hooks => {
-            ui.label(
-                RichText::new(tr("Hooks"))
-                    .font(theme::semi_font(18.0))
-                    .color(theme::text()),
-            );
-            ui.add_space(14.0);
+            tab_heading(ui, tr("Hooks"));
 
             field_label(ui, tr("Pre-launch"));
             ui.add(
@@ -13253,77 +14051,48 @@ fn instance_settings_content(app: &mut App, ui: &mut Ui) -> InstanceSettingsActi
                     .desired_width(f32::INFINITY),
             );
         }
-        InstanceSettingsTab::Danger => {
+        InstanceSettingsTab::Tabs => {
+            tab_heading(ui, tr("Tabs"));
             ui.label(
-                RichText::new(tr("Danger zone"))
-                    .font(theme::semi_font(18.0))
-                    .color(theme::red()),
+                RichText::new(tr("Which instance tabs to show and in what order."))
+                    .font(theme::regular_font(11.5))
+                    .color(theme::muted()),
             );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(tr(
-                    "Duplicate the instance, or delete it together with its folder.",
-                ))
-                .font(theme::regular_font(11.5))
-                .color(theme::muted()),
-            );
-            ui.add_space(18.0);
-            if secondary_button(ui, tr("Duplicate instance")).clicked() {
-                action = InstanceSettingsAction::Duplicate(draft.id.clone());
-            }
-            ui.add_space(18.0);
-            ui.separator();
-            ui.add_space(14.0);
-            if !draft.confirm_delete {
-                if accent_button_at(
-                    ui,
-                    Rect::from_min_size(ui.cursor().min, vec2(150.0, 36.0)),
-                    tr("Delete instance"),
-                    true,
-                    theme::red(),
-                    Color32::BLACK,
-                    Some(("delete_instance", draft.id.as_str())),
-                )
-                .clicked()
-                {
-                    draft.confirm_delete = true;
+            ui.add_space(12.0);
+            let mut follows_defaults = draft.tabs.is_none();
+            if toggle_row(
+                ui,
+                tr("Use defaults from Settings → Appearance"),
+                tr("The instance follows the global tab defaults while this is on."),
+                &mut follows_defaults,
+                true,
+            ) {
+                if follows_defaults {
+                    draft.tabs = None;
+                } else {
+                    draft.tabs = Some(global_tabs.clone());
                 }
-                ui.allocate_space(vec2(150.0, 36.0));
+            }
+            ui.add_space(10.0);
+            if let Some(tabs) = draft.tabs.as_mut() {
+                let _ = instance_tabs_editor(ui, "instance_tabs", tabs, true);
             } else {
-                ui.label(
-                    RichText::new(tr(
-                        "Delete this instance and its saves/mods? This cannot be undone.",
-                    ))
-                    .font(theme::regular_font(12.0))
-                    .color(theme::red()),
-                );
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if accent_button_at(
-                        ui,
-                        Rect::from_min_size(ui.cursor().min, vec2(150.0, 36.0)),
-                        tr("Yes, delete forever"),
-                        true,
-                        theme::red(),
-                        Color32::BLACK,
-                        Some(("confirm_delete", draft.id.as_str())),
-                    )
-                    .clicked()
-                    {
-                        action = InstanceSettingsAction::Delete(draft.id.clone());
-                    }
-                    let (after, _) = ui.allocate_exact_size(vec2(160.0, 36.0), Sense::hover());
-                    let _ = after;
-                    if secondary_button(ui, tr("Cancel")).clicked() {
-                        draft.confirm_delete = false;
-                    }
-                });
+                let mut preview = global_tabs.clone();
+                let _ = instance_tabs_editor(ui, "instance_tabs", &mut preview, false);
             }
         }
     }
     action
 }
 
+fn section_heading_red(ui: &mut Ui, label: &str) {
+    ui.label(
+        RichText::new(label)
+            .font(theme::semi_font(15.0))
+            .color(theme::red()),
+    );
+    ui.add_space(6.0);
+}
 
 fn field_label(ui: &mut Ui, text: &str) {
     ui.label(
@@ -13520,6 +14289,7 @@ fn paint_spinner(painter: &egui::Painter, rect: Rect, time: f32, color: Color32)
 enum Icon {
     Compass,
     Grid,
+    Image,
     Plus,
     Search,
     Back,
@@ -13587,6 +14357,21 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, t
                     );
                 }
             }
+        }
+        Icon::Image => {
+            let frame = Rect::from_center_size(c, vec2(r * 1.7, r * 1.35));
+            painter.rect_stroke(frame, Rounding::same(2.0), stroke);
+            painter.circle_stroke(c + vec2(-r * 0.38, -r * 0.24), r * 0.15, stroke);
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-r * 1.5 * 0.42, r * 0.36),
+                    c + vec2(-r * 0.14, -r * 0.06),
+                    c + vec2(r * 0.12, r * 0.18),
+                    c + vec2(r * 0.38, -r * 0.04),
+                    c + vec2(r * 0.7, r * 0.36),
+                ],
+                stroke,
+            ));
         }
         Icon::ChevronRight => {
             painter.add(Shape::line(

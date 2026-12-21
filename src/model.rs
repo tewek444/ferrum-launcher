@@ -41,6 +41,112 @@ impl Loader {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum InstanceTab {
+    Content,
+    Files,
+    Screenshots,
+    Worlds,
+    Logs,
+    Server,
+}
+
+impl InstanceTab {
+    pub const ALL: [InstanceTab; 6] = [
+        InstanceTab::Content,
+        InstanceTab::Files,
+        InstanceTab::Screenshots,
+        InstanceTab::Worlds,
+        InstanceTab::Logs,
+        InstanceTab::Server,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            InstanceTab::Content => 0,
+            InstanceTab::Files => 1,
+            InstanceTab::Screenshots => 2,
+            InstanceTab::Worlds => 3,
+            InstanceTab::Logs => 4,
+            InstanceTab::Server => 5,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct InstanceTabs {
+    #[serde(default = "default_tab_order")]
+    pub order: Vec<InstanceTab>,
+    #[serde(default = "default_true")]
+    pub show_files: bool,
+    #[serde(default = "default_true")]
+    pub show_screenshots: bool,
+    #[serde(default = "default_true")]
+    pub show_worlds: bool,
+    #[serde(default = "default_true")]
+    pub show_logs: bool,
+    #[serde(default)]
+    pub show_server: bool,
+}
+
+fn default_tab_order() -> Vec<InstanceTab> {
+    InstanceTab::ALL.to_vec()
+}
+
+impl Default for InstanceTabs {
+    fn default() -> Self {
+        Self {
+            order: default_tab_order(),
+            show_files: true,
+            show_screenshots: true,
+            show_worlds: true,
+            show_logs: true,
+            show_server: false,
+        }
+    }
+}
+
+impl InstanceTabs {
+    pub fn normalize(&mut self) {
+        let mut seen: Vec<InstanceTab> = Vec::with_capacity(InstanceTab::ALL.len());
+        let mut order: Vec<InstanceTab> = Vec::with_capacity(InstanceTab::ALL.len());
+        for tab in self.order.drain(..) {
+            if !seen.contains(&tab) {
+                seen.push(tab);
+                order.push(tab);
+            }
+        }
+        for tab in InstanceTab::ALL {
+            if !seen.contains(&tab) {
+                seen.push(tab);
+                order.push(tab);
+            }
+        }
+        self.order = order;
+    }
+
+    pub fn is_visible(&self, tab: InstanceTab) -> bool {
+        match tab {
+            InstanceTab::Content => true,
+            InstanceTab::Files => self.show_files,
+            InstanceTab::Screenshots => self.show_screenshots,
+            InstanceTab::Worlds => self.show_worlds,
+            InstanceTab::Logs => self.show_logs,
+            InstanceTab::Server => self.show_server,
+        }
+    }
+
+    pub fn visible_tabs(&self) -> Vec<InstanceTab> {
+        let mut copy = self.clone();
+        copy.normalize();
+        let order = std::mem::take(&mut copy.order);
+        order
+            .into_iter()
+            .filter(|tab| copy.is_visible(*tab))
+            .collect()
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Instance {
     pub id: String,
@@ -87,6 +193,10 @@ pub struct Instance {
     pub hook_wrapper: Option<String>,
     #[serde(default)]
     pub hook_post_exit: Option<String>,
+    #[serde(default)]
+    pub disable_logs: bool,
+    #[serde(default)]
+    pub tabs: Option<InstanceTabs>,
 }
 
 fn default_mc() -> String {
@@ -124,6 +234,8 @@ impl Instance {
             hook_pre_launch: None,
             hook_wrapper: None,
             hook_post_exit: None,
+            disable_logs: false,
+            tabs: None,
         }
     }
 
@@ -177,6 +289,8 @@ pub struct Data {
     pub curseforge_api_key: String,
     #[serde(default)]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub default_tabs: InstanceTabs,
 }
 
 fn default_lang() -> String {
@@ -229,6 +343,7 @@ impl Default for Data {
             lang: default_lang(),
             curseforge_api_key: String::new(),
             minimize_to_tray: false,
+            default_tabs: InstanceTabs::default(),
         }
     }
 }
@@ -253,6 +368,12 @@ impl Data {
             .unwrap_or_default();
         if data.accounts.is_empty() && !data.account.trim().is_empty() {
             data.accounts.push(data.account.clone());
+        }
+        data.default_tabs.normalize();
+        for inst in &mut data.instances {
+            if let Some(tabs) = &mut inst.tabs {
+                tabs.normalize();
+            }
         }
         if !file.exists() {
             data.ensure_default_instance();
@@ -577,5 +698,55 @@ mod tests {
             Some(1_718_454_896)
         );
         assert_eq!(parse_rfc3339_secs("garbage"), None);
+    }
+
+    #[test]
+    fn instance_tabs_defaults_and_normalize() {
+        let default = InstanceTabs::default();
+        assert_eq!(default.order, InstanceTab::ALL.to_vec());
+        assert!(default.show_files);
+        assert!(default.show_screenshots);
+        assert!(default.show_worlds);
+        assert!(default.show_logs);
+        assert!(!default.show_server);
+        assert_eq!(
+            default.visible_tabs(),
+            vec![
+                InstanceTab::Content,
+                InstanceTab::Files,
+                InstanceTab::Screenshots,
+                InstanceTab::Worlds,
+                InstanceTab::Logs,
+            ]
+        );
+
+        let mut custom = InstanceTabs {
+            order: vec![InstanceTab::Server, InstanceTab::Logs, InstanceTab::Server],
+            show_server: true,
+            show_screenshots: false,
+            ..InstanceTabs::default()
+        };
+        custom.normalize();
+        assert_eq!(
+            custom.order,
+            vec![
+                InstanceTab::Server,
+                InstanceTab::Logs,
+                InstanceTab::Content,
+                InstanceTab::Files,
+                InstanceTab::Screenshots,
+                InstanceTab::Worlds,
+            ]
+        );
+        assert!(custom.visible_tabs().contains(&InstanceTab::Server));
+        assert!(!custom.visible_tabs().contains(&InstanceTab::Screenshots));
+        let encoded = serde_json::to_string(&custom).unwrap();
+        let decoded: InstanceTabs = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, custom);
+
+        let legacy: Instance =
+            serde_json::from_str(r#"{"id":"x","name":"Legacy"}"#).unwrap();
+        assert!(legacy.tabs.is_none());
+        assert!(!legacy.disable_logs);
     }
 }
