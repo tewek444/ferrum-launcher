@@ -101,6 +101,7 @@ enum SvgIcon {
     Wifi,
     Clock,
     HardDrive,
+    Download,
     CloudDownload,
     CloudUpload,
     Copy,
@@ -135,6 +136,7 @@ impl SvgIcon {
             SvgIcon::Wifi => "wifi",
             SvgIcon::Clock => "clock",
             SvgIcon::HardDrive => "hard-drive",
+            SvgIcon::Download => "download",
             SvgIcon::CloudDownload => "cloud-download",
             SvgIcon::CloudUpload => "cloud-upload",
             SvgIcon::Copy => "copy",
@@ -194,6 +196,7 @@ impl SvgIcon {
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
+            SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
@@ -228,6 +231,7 @@ impl SvgIcon {
             SvgIcon::Wifi => include_str!("assets/icons/ui/wifi.svg"),
             SvgIcon::Clock => include_str!("assets/icons/ui/clock.svg"),
             SvgIcon::HardDrive => include_str!("assets/icons/ui/hard-drive.svg"),
+            SvgIcon::Download => include_str!("assets/icons/ui/download.svg"),
             SvgIcon::CloudDownload => include_str!("assets/icons/ui/cloud-download.svg"),
             SvgIcon::CloudUpload => include_str!("assets/icons/ui/cloud-upload.svg"),
             SvgIcon::Copy => include_str!("assets/icons/ui/copy.svg"),
@@ -1566,23 +1570,9 @@ fn update_status_line(status: &UpdateStatus) -> (String, Color32) {
     }
 }
 
-fn update_button_content(status: &UpdateStatus) -> (String, Icon, bool) {
-    match status {
-        UpdateStatus::Available { .. } => (tr("Download").to_owned(), Icon::Download, true),
-        UpdateStatus::Checking => (tr("Check").to_owned(), Icon::Refresh, false),
-        _ => (tr("Check").to_owned(), Icon::Refresh, true),
-    }
-}
-
-fn update_button_width(ui: &Ui, label: &str) -> f32 {
-    let text = ui
-        .fonts(|fonts| {
-            fonts
-                .layout_no_wrap(label.to_owned(), theme::semi_font(12.0), theme::text())
-                .size()
-                .x
-        });
-    (text + 14.0 + 5.0 + 18.0).max(84.0)
+fn update_button_icon(status: &UpdateStatus) -> (SvgIcon, bool) {
+    let enabled = !matches!(status, UpdateStatus::Checking);
+    (SvgIcon::Download, enabled)
 }
 
 fn update_action(app: &mut App, ctx: &egui::Context) {
@@ -1602,54 +1592,32 @@ fn paint_update_button(
     app: &mut App,
     salt: &str,
 ) -> bool {
-    let (label, icon, enabled) = update_button_content(&app.update_status);
+    let (icon, enabled) = update_button_icon(&app.update_status);
     let resp = ui.interact(rect, Id::new(("update_check", salt)), Sense::click());
     let hovered = enabled && resp.hovered();
     let available = matches!(app.update_status, UpdateStatus::Available { .. });
-    let fill = if available {
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(8.0), theme::card_hover());
+    }
+    let fg = if !enabled {
+        theme::dim()
+    } else if available {
         if hovered {
             theme::accent_hover()
         } else {
             theme::accent()
         }
     } else if hovered {
-        theme::card_hover()
-    } else {
-        theme::card()
-    };
-    let stroke = if available {
-        theme::accent()
-    } else if !enabled {
-        theme::border_soft()
-    } else {
-        theme::border()
-    };
-    let fg = if available {
-        theme::on_accent()
-    } else if enabled {
         theme::text()
     } else {
         theme::muted()
     };
-    ui.painter()
-        .rect_filled(rect, Rounding::same(8.0), fill);
-    ui.painter()
-        .rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0, stroke));
-    paint_icon(
+    paint_svg_in_painter(
+        app,
         ui.painter(),
-        Rect::from_center_size(
-            pos2(rect.left() + 9.0 + 7.0, rect.center().y),
-            vec2(14.0, 14.0),
-        ),
+        Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
         icon,
-        fg,
-        1.5,
-    );
-    ui.painter().text(
-        pos2(rect.left() + 9.0 + 14.0 + 5.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        &label,
-        theme::semi_font(12.0),
         fg,
     );
     if hovered {
@@ -1714,7 +1682,7 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
     let pad_left = 12.0;
     let pad_right = 10.0;
     let gap = 9.0;
-    let button_h = 34.0;
+    let button_size = 32.0;
     painter.rect_filled(rect, Rounding::same(10.0), theme::card());
     painter.rect_stroke(
         rect,
@@ -1727,14 +1695,12 @@ fn update_footer(app: &mut App, ui: &mut Ui, rect: Rect, salt: &str) {
     );
     paint_logo(&painter, logo_rect);
 
-    let (label, _, _) = update_button_content(&app.update_status);
-    let button_w = update_button_width(ui, &label);
-    let button = Rect::from_min_size(
+    let button = Rect::from_center_size(
         pos2(
-            rect.right() - pad_right - button_w,
-            rect.center().y - button_h / 2.0,
+            rect.right() - pad_right - button_size / 2.0,
+            rect.center().y,
         ),
-        vec2(button_w, button_h),
+        vec2(button_size, button_size),
     );
     let text_left = logo_rect.right() + gap;
     let text_right = button.left() - 8.0;
@@ -14245,6 +14211,8 @@ mod icon_tests {
             SvgIcon::X,
             SvgIcon::Eraser,
             SvgIcon::ArrowDown,
+            SvgIcon::Download,
+            SvgIcon::Restart,
         ] {
             let source = icon.source().replace("currentColor", "#ffffff");
             let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default())
