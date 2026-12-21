@@ -2398,18 +2398,16 @@ fn catalog_type_tabs(
     tabs.get(clicked).map(|(kind, _)| (*kind).to_owned())
 }
 
-/// Rendered width of the "Sort by" ComboBox (same metrics egui uses).
+/// Compact width of the catalog sort button (same metrics as the Content tab
+/// sort button: padding 10 + icon 15 + gap 6 + label + gap 6 + chevron 10 + pad 10).
 fn catalog_sort_width(ui: &Ui, text: &str) -> f32 {
     let text_w = ui
         .fonts(|f| {
-            f.layout_no_wrap(text.to_owned(), theme::semi_font(12.0), theme::text())
+            f.layout_no_wrap(text.to_owned(), theme::semi_font(11.5), theme::text())
                 .size()
                 .x
         });
-    let sp = ui.spacing();
-    let inner =
-        (text_w + sp.icon_spacing + sp.icon_width).max(158.0 - 2.0 * sp.button_padding.x);
-    inner + 2.0 * sp.button_padding.x
+    text_w + 57.0
 }
 
 fn catalog_section_label(ui: &mut Ui, label: &str) {
@@ -3468,12 +3466,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
     }
 
     if catalog.project.is_none() {
-        let sort_label = match catalog.sort {
-            crate::app::CatalogSort::Relevance => tr("Relevance"),
-            crate::app::CatalogSort::Downloads => tr("Downloads"),
-            crate::app::CatalogSort::Newest => tr("Newest"),
-            crate::app::CatalogSort::Updated => tr("Updated"),
-        };
+        let (sort_icon, sort_label) = catalog_sort_def(catalog.sort);
         let sort_text = format!("{}: {}", tr("Sort by"), sort_label);
         let back_w = 34.0;
         // The page content is already inset 24 px from both frame edges (PAD).
@@ -3486,6 +3479,9 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
             (avail_w - back_w - min_sort_w - gap * 2.0 - 4.0).max(0.0);
         let tab_w = catalog_type_tabs_width(ui, max_tab_content);
         let sort_w = (avail_w - back_w - gap * 2.0 - tab_w).max(min_sort_w);
+        let sort_open = app.catalog_sort_open;
+        let mut sort_rect = Rect::NOTHING;
+        let mut sort_clicked = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let (back_rect, back_resp) =
@@ -3517,33 +3513,43 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
                 new_type = Some(kind);
             }
             ui.add_space(gap);
-            ui.scope(|ui| {
-                let mut style: egui::Style = ui.style().as_ref().clone();
-                style
-                    .text_styles
-                    .insert(egui::TextStyle::Button, theme::semi_font(12.0));
-                style.spacing.interact_size.y = 28.0;
-                ui.set_style(style);
-                egui::ComboBox::from_id_salt("catalog_sort")
-                    .selected_text(sort_text.clone())
-                    .width(sort_w)
-                    .show_ui(ui, |ui| {
-                        for sort in [
-                            crate::app::CatalogSort::Relevance,
-                            crate::app::CatalogSort::Downloads,
-                            crate::app::CatalogSort::Newest,
-                            crate::app::CatalogSort::Updated,
-                        ] {
-                            if ui
-                                .selectable_label(catalog.sort == sort, tr(sort.label()))
-                                .clicked()
-                            {
-                                new_sort = Some(sort);
-                            }
-                        }
-                    });
-            });
+            let (rect, clicked) =
+                astral_sort_button(app, ui, sort_icon, &sort_text, sort_open, Some(sort_w));
+            sort_rect = rect;
+            sort_clicked = clicked;
         });
+        if sort_clicked {
+            app.catalog_sort_open = !app.catalog_sort_open;
+        }
+        if app.catalog_sort_open {
+            let sorts = [
+                crate::app::CatalogSort::Relevance,
+                crate::app::CatalogSort::Downloads,
+                crate::app::CatalogSort::Newest,
+                crate::app::CatalogSort::Updated,
+            ];
+            let entries: Vec<(bool, SvgIcon, &str)> = sorts
+                .iter()
+                .map(|sort| {
+                    let (icon, label) = catalog_sort_def(*sort);
+                    (catalog.sort == *sort, icon, label)
+                })
+                .collect();
+            let ctx = ui.ctx().clone();
+            let (chosen, next_open) = astral_sort_menu(
+                app,
+                &ctx,
+                "catalog_sort_menu",
+                &entries,
+                sort_rect,
+                true,
+                204.0,
+            );
+            app.catalog_sort_open = next_open;
+            if let Some(index) = chosen {
+                new_sort = Some(sorts[index]);
+            }
+        }
         // 7 px comes from the vertical item spacing after the row, so 5 px
         // here matches the 12 px gap between the instance tabs and the search
         // row on the Content tab.
@@ -3598,6 +3604,7 @@ fn content_installer_page(app: &mut App, ui: &mut Ui, inst: &Instance) {
 
     if close {
         app.catalog = None;
+        app.catalog_sort_open = false;
         return;
     }
     if back_to_results {
@@ -6716,12 +6723,21 @@ fn content_sort_def(sort: ContentSort) -> (SvgIcon, &'static str) {
     }
 }
 
-fn sort_button(app: &mut App, ui: &mut Ui, sort: ContentSort, open: bool) -> (Rect, bool) {
-    let (icon, label) = content_sort_def(sort);
+/// Sort button shared by the Content tab and the catalog browse header.
+/// When `fixed_width` is set, the button stretches to that width (icon/label
+/// on the left, chevron on the right) with the same Astral styling.
+fn astral_sort_button(
+    app: &mut App,
+    ui: &mut Ui,
+    icon: SvgIcon,
+    label: &str,
+    open: bool,
+    fixed_width: Option<f32>,
+) -> (Rect, bool) {
     let galley = ui.fonts(|fonts| {
         fonts.layout_no_wrap(label.to_owned(), theme::semi_font(11.5), theme::text())
     });
-    let width = 10.0 + 15.0 + 6.0 + galley.size().x + 6.0 + 10.0 + 10.0;
+    let width = fixed_width.unwrap_or(10.0 + 15.0 + 6.0 + galley.size().x + 6.0 + 10.0 + 10.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     let fill = if open || response.hovered() {
         Color32::from_rgb(37, 37, 43)
@@ -6763,22 +6779,23 @@ fn sort_button(app: &mut App, ui: &mut Ui, sort: ContentSort, open: bool) -> (Re
     (rect, response.clicked())
 }
 
-/// Draws the sort dropdown menu and returns the chosen sort plus the next open state.
-fn sort_menu(
+fn sort_button(app: &mut App, ui: &mut Ui, sort: ContentSort, open: bool) -> (Rect, bool) {
+    let (icon, label) = content_sort_def(sort);
+    astral_sort_button(app, ui, icon, label, open, None)
+}
+
+/// Dropdown menu shared by the Content tab sort and the catalog sort.
+/// Returns the chosen item index (if any) and the next open state.
+fn astral_sort_menu(
     app: &mut App,
     ctx: &egui::Context,
     id_salt: &str,
-    current: ContentSort,
+    items: &[(bool, SvgIcon, &str)],
     anchor: Rect,
     open: bool,
-) -> (Option<ContentSort>, bool) {
-    let items = [
-        ContentSort::NameAsc,
-        ContentSort::NameDesc,
-        ContentSort::Newest,
-        ContentSort::Oldest,
-    ];
-    let width = 204.0;
+    menu_width: f32,
+) -> (Option<usize>, bool) {
+    let width = menu_width;
     let row_height = 34.0;
     let padding = 6.0;
     let height = items.len() as f32 * row_height + padding * 2.0;
@@ -6813,9 +6830,8 @@ fn sort_menu(
                     let item_width = width - padding * 2.0;
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(item_width);
-                    for sort in items {
-                        let active = current == sort;
-                        let (icon, label) = content_sort_def(sort);
+                    for (index, (active, icon, label)) in items.iter().enumerate() {
+                        let active = *active;
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(item_width, row_height), Sense::click());
                         if response.hovered() {
@@ -6834,13 +6850,13 @@ fn sort_menu(
                                 pos2(rect.left() + 18.0, rect.center().y),
                                 vec2(16.0, 16.0),
                             ),
-                            icon,
+                            *icon,
                             color,
                         );
                         ui.painter().text(
                             pos2(rect.left() + 38.0, rect.center().y),
                             Align2::LEFT_CENTER,
-                            label,
+                            *label,
                             theme::semi_font(12.0),
                             theme::text(),
                         );
@@ -6860,14 +6876,14 @@ fn sort_menu(
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         if response.clicked() {
-                            chosen = Some(sort);
+                            chosen = Some(index);
                         }
                     }
                 });
         });
     let menu_rect = area.response.rect;
-    if let Some(sort) = chosen {
-        return (Some(sort), false);
+    if let Some(index) = chosen {
+        return (Some(index), false);
     }
     if ctx.input(|i| i.pointer.any_pressed()) {
         if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
@@ -6882,6 +6898,42 @@ fn sort_menu(
         return (None, false);
     }
     (None, open)
+}
+
+/// Draws the Content tab sort dropdown menu and returns the chosen sort plus the next open state.
+fn sort_menu(
+    app: &mut App,
+    ctx: &egui::Context,
+    id_salt: &str,
+    current: ContentSort,
+    anchor: Rect,
+    open: bool,
+) -> (Option<ContentSort>, bool) {
+    let sorts = [
+        ContentSort::NameAsc,
+        ContentSort::NameDesc,
+        ContentSort::Newest,
+        ContentSort::Oldest,
+    ];
+    let entries: Vec<(bool, SvgIcon, &str)> = sorts
+        .iter()
+        .map(|sort| {
+            let (icon, label) = content_sort_def(*sort);
+            (current == *sort, icon, label)
+        })
+        .collect();
+    let (chosen, next_open) = astral_sort_menu(app, ctx, id_salt, &entries, anchor, open, 204.0);
+    (chosen.map(|index| sorts[index]), next_open)
+}
+
+/// Catalog sort definition (icon + localized label), matching the Content tab sort element.
+fn catalog_sort_def(sort: crate::app::CatalogSort) -> (SvgIcon, &'static str) {
+    match sort {
+        crate::app::CatalogSort::Relevance => (SvgIcon::SortNameAsc, tr("Relevance")),
+        crate::app::CatalogSort::Downloads => (SvgIcon::Download, tr("Downloads")),
+        crate::app::CatalogSort::Newest => (SvgIcon::SortNewest, tr("Newest")),
+        crate::app::CatalogSort::Updated => (SvgIcon::Clock, tr("Updated")),
+    }
 }
 
 fn content_filters(app: &mut App, ui: &mut Ui) {

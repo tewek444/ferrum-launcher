@@ -686,6 +686,7 @@ pub struct App {
     pub textures: HashMap<String, egui::TextureHandle>,
     pub world_delete_confirm: Option<(String, String)>,
     pub catalog: Option<CatalogState>,
+    pub catalog_sort_open: bool,
     content_queue: VecDeque<ContentJob>,
     content_active: Option<ContentActive>,
     pub installs: Vec<InstallUi>,
@@ -874,6 +875,7 @@ impl App {
             textures: HashMap::new(),
             world_delete_confirm: None,
             catalog: None,
+            catalog_sort_open: false,
             content_queue: VecDeque::new(),
             content_active: None,
             installs: Vec::new(),
@@ -1027,6 +1029,7 @@ impl App {
         self.instance_view_epoch = self.instance_view_epoch.wrapping_add(1);
         self.instance_scroll_reset = false;
         self.catalog = None;
+        self.catalog_sort_open = false;
         self.content_selected.clear();
         self.content_menu = None;
         self.content_version_picker = None;
@@ -1173,6 +1176,7 @@ impl App {
         self.create.error = None;
         self.account_menu = false;
         self.catalog = None;
+        self.catalog_sort_open = false;
         self.content_selected.clear();
         self.content_menu = None;
         self.content_sort_open = false;
@@ -2139,6 +2143,7 @@ impl App {
         } else {
             CatalogSource::Modrinth
         };
+        self.catalog_sort_open = false;
         self.catalog = Some(CatalogState {
             instance_id: id.to_owned(),
             project_type: "mod".to_owned(),
@@ -2285,6 +2290,7 @@ impl App {
     }
 
     pub fn open_catalog_project(&mut self, hit: crate::modrinth::SearchHit) {
+        self.catalog_sort_open = false;
         let Some(catalog) = self.catalog.as_ref() else {
             return;
         };
